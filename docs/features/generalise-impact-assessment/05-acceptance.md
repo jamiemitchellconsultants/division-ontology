@@ -124,6 +124,16 @@ Start with a workspace assigned to synthetic acceptance. Record its active manif
 
 Upload the corpus object directory and stage and activate the selected manifest through the [workspace publisher commands](../runtime-knowledge-workspace/05-runbook.md#operate). After activation, use the signed-in workspace or its `/api/docs` to follow the scenario. Record the actual digest beside the result. For scenarios involving snapshot change, leave the earlier record or draft open while activating the second manifest. Restore the original fixture after those checks using the [snapshot rollback procedure](05-runbook.md#recover).
 
+### Supplemental home-lab checks for review
+
+The supplemental launcher uses the reviewed home-lab release and starts from the recorded Order Fulfilment fixture. It prompts for the same fixture accounts, records the outcome of each check and restores the original active snapshot. It saves a synthetic assessment and its successor, which stay in the fixture journal.
+
+- **Confluence and document evidence.** Check supported and unsupported leads, unavailable text and ordinary documents, and compare the assessment Markdown with the pinned command-line baseline. Verify that injected text stays inert and page excerpts stay out of the public catalog and API specification.
+- **Relationships, access and snapshot changes.** Check the directions and gaps from the master list, reviewed crossings in both directions, specialization, and the behaviour with the reviewed link removed. Verify sign-in and write permissions. Open a draft, change snapshots, and verify that the draft is discarded, the old saved record remains readable, and a successor links back to it.
+- **Paging and the reference graph.** Page through 250 leads, verify the saved-list page limit, and compare the C4 binding and context diagram with the pilot. On the original 10,000-node and 50,000-assertion reference graph, run the 100 search and trace measurements, verify the 500-path cap and check that the API refuses a path outside the bounded trace.
+
+The deployed suite covers these fixture outcomes. The disposable .NET suite exercises the interrupted-write fault injection, the 51-record saved-list case and the full command-line compatibility baseline.
+
 ## Results
 
 Record pass, fail or blocked per id and environment. For behaviours, record both the walkthrough and executable results, the date and the walkthrough operator. For quality attributes, record the check, result, date and operator. Keep the release, fixture digest and evidence location with the run.
@@ -162,3 +172,7 @@ James Mitchell ran the automated walkthrough and deployed executable checks on `
 | Q6 browser accessibility | The impact journey used the keyboard and the impact, draft and saved views each reported zero axe violations. |
 
 The home-lab run used the Order Fulfilment fixture. Deployed verification remains open for scenarios that need other fixtures, such as Confluence evidence, a relationship master list, the reference-size graph, and a snapshot change while a draft or saved assessment is open. The shared runner's deferred independent reviewer item belongs to the runtime workspace follow-up [#65](https://github.com/jamiemitchellconsultants/division-ontology/issues/65).
+
+### Supplemental Mac verification on 28 November 2026
+
+Codex verified the supplemental launcher on a disposable Mac deployment. All ten check groups passed. The 100-run p95 was 118 ms for search and 68 ms for depth-four traces, and the API refused a citation outside the 500 returned paths. The synthetic Order Fulfilment snapshot `cbdf144ea31b59dd9daf7cb984085ce4fb7d53e150e4150655ae59739baf0cd4` was restored. Evidence is in `division-198-supp.pVKtDl/deployable.log`. The supplemental home-lab run remains pending.

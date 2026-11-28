@@ -41,6 +41,12 @@ Use the assigned synthetic workspace and the existing acceptance run directory o
 
 The launcher verifies the deployment and active synthetic fixture before making test writes. A reused fixture without `impactInput` is rebuilt and the new manifest is recorded in `fixture-state.json`. Match `run.json` in the printed evidence directory to the intended application revision and snapshot. Check the browser and persistence results and retain the replay evidence. The browser check saves and revises a synthetic `CR-verify-*` assessment that stays in the acceptance journal. Use the [acceptance fixture table](05-acceptance.md#fixtures) to identify scenarios needing other snapshots on an isolated test deployment.
 
+For the [supplemental fixture checks](05-acceptance.md#supplemental-home-lab-checks-for-review), add `-ImpactReferenceBundle $ReferenceBundle` to the launcher. Supply the directory containing the reference graph's manifests and blobs. The launcher verifies the existing reviewed deployment and synthetic fixture, runs the extra checks and restores the original snapshot. For a new acceptance staging directory, export the reference bundle to a new directory from a machine with the pinned .NET SDK:
+
+```bash
+dotnet run --project runtime/test-fixtures/ImpactReference -- /absolute/path/to/reference-bundle
+```
+
 ### AWS
 
 Use the existing Lambda packages and Terraform workspace. Keep the publisher EventBridge schedule enabled with or without `pending_manifest`. The idle repair pass uses one database query. Check the publisher logs and database connections after rollout. CloudFront serves the SPA for `/impact` and `/assessments` deep links. Verify both links from a fresh browser session. The synchronous API response limit is 6 MiB. [AWS deployment files](../../../deploy/workspace/aws), [large response follow-up #234](https://github.com/jamiemitchellconsultants/division-ontology/issues/234).

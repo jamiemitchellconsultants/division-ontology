@@ -12,7 +12,7 @@ const digest = /^[a-f0-9]{64}$/;
 const imageServices = { api: 'API', indexer: 'WORKER', web: 'WEB', db: 'DB', minio: 'MINIO' };
 const credentialKeys = ['MANAGER_USERNAME', 'MANAGER_PASSWORD', 'READER_USERNAME', 'READER_PASSWORD']
   .map(key => 'WORKSPACE_VERIFY_' + key);
-const usage = 'Usage: node deploy/workspace/acceptance-home-lab.mjs --deployment FILE --snapshot DIGEST --evidence NEW_DIRECTORY --operator NAME [--project NAME] [--compose FILE] [--env-file FILE] [--local-ingress]';
+const usage = 'Usage: node deploy/workspace/acceptance-home-lab.mjs --deployment FILE --snapshot DIGEST --evidence NEW_DIRECTORY --operator NAME [--project NAME] [--compose FILE] [--env-file FILE] [--local-ingress] [--impact-reference-bundle DIRECTORY]';
 
 function requireCondition(condition, message) {
   if (!condition) throw new Error(message);
@@ -46,7 +46,7 @@ async function main() {
     deployment: { type: 'string' }, snapshot: { type: 'string' }, evidence: { type: 'string' },
     operator: { type: 'string' }, project: { type: 'string', default: 'runtime-knowledge-workspace' },
     compose: { type: 'string' }, 'env-file': { type: 'string' },
-    'local-ingress': { type: 'boolean' }, help: { type: 'boolean' }
+    'local-ingress': { type: 'boolean' }, 'impact-reference-bundle': { type: 'string' }, help: { type: 'boolean' }
   } });
   if (options.help) {
     console.log(usage);
@@ -69,7 +69,8 @@ async function main() {
     origin, applicationRevision: deployment.commit, images: deployment.images,
     embeddingModel: deployment.embeddingModel, embeddingRevision: deployment.embeddingRevision,
     browserRoute: options['local-ingress'] ? 'local Caddy' : 'system DNS',
-    snapshot, steps: [], deferred: ['B14 independent reviewer (follow-up #65)'], status: 'running' };
+    snapshot, steps: [], deferred: options['impact-reference-bundle'] ? [] : ['B14 independent reviewer (follow-up #65)'],
+    status: 'running' };
   const saveReport = () => save('run.json', JSON.stringify(report, null, 2) + '\n');
   const secrets = new Set(credentialKeys.filter(key => key.endsWith('_PASSWORD')).map(key => process.env[key]));
   const redact = text => [...secrets].sort((a, b) => b.length - a.length)
@@ -187,6 +188,14 @@ async function main() {
           }
         }
       });
+    }
+    if (options['impact-reference-bundle']) {
+      await step('supplemental impact fixtures', () => run(process.execPath,
+        [fileURLToPath(new URL('verify-impact-fixtures.mjs', import.meta.url)), evidence, snapshot,
+          resolve(options['impact-reference-bundle']), ...compose],
+        { env, log: 'impact-fixtures.log', showBrowserError: true, timeout: 0 }));
+      report.status = 'passed scripted checks';
+      return;
     }
     await step('initial browser', () => browser('browser-initial.log'));
     await step('traversal paging', () => run(process.execPath,
