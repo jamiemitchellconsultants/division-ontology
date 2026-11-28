@@ -116,7 +116,7 @@ After approving the local checks, run this fragment from the repository root on 
 )
 ```
 
-For the home-lab browser and persistence run, use the PowerShell launcher in the [runbook](05-runbook.md#home-lab). It runs against the installed release and records the deployment revision. The default deployed fixture does not provide all the given conditions above. Cover the additional fixture scenarios on the designated acceptance deployment before closing the phase. Record any gap in deployed coverage even where a local executable check passes.
+For the home-lab browser and persistence run, use the PowerShell launcher in the [runbook](05-runbook.md#home-lab). It runs against the installed release and records the deployment revision. Use the supplemental launcher for scenarios that need other fixtures. Record any gap in deployed coverage and any approval to use local evidence in the results below.
 
 ### Select a corpus snapshot
 
@@ -192,4 +192,12 @@ James Mitchell ran the automated walkthrough and executable checks on `ai-mcp-se
 
 Q1 used reference manifest `9b90d053b19e31f82d74309ad08af4f3ef325ccaccb3d47463fda775b97eaf1f` and the Linux amd64 API image at digest `sha256:28176ba302df9a3bb24db1b787021d991457f99ffef5797934fefcd473172ac6`. Docker applied no explicit per-container CPU or memory limit to the API. The timings include the signed-in browser request through local Caddy.
 
-The interrupted-write fault injection (B18, Q5), the 51-record saved-list fixture (B21), and the full pinned command-line corpus (B24, B37) have local executable evidence. The home-lab runs cover their selected deployed cases above. The local preview heap failure remains accepted for #198 and tracked in #241.
+### Accepted coverage exceptions
+
+On 28 November 2026, James Mitchell accepted the passing local executable evidence for the following checks in #198.
+
+- Interrupted-write fault injection in the disposable assessment store (B18, Q5).
+- Saved-list pagination with the 51-record fixture (B21).
+- The full pinned command-line regression corpus (B24, B37).
+
+The home-lab evidence covers the related deployed scenarios recorded above. The separately accepted local preview heap result remains recorded as a failure and is tracked in [#241](https://github.com/jamiemitchellconsultants/division-ontology/issues/241).
