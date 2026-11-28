@@ -86,6 +86,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [76](#entry-docs-feature-bound-a-trace-at-500-paths-200) | 2026-11-28 | docs(feature): bound a trace at 500 paths (#200) | product | - Every trace, on the command line and in the workspace, returns at most its first 500 paths, in today's order. It reports one `paths-truncated` gap when more exist (B40). - Assessments cite only paths in the bounded result. |
 | [77](#entry-docs-feature-bound-traces-and-repair-models-from-the-publisher-201) | 2026-11-28 | docs(feature): bound traces and repair models from the publisher (#201) | product | - **Publisher repair pass (ADR 0036, amended).** On AWS the publisher's schedule stays enabled. Each run, after any import, rebuilds the missing model of every activated snapshot, in its own short transaction outside the journal lock. |
 | [78](#entry-feat-generalise-impact-assessment-beyond-c4-198) | 2026-11-28 | feat: generalise impact assessment beyond C4 (#198) | product | Build the plan in docs/superpowers/plans/generalise-impact-assessment/plan.md as written, increment by increment, with the C4 baseline in test/impact-corpus as the arbiter of B37. |
+| [79](#entry-document-and-verify-impact-assessment-acceptance-198) | 2026-11-28 | Document and verify impact assessment acceptance (#198) | product | For #198, accept the local evidence for the three named cases alongside the recorded home-lab results. Accept the reported preview heap failure for this feature and track chunking the working set separately. |
 
 ---
 
@@ -2159,3 +2160,27 @@ by increment, with the C4 baseline in test/impact-corpus as the arbiter of B37.
 
 Architects need the .NET SDK to run `npm run c4`. The Node CI job installs it. The workspace gains
 impact search, trace and saved assessments.
+
+---
+
+<a id="entry-document-and-verify-impact-assessment-acceptance-198"></a>
+
+## Entry 79 — 2026-11-28 — Document and verify impact assessment acceptance (#198)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The home-lab runs exercised the deployed workspace against the Order Fulfilment and supplemental fixtures. The interrupted-write case uses a disposable store, and the exact 51-record case and full CLI regression corpus have passing local evidence. The clean local run reported a preview heap result above its threshold.
+
+## Decision
+
+For #198, accept the local evidence for the three named cases alongside the recorded home-lab results. Accept the reported preview heap failure for this feature and track chunking the working set separately. [Working-set follow-up #241](https://github.com/jamiemitchellconsultants/division-ontology/issues/241)
+
+## Consequences
+
+The acceptance record gives reviewers the coverage and results for each environment. The reference-size search and path latency targets passed on the deployed workspace. Peak preview memory and working-set chunking remain open in #241.
+
+---
+
+AI-Fingerprint: sha256:bc0b8cfb8f91
