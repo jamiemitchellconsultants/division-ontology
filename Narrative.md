@@ -88,6 +88,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [78](#entry-feat-generalise-impact-assessment-beyond-c4-198) | 2026-11-28 | feat: generalise impact assessment beyond C4 (#198) | product | Build the plan in docs/superpowers/plans/generalise-impact-assessment/plan.md as written, increment by increment, with the C4 baseline in test/impact-corpus as the arbiter of B37. |
 | [79](#entry-document-and-verify-impact-assessment-acceptance-198) | 2026-11-28 | Document and verify impact assessment acceptance (#198) | product | For #198, accept the local evidence for the three named cases alongside the recorded home-lab results. Accept the reported preview heap failure for this feature and track chunking the working set separately. |
 | [80](#entry-docs-feature-define-workspace-api-working-set-vision) | 2026-11-28 | docs(feature): define workspace API working-set vision | product | Treat predictable resource use as a workspace outcome across those four workloads. Measure peak memory in the deployed API and measure the database cost of semantic search separately. |
+| [81](#entry-docs-feature-define-workspace-api-working-set-behaviours) | 2026-11-28 | docs(feature): define workspace API working-set behaviours | product | Qualify the API at 20,000 nodes and 100,000 assertions with an 800 MiB peak per deployed instance. Compare impact results and exact semantic search with pinned baselines. |
 
 ---
 
@@ -2207,3 +2208,25 @@ Treat predictable resource use as a workspace outcome across those four workload
 The analyst can define the supported workload ranges, measurement scenarios and continuation behaviour from the accepted outcomes. The API budget must leave headroom below its current 1 GiB allocation. The 500-path limit remains the trace acceptance criterion, and larger trace export is tracked by #234.
 
 AI-Fingerprint: sha256:65074ef184e6
+
+---
+
+<a id="entry-docs-feature-define-workspace-api-working-set-behaviours"></a>
+
+## Entry 81 — 2026-11-28 — docs(feature): define workspace API working-set behaviours
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The vision calls for predictable resource use across impact assessment, graph contribution reads and semantic search. Local test-process heap measurements and existing page limits leave the deployed working set unmeasured.
+
+## Decision
+
+Qualify the API at 20,000 nodes and 100,000 assertions with an 800 MiB peak per deployed instance. Compare impact results and exact semantic search with pinned baselines. Return annotations and codifying contributions in 50-entry pages with their own continuations, scoped to the collection, snapshot and workspace journal position.
+
+## Consequences
+
+Architecture must account for cold and warm workloads, snapshot turnover, wide nodes and evidence growth. Database resource measurements establish a separate budget for semantic search. Graph path continuation and attached contribution continuation have independent acceptance scenarios.
+
+AI-Fingerprint: sha256:7c487a28217d
