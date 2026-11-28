@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { verifyGraphExplorer } from './verify-graph-explorer.mjs';
-import { verifyAssessmentPages, verifyImpactPages } from './verify-impact-browser.mjs';
+import { verifyAssessmentPages, verifyAssessmentPersistence, verifyImpactPages } from './verify-impact-browser.mjs';
 
 const target = process.argv[2];
 const homeLab = target === 'home-lab';
@@ -86,7 +86,8 @@ async function login(role) {
           body: body === undefined ? undefined : JSON.stringify(body),
           headers: { authorization, 'content-type': 'application/json' }
         });
-        return { status: response.status, data: response.ok ? await response.json() : null };
+        const type = response.headers.get('content-type') ?? '';
+        return { status: response.status, data: response.ok ? await (type.startsWith('text/markdown') ? response.text() : response.json()) : null };
       }, { path, body, authorization: headers.authorization });
       assert.equal(response.status, status, path);
       return response.data;
@@ -230,8 +231,10 @@ try {
   const history = await reader.request(`/api/history?contributionId=${state.relationshipId}`);
   assert.equal(history.entries.length, 1);
   assert.equal(history.entries[0].type, 'relationshipCreated');
-  if (persistence) await waitForIndexed(reader, state.annotationId, state.note ?? baseNote);
-  else {
+  if (persistence) {
+    await waitForIndexed(reader, state.annotationId, state.note ?? baseNote);
+    if (state.assessment) await verifyAssessmentPersistence(reader, state.assessment);
+  } else {
     await checkOrderFulfilment(reader);
     await checkArchitecturalRelationship(manager, reader);
     await verifyGraphExplorer({
@@ -240,7 +243,8 @@ try {
       writes: !homeLab || process.env.WORKSPACE_VERIFY_GRAPH_WRITES === '1'
     });
     await verifyImpactPages({ reader, origin });
-    await verifyAssessmentPages({ manager, reader, origin });
+    state.assessment = await verifyAssessmentPages({ manager, reader, origin });
+    await writeFile(stateFile, JSON.stringify(state));
     await manager.close();
   }
   console.log(`${target} ${persistence ? 'persistence' : 'browser and API'} smoke passed for application ${appVersion}, snapshot ${snapshot}.`);

@@ -1,0 +1,141 @@
+---
+feature: 198
+slug: generalise-impact-assessment
+phase: user
+sources: [01-vision.md, 02-behaviours.md, 03-architecture.md]
+---
+
+# Impact assessment acceptance
+
+Use this with the [runbook](05-runbook.md) and the [accepted behaviours](02-behaviours.md). B4 was retired and B37 replaces it. The numbered steps specify what the automated walkthrough checks. Use synthetic accounts and bundles for write, restart, replay and snapshot-switch scenarios.
+
+## Fixtures
+
+| Fixture | What to use |
+| --- | --- |
+| **Order Fulfilment** | The default local and home-lab fixture with Ecommerce, Warehouse and Accounting. Search `ecommerce` for a supported start with paths. Use one manager and one separate reader. |
+| **Confluence** | The synthetic policies and operations sources. Search `expense` and `approval` for evidenced nodes, `Expense archive` for the unsupported `orphan` node and `injected` for a page with hostile-looking text. The checked-in bundle, CLI arguments and expected results are in the [impact corpus](../../../test/impact-corpus/README.md). |
+| **Meaning** | The claims and ledger bundle from the corpus. It has a pinned master list and a reviewed `exact` crossing. Its `paths` step 004 uses the variant with the claims link removed. The .NET direction and crossing tests provide the additional reverse, `both`, `none` and `specializes` cases. |
+| **Pilot, walkthrough and paging** | The corpus supplies pinned C4 commands and expected outputs for the old pilot and its design records. The paging corpus supplies 250 leads. |
+| **Large and focused fixtures** | `LargeModel` supplies 10,000 graph nodes and 50,000 assertions. The focused .NET fixtures supply unavailable evidence, 51 or more saved records, atomic write failure and a second snapshot. Use a disposable test store for fault injection. |
+
+## Local checks for review
+
+The local acceptance run uses the Mac workspace at `http://workspace.localhost:18087`. It starts a disposable workspace and signs in with generated fixture accounts. Review what the run checks here and in the behaviour and quality tables below.
+
+- **Search and trace.** Search for Ecommerce, select a supported lead by keyboard, and open the steps of a traced path. Fixture tests check which evidence supports leads, when relationships can be followed or crossed, and when the trace reports a gap or stops at 500 paths.
+- **Draft and save.** A reader confirms a lead, adds an unresolved gap, previews the draft and can download exactly that Markdown. The API refuses the reader's save. A manager saves the same kind of draft and another reader gets the complete saved content. The manager adds a gap as a revision, and history keeps the original content, editor and time.
+- **Evidence and pins.** Fixture tests check Confluence titles, addresses and cited lines, missing metadata, ordinary document and code excerpts, and gaps from the snapshot and trace. They check that exports use the pinned inputs, match the CLI bytes and keep cited page text out of the public catalog and unauthenticated responses.
+- **Recovery and access.** The browser run checks keyboard use and accessibility, then reads the same saved assessment after a restart and a replay. Focused tests change the snapshot, check that old drafts are discarded and saved content remains readable, check role boundaries, and measure search and trace performance.
+- **C4 compatibility.** Search, paths, views and assessment exports run from clean pinned checkouts. The outputs are compared with the recorded C4 baseline and its allowed changes.
+
+## Behaviour walkthroughs and executable checks
+
+The named `*Tests` classes are in [`RuntimeKnowledge.Tests`](../../../runtime/RuntimeKnowledge.Tests). The Node tests and fixture commands are in [`test`](../../../test). `Browser` refers to the shared [impact browser verifier](../../../deploy/workspace/verify-impact-browser.mjs), run by the local and home-lab acceptance launchers. The standard home-lab launch checks the Order Fulfilment paths. Use the fixture listed for each additional scenario to reproduce its given conditions. A suite running on the Mac does not establish a deployed result.
+
+| Id | Walkthrough and expected results | Executable checks |
+| --- | --- | --- |
+| B1 | 1. Search `expense` and `approval` in Confluence. Expect `supported: true`, source id, node IRI, pinned commit, match and `selected-document` reason. 2. Inspect the approval node reached by the expense assertion. Expect support from the assertion alone. With several roles, expect each role once, in order. | `SupportTests`<br>`ImpactUiTests`<br>`impact-corpus.test.mjs`<br>Confluence search |
+| B2 | 1. Search `Expense archive` in Confluence. Expect the `orphan` node to appear unsupported with `No verified evidence or supported mapping`. 2. Search for a catalog-only match. Expect an unsupported lead. | `SupportTests`<br>`CandidatesTests` |
+| B3 | 1. Trace from the Confluence expense node. Expect paths and no `unsupported-start` for it. 2. Submit the unsupported orphan to the CLI. Expect no paths from it and `unsupported-start` with `Start lacks verified evidence or a supported mapping`. | `StartsTests`<br>Confluence corpus<br>Steps 002 and 003 |
+| B5 | 1. Request a context view for the unmapped expense node. Expect `no-c4-mapping` identifying that node. 2. Trace from the same node and render an assessment. Expect both to succeed. 3. Request a view at the wrong level for a mapped node. Expect `unsupported-focus`. | `ViewsTests`<br>Confluence corpus<br>Steps 002 and 005–007 |
+| B6 | 1. Trace from both ends of each directed assertion in Meaning. Expect traversal only in the listed direction and the original assertion, evidence and direction in each step. 2. Trace the `both` case from each end. Expect a step both ways. | `DirectionsTests`<br>`ImpactUiTests`<br>`impact-meaning.test.mjs` |
+| B7 | 1. Trace to an assertion whose list entry is `none`. Expect no step and no gap for it. 2. Inspect `notFollowed`. Expect the relationship and its skipped assertion count. | `DirectionsTests`<br>`ImpactUiTests`<br>`impact-meaning.test.mjs` |
+| B8 | 1. Trace to an unlisted relationship from either end. Expect no step and exactly one `unlisted-relationship` gap per IRI. 2. Inspect the gap. Expect the nodes, skipped count and a reason that impact is unknown. | `DirectionsTests`<br>`ImpactUiTests`<br>`impact-meaning.test.mjs` |
+| B9 | 1. Trace with Order Fulfilment or Confluence, which have no list. Expect subject-to-object traversal and one `no-relationship-master-list` gap. 2. Read its reason. Expect it to say direction is assumed. | `PathsTests`<br>`impact-master-list.test.mjs`<br>Confluence corpus |
+| B10 | 1. Trace and render with Meaning. Expect the same pinned list commit and SHA-256 in the results and assessment. 2. Repeat without a list. Expect the explicit absent identity. | `DirectionsTests`<br>`impact-meaning.test.mjs`<br>`impact-master-list.test.mjs`<br>`FreezingTests` |
+| B11 | 1. Trace from each side of the reviewed `exact` crossing. Expect a one-step crossing in each direction. 2. Check the step. Expect both links, their kinds, terms and catalog commit. | `CrossingsTests`<br>`ImpactUiTests`<br>`impact-meaning.test.mjs` |
+| B12 | 1. Trace from an `exact` term toward a `specializes` term. Expect the crossing with both links. 2. Trace from the specialisation. Expect no return crossing and a `specialization-boundary` naming the local and shared terms. | `CrossingsTests` |
+| B13 | 1. Run the Meaning variant without the claims link. Expect same-label nodes to remain separate. 2. Inspect the gaps when two nodes denote the same unlinked term. Expect one `unlinked-term` for the source and term, sorted node identities and no such gap for a node with no denoted term. | `CrossingsTests`<br>`impact-meaning.test.mjs` |
+| B14 | 1. Follow an Order Fulfilment path that crosses sources through a C4 binding. Expect distinct assertion and binding steps. 2. Inspect the binding. Expect its registry commit and identity evidence. | `PathsTests`<br>`ImpactUiTests`<br>pilot corpus paths |
+| B15 | 1. Sign in as reader and search a description in **Impact assessment**. Expect the active snapshot and leads with reasons. 2. In the paging fixture, follow **Load more**. Expect at most 100 per page, a cursor at each continuation and none after the last page. | `Browser`<br>`ImpactApiTests`<br>`ImpactUiTests`<br>paging corpus |
+| B16 | 1. Select supported leads and trace. Expect steps in order, with endpoints, directions, assertion or crossing and evidence. 2. Inspect a two-step path. Expect an intermediate node and the relevant gaps. | `Browser`<br>`ImpactApiTests`<br>`ImpactUiTests` |
+| B17 | 1. As reader, confirm one traced lead and reject another. Expect rejection to require a reason. 2. Choose a node, its path and only evidence on that path, give the impact a reason, and add an unresolved gap. Preview and download. Expect all entries in the preview and no saved record. An unrelated path or evidence fails validation. | `AssessmentApiTests`<br>`AssessmentUiTests`<br>`TracesTests`<br>`Browser` |
+| B18 | 1. Save a valid draft as manager. Expect a stable link, author, time and pins. 2. Simulate an interrupted save in the disposable store. Expect neither an assessment nor a partial journal write. | `Browser`<br>`AssessmentApiTests`<br>`AssessmentStoreTests` |
+| B19 | 1. Preview a draft as reader. Expect the download to work and no **Save** control. 2. Submit a save request with the reader session. Expect 403 and an intact preview and draft. | `Browser`<br>`AssessmentApiTests`<br>`AssessmentUiTests` |
+| B20 | 1. Copy a newly saved link into a separate reader session. Expect the same request, leads, paths, reasons, evidence, gaps and Markdown as the saved preview. 2. Download it as the reader. Expect the saved bytes. | `Browser`<br>`AssessmentApiTests` |
+| B21 | 1. List saved assessments with at least 51 records in the fixture. Expect request id, author, time and snapshot, newest first. 2. Follow the cursor. Expect no duplicates and no more than 50 per page. | `Browser` (listing)<br>`AssessmentListTests` (pagination)<br>`AssessmentUiTests` (pagination) |
+| B22 | 1. As manager, edit a record pinned to the active snapshot and add a reasoned gap. Expect the change to be validated and saved as a new version. 2. As reader, open its history. Expect both versions with editor and time, and the original content on the first version. | `Browser`<br>`AssessmentApiTests`<br>`AssessmentStoreTests`<br>`AssessmentUiTests` |
+| B23 | 1. Export a record from the workspace. Use that same record and its pins in `assessment-render`. 2. Compare the resulting files byte for byte. Expect equality. | `AssessmentIdentityTests`<br>Confluence corpus<br>Step 007 |
+| B24 | 1. From clean, pinned C4 checkouts, run `search`, `paths` and `view`. Expect the normal output files. 2. Run `assessment-init` and `assessment-render` against the same revisions. Expect a valid record and Markdown without a workspace connection. | `impact-corpus.test.mjs`<br>`npm run acceptance:c4` |
+| B25 | 1. Read an Expense policy citation from a lead, path or assessment. Expect **Expense policy**, its `/pages/1001` Confluence address, and the two lines at `pages/expense-policy.md:6-7`. 2. Compare each cited range to the pinned export. Expect exact text. | `EvidenceTextTests`<br>`ImpactUiTests`<br>Confluence corpus |
+| B26 | 1. Open an approval citation whose page has incomplete metadata. Expect the file, cited lines and `page-metadata-missing`. 2. Repeat the cases with title missing, address missing and both missing. Expect one page gap for each case. | `EvidenceTextTests`<br>Confluence corpus |
+| B27 | 1. Show evidence from the unavailable-text fixture. Expect path, line range, role and pinned commit with `evidence-text-unavailable`. 2. Inspect the excerpt. Expect no replacement lines from another revision. | `EvidenceTextTests`<br>`ImpactUiTests`<br>`FreezingTests` |
+| B28 | 1. Open a code citation on a workspace path. Expect path, line range, commit, role and the cited lines. 2. Export the record. Expect the reference without the lines in Markdown. | `ImpactApiTests`<br>`ImpactPublicationTests`<br>`TracesTests` |
+| B29 | 1. Build the public catalog from Confluence. Search its files for the exact cited page lines. Expect zero matches. 2. Request impact and assessment evidence without a session, then as a reader. Expect sign-in to be required for the cited text. | `impact-publication.test.mjs`<br>`ImpactPublicationTests`<br>`ImpactApiTests`<br>`AssessmentApiTests` |
+| B30 | 1. Preview, save, reopen and export a record with snapshot coverage, lead evidence and trace gaps plus an unresolved question. Expect each gap with a reason. 2. Cite a trace without confirming its lead. Expect trace-wide gaps to remain. | `FreezingTests`<br>`TracesTests`<br>`AssessmentApiTests` |
+| B31 | 1. Open a draft and a saved assessment. Expect no approval or sign-off control. 2. Add a sign-off field to an otherwise valid request or CLI record. Expect the assessment to be refused. | `Browser`<br>`AssessmentUiTests`<br>`AssessmentApiTests`<br>`FreezingTests`<br>`AssessmentsV1Tests` |
+| B32 | 1. Save and reopen a record with a master list and C4 registry. Expect catalog and source commits, list commit and digest, registry commit and digests. 2. Export it. Expect the same identities. | `AssessmentApiTests`<br>`AssessmentUiTests`<br>`FreezingTests`<br>`impact-meaning.test.mjs` |
+| B33 | 1. Activate a different synthetic snapshot. Try to edit a record saved on the first one. Expect the snapshot-mismatch error. 2. Render a CLI record with a changed catalog, master list or registry input. Expect the corresponding mismatch. | `AssessmentApiTests`<br>`AssessmentStoreTests`<br>`FreezingTests`<br>`AssessmentsV1Tests` |
+| B34 | 1. Save a record citing page, code and ordinary document excerpts. Download its Markdown. 2. Activate a new snapshot and reopen the old link. Expect the earlier-snapshot banner, original frozen content and excerpts, and byte-identical Markdown with page lines only. | `AssessmentIdentityTests`<br>`AssessmentStoreTests`<br>`AssessmentUiTests`<br>`TracesTests` |
+| B35 | 1. As manager, select **Start a new assessment from this one** on an earlier saved assessment. Expect its request id and description on the active snapshot, empty findings and a backlink. 2. Search, trace and save the successor. Expect **Started from** to lead to the earlier record. | `AssessmentSuccessorTests`<br>`AssessmentUiTests`<br>`ImpactUiTests` |
+| B36 | 1. Preview and download a draft. Activate a different synthetic snapshot. 2. Attempt another draft action. Expect a snapshot-change message and the draft to be discarded. Expect the downloaded file to be unchanged. | `AssessmentApiTests`<br>`AssessmentUiTests`<br>`ImpactUiTests` |
+| B37 | 1. Run the pilot and design corpus with their recorded inputs. Compare lead and path identity, order and steps, C4 views and assessments against the baseline. 2. Check every difference against B37's exhaustive list. Expect no other byte changes. | `impact-corpus.test.mjs`<br>`ConformanceTests`<br>`npm run acceptance:c4` |
+| B38 | 1. Open a `selected-document` citation without page front matter. Expect its path, lines, commit and role with no metadata gap. 2. Export the assessment. Expect the citation metadata and no ordinary-document excerpt. | `EvidenceTextTests`<br>`ImpactPublicationTests`<br>`TracesTests`<br>design corpus |
+| B39 | 1. Trace a reviewed-link crossing and record its destination as a likely impact with no evidence IRI. Expect preview, save and export to show the two supporting links and catalog commit. 2. Cite a path with no arriving crossing or evidence. Expect validation to fail in the workspace and CLI. | `CrossingSupportTests`<br>`AssessmentUiTests`<br>Meaning corpus |
+| B40 | 1. Trace a high-fan-out node at depth 6. Expect 500 paths in traversal order, one `paths-truncated` gap, and a reason suggesting fewer starts or a lower depth. 2. Trace a smaller set. Expect no truncation gap. 3. Cite a path from a later start by itself, then combine it with an earlier start that fills the trace. Expect the same refusal in a workspace preview and CLI render when the path is outside the bound. | `ImpactPerformanceTests`<br>[`BoundTests`](../../../runtime/RuntimeKnowledge.Tests/Impact/BoundTests.cs#L47)<br>Trace limit citation check |
+
+## Quality checks
+
+| Id | Check and expected result | Executable checks |
+| --- | --- | --- |
+| Q1 | Run 100 search calls and 100 depth-4 traces from one start against the 10,000-node, 50,000-assertion reference fixture. Expect API p95 at most 2 s for search and 5 s for paths. On a deployed measurement, record revision, fixture and runtime configuration. | `ImpactPerformanceTests` |
+| Q2 | Request every impact and assessment route anonymously and every privileged write as a reader. Expect unauthenticated calls to be refused and save, edit and successor to return 403 to a reader. | `ImpactApiTests`, `AssessmentApiTests`, `AssessmentSuccessorTests` |
+| Q3 | Repeat search, trace, preview and render with identical pinned inputs. Expect byte-identical JSON and Markdown, including the B23 comparison. | `ConformanceTests`, `AssessmentIdentityTests`, `impact-corpus.test.mjs` |
+| Q4 | Put `<script>`, a pipe and a heading in a draft reason and page excerpt. Render and inspect the result. Expect inert text and unchanged Markdown structure. | `FreezingTests`, `TracesTests`, `AssessmentUiTests`, Confluence corpus |
+| Q5 | Save and download an assessment, restart, activate a second synthetic snapshot and rehearse replay. Expect the frozen content and Markdown to reopen unchanged. In a disposable store use the interrupted-write fixture and expect no partial record. | `AssessmentIdentityTests`, `AssessmentStoreTests`, `Browser` persistence |
+| Q6 | Starting from search, use the keyboard to select a lead, trace, preview and save a draft. Run axe on the search, trace, draft and saved views. Expect all controls to be reachable and zero serious or critical WCAG 2.2 AA violations. | `Browser`, `ImpactUiTests`, `AssessmentUiTests` |
+| Q7 | Check the built Confluence `dist/`, public API spec and unauthenticated responses for the fixture's page lines. Expect zero matches. | `ImpactPublicationTests`, `impact-publication.test.mjs` |
+
+## Running the executable checks
+
+After approving the local checks, run this fragment from the repository root on the Mac. The test run is the operator's automated walkthrough. The terminal highlights failed checks and prints the evidence directory. The operator confirms the result for the record.
+
+```bash
+(
+  export WORKSPACE_PORT=18087
+  evidence_root=$(mktemp -d) || exit 1
+  if ! (npm ci --no-audit --no-fund && node node_modules/playwright/cli.js install chromium) >"$evidence_root/setup.log" 2>&1; then
+    printf 'FAIL acceptance setup. See %s\n' "$evidence_root/setup.log" >&2
+    exit 1
+  fi
+  result=0
+  if ! bash deploy/workspace/acceptance.sh local "$evidence_root/local" >"$evidence_root/runner.log" 2>&1; then
+    printf 'FAIL local acceptance. See %s\n' "$evidence_root/runner.log" >&2
+    if test -f "$evidence_root/local/checks.tsv"; then
+      awk -F '\t' '$2 == "fail" { print "  " $1 ": " $3 }' "$evidence_root/local/checks.tsv" >&2
+    fi
+    result=1
+  fi
+  if ! npm run acceptance:c4 >"$evidence_root/c4.log" 2>&1; then
+    printf 'FAIL C4 acceptance. See %s\n' "$evidence_root/c4.log" >&2
+    result=1
+  fi
+  printf 'Evidence saved in %s\n' "$evidence_root"
+  exit "$result"
+)
+```
+
+For the home-lab browser and persistence run, use the PowerShell launcher in the [runbook](05-runbook.md#home-lab). It runs against the installed release and records the deployment revision. The default deployed fixture does not provide all the given conditions above. Cover the additional fixture scenarios on the designated acceptance deployment before closing the phase. Record any gap in deployed coverage even where a local executable check passes.
+
+### Select a corpus snapshot
+
+Start with a workspace assigned to synthetic acceptance. Record its active manifest using `replay describe-current` so you can restore it. The Confluence, Meaning and paging bundles are under `test/impact-corpus/objects`. The `manifest` in each scenario's `steps.json` selects the snapshot for the given step. The corresponding `argv`, `inputs/` and `expected/` entries show the source, input and expected output for that step.
+
+Upload the corpus object directory and stage and activate the selected manifest through the [workspace publisher commands](../runtime-knowledge-workspace/05-runbook.md#operate). After activation, use the signed-in workspace or its `/api/docs` to follow the scenario. Record the actual digest beside the result. For scenarios involving snapshot change, leave the earlier record or draft open while activating the second manifest. Restore the original fixture after those checks using the [snapshot rollback procedure](05-runbook.md#recover).
+
+## Results
+
+Record pass, fail or blocked per id and environment. For behaviours, record both the walkthrough and executable results, the date and the walkthrough operator. For quality attributes, record the check, result, date and operator. Keep the release, fixture digest and evidence location with the run.
+
+James Mitchell approved the plain-language local checks on 28 November 2026. Codex ran them on the Mac the same day from the user-phase draft based on `7f07af85b0c7ad86ade19abc19db5df75be159ed`. The evidence directory for the draft run is `division-198-acceptance.L0P290`. Local acceptance still needs a run from a clean acceptance revision.
+
+On 28 November 2026, James accepted the reported depth-6 preview heap failure for this feature. The result remains recorded as a failure. Chunking the working set and measuring peak memory in the deployed API runtime are tracked in [#241](https://github.com/jamiemitchellconsultants/division-ontology/issues/241).
+
+| Check | Result on the Mac draft |
+| --- | --- |
+| Node and C4 | The Node suite passed 307 of 307. The C4 runner passed its 15 acceptance tests and reported that the working tree was modified. |
+| .NET | 565 of 566 passed, including the new B40 bounded-citation case. The depth-6 preview heap assertion was the sole failure. |
+| Q1 | Search p95 was 233 ms and depth-4 paths p95 was 108 ms. A bounded depth-6 trace returned 2,426,444 bytes in 1,595 ms. The five-trace depth-6 preview took 1,510 ms in the full suite and the test process reported 1,089 MiB against its 1 GiB assertion. In an isolated run the same test passed in 537 ms with a reported heap of 752 MiB. Both figures are managed heap measurements of the complete test process. |
+| Local browser, Q5 and Q6 | After installing the locked accessibility dependency, the browser rerun passed with zero axe violations on the checked impact and assessment views. Assessment version 2 survived restart and replay with the same frozen record and Markdown. The replay digest matched at journal position 430. The synthetic snapshot was `de9c812591f8f5eb070c31d6f39b54b0019818d545333917ecf1818c6b622cb7`. |
+| Deployed environment | Pending. |
