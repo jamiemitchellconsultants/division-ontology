@@ -110,8 +110,13 @@ export async function withMeaningFixture(run) {
     put(divisionRoot, 'relationships/master-list.json', '{"schemaVersion":1,"relationships":[{"iri":"x","impact":"sometimes"}]}\n');
     const corruptCommit = commit(divisionRoot, 'corrupt the master list');
 
+    git(divisionRoot, 'restore', '--source', catalogCommit, '--', 'relationships/master-list.json');
+    put(divisionRoot, 'dist/catalog.json', catalog(links.map(link =>
+      link.source === 'fixture/ledger' ? { ...link, relation: 'specializes' } : link)));
+    const specializedCommit = commit(divisionRoot, 'link the ledger as a specialization');
+
     await run({
-      divisionRoot, catalogCommit, registryCommit: catalogCommit, unlinkedCommit, corruptCommit,
+      divisionRoot, catalogCommit, registryCommit: catalogCommit, unlinkedCommit, specializedCommit, corruptCommit,
       checkouts: new Map([['fixture/claims', claims], ['fixture/ledger', ledger]]),
       keys: {
         claim: { sourceId: 'fixture/claims', nodeIri: C + 'claim' },

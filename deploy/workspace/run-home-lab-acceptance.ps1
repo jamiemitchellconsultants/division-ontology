@@ -6,7 +6,8 @@ param(
     [string] $Operator = [Environment]::UserName,
     [switch] $RetryPreflight,
     [switch] $Redeploy,
-    [switch] $LocalIngress
+    [switch] $LocalIngress,
+    [string] $ImpactReferenceBundle
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,7 +29,17 @@ try {
         git pull --ff-only | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Could not update the acceptance checkout.' }
     }
-    $Preparation = & ./deploy/workspace/prepare-home-lab.ps1 -RunRoot $RunRoot -WorkspaceRoot $WorkspaceRoot -ReleaseRef $ReleaseRef
+    if ($ImpactReferenceBundle) {
+        $ReferenceDirectory = (Resolve-Path -LiteralPath $ImpactReferenceBundle).Path
+        $Deployment = Join-Path $WorkspaceRoot 'deployment-evidence.json'
+        if ($Redeploy -or -not (Test-Path -LiteralPath (Join-Path $RunRoot 'fixture-state.json') -PathType Leaf)) {
+            throw 'Supplemental impact checks require the existing deployment and saved synthetic fixture.'
+        }
+    } else {
+        $Preparation = & ./deploy/workspace/prepare-home-lab.ps1 -RunRoot $RunRoot -WorkspaceRoot $WorkspaceRoot -ReleaseRef $ReleaseRef
+        $Deployment = $Preparation.Deployment
+        $InstallArgs = $Preparation.InstallArgs
+    }
 
     npm ci --loglevel error --no-audit --no-fund | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
@@ -72,6 +83,7 @@ try {
     $Manifest = Get-Content -LiteralPath $ManifestFile -Raw | ConvertFrom-Json
     $FixtureRebuilt = $false
     if (-not @($Manifest.files | Where-Object { $_.role -eq 'impactInput' }).Count) {
+        if ($ImpactReferenceBundle) { throw 'Run the standard acceptance suite to rebuild the legacy fixture first.' }
         # A fixture from before impact assessment has no impact input, so its snapshot answers impactUnavailable.
         Write-Host 'The saved fixture predates impact assessment. Building a new fixture for this run.'
         $FixtureName = 'fixture-' + [guid]::NewGuid().ToString('N')
@@ -101,10 +113,10 @@ try {
         Move-Item -LiteralPath "$FixtureState.tmp" -Destination $FixtureState -Force
     }
 
-    $InstallArgs = $Preparation.InstallArgs
-    $Deployment = $Preparation.Deployment
     $Installed = if (Test-Path -LiteralPath $Deployment) { Get-Content -LiteralPath $Deployment -Raw | ConvertFrom-Json }
-    if ($Redeploy -or $Installed.commit -ne $Preparation.ReleaseCommit -or $Installed.activeManifest -ne $ManifestId -or
+    if ($ImpactReferenceBundle) {
+        if ($Installed.activeManifest -ne $ManifestId) { throw 'Installer evidence does not match the original synthetic fixture.' }
+    } elseif ($Redeploy -or $Installed.commit -ne $Preparation.ReleaseCommit -or $Installed.activeManifest -ne $ManifestId -or
         $Installed.publicHost -ne $InstallArgs.PublicHost -or $Installed.embeddingEndpoint -ne $InstallArgs.EmbeddingEndpoint -or
         $Installed.embeddingModel -ne $InstallArgs.EmbeddingModel -or $Installed.embeddingRevision -ne $InstallArgs.EmbeddingRevision) {
         $CurrentRelease = gh api "repos/$Repo/commits/$ReleaseRef" --jq '.sha'
@@ -139,6 +151,9 @@ try {
     $BrowserArgs = @('deploy/workspace/acceptance-home-lab.mjs', '--deployment', $Deployment,
         '--snapshot', $ManifestId, '--evidence', $Evidence, '--operator', $Operator)
     if ($LocalIngress) { $BrowserArgs += '--local-ingress' }
+    if ($ImpactReferenceBundle) {
+        $BrowserArgs += @('--impact-reference-bundle', $ReferenceDirectory)
+    }
     node @BrowserArgs
     if ($LASTEXITCODE -ne 0) { throw "Home-lab acceptance failed. See the exception above and $Evidence." }
 } finally {
