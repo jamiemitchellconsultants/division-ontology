@@ -87,6 +87,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [77](#entry-docs-feature-bound-traces-and-repair-models-from-the-publisher-201) | 2026-11-28 | docs(feature): bound traces and repair models from the publisher (#201) | product | - **Publisher repair pass (ADR 0036, amended).** On AWS the publisher's schedule stays enabled. Each run, after any import, rebuilds the missing model of every activated snapshot, in its own short transaction outside the journal lock. |
 | [78](#entry-feat-generalise-impact-assessment-beyond-c4-198) | 2026-11-28 | feat: generalise impact assessment beyond C4 (#198) | product | Build the plan in docs/superpowers/plans/generalise-impact-assessment/plan.md as written, increment by increment, with the C4 baseline in test/impact-corpus as the arbiter of B37. |
 | [79](#entry-document-and-verify-impact-assessment-acceptance-198) | 2026-11-28 | Document and verify impact assessment acceptance (#198) | product | For #198, accept the local evidence for the three named cases alongside the recorded home-lab results. Accept the reported preview heap failure for this feature and track chunking the working set separately. |
+| [80](#entry-docs-feature-define-workspace-api-working-set-vision) | 2026-11-28 | docs(feature): define workspace API working-set vision | product | Treat predictable resource use as a workspace outcome across those four workloads. Measure peak memory in the deployed API and measure the database cost of semantic search separately. |
 
 ---
 
@@ -2184,3 +2185,25 @@ The acceptance record gives reviewers the coverage and results for each environm
 ---
 
 AI-Fingerprint: sha256:bc0b8cfb8f91
+
+---
+
+<a id="entry-docs-feature-define-workspace-api-working-set-vision"></a>
+
+## Entry 80 — 2026-11-28 — docs(feature): define workspace API working-set vision
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The impact preview heap check exceeded 1 GiB in the full local test process. The recorded result leaves deployed API peak memory unmeasured. Review also found that impact lead pagination happens after candidate construction, graph results can include complete contribution lists, and semantic search materializes eligible records before selecting the top hits.
+
+## Decision
+
+Treat predictable resource use as a workspace outcome across those four workloads. Measure peak memory in the deployed API and measure the database cost of semantic search separately. Use existing result order, path IDs, citation behaviour and exact search ranking as acceptance baselines.
+
+## Consequences
+
+The analyst can define the supported workload ranges, measurement scenarios and continuation behaviour from the accepted outcomes. The API budget must leave headroom below its current 1 GiB allocation. The 500-path limit remains the trace acceptance criterion, and larger trace export is tracked by #234.
+
+AI-Fingerprint: sha256:65074ef184e6
