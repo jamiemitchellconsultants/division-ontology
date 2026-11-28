@@ -138,7 +138,6 @@ On 28 November 2026, James accepted the reported depth-6 preview heap failure fo
 | .NET | 565 of 566 passed, including the new B40 bounded-citation case. The depth-6 preview heap assertion was the sole failure. |
 | Q1 | Search p95 was 233 ms and depth-4 paths p95 was 108 ms. A bounded depth-6 trace returned 2,426,444 bytes in 1,595 ms. The five-trace depth-6 preview took 1,510 ms in the full suite and the test process reported 1,089 MiB against its 1 GiB assertion. In an isolated run the same test passed in 537 ms with a reported heap of 752 MiB. Both figures are managed heap measurements of the complete test process. |
 | Local browser, Q5 and Q6 | After installing the locked accessibility dependency, the browser rerun passed with zero axe violations on the checked impact and assessment views. Assessment version 2 survived restart and replay with the same frozen record and Markdown. The replay digest matched at journal position 430. The synthetic snapshot was `de9c812591f8f5eb070c31d6f39b54b0019818d545333917ecf1818c6b622cb7`. |
-| Deployed environment | Pending. |
 
 ### Clean Mac run on 28 November 2026
 
@@ -151,6 +150,15 @@ Codex ran the approved automated walkthrough and executable checks from clean re
 | Browser, Q5 and Q6 | The browser walkthrough, restart and replay checks passed on synthetic snapshot `a5b0ecc9fde8bbabc54e035bedd84371a5f6fbe579899ab2af2950a46c53b42e`. Axe reported zero violations on the checked impact and assessment views. Assessment version 2 had the same frozen content and Markdown after restart and replay. The replay digest matched at journal position 430. |
 | Home-lab configuration | The Compose configuration check passed. |
 
-### Home lab
+### Home lab on 28 November 2026
 
-The [workspace images for `7f07af8`](https://github.com/jamiemitchellconsultants/division-ontology/actions/runs/46156566902) were published. The clean acceptance checkout is staged on `ai-mcp-server`, with the verified pre-feature synthetic fixture staged to exercise the rebuild. The deployed walkthrough remains pending entry of the fixture manager and reader passwords through the launcher's secure prompts.
+James Mitchell ran the automated walkthrough and deployed executable checks on `ai-mcp-server` via local Caddy. The runner reported **8 of 8 scripted checks passed** in `evidence-eafe9d0e-10f3-4432-96c0-27f52474d500`. It used acceptance checkout `8adff907de92ecea3861bd4e76eb0aa309d35b2b` and [workspace images for `7f07af8`](https://github.com/jamiemitchellconsultants/division-ontology/actions/runs/46156566902).
+
+| Deployed check | Result |
+| --- | --- |
+| Fixture upgrade | The verified old fixture `540da809651de4e416cb00a13299143f0b56fa81c73e530ad8913d9f23f3d927` had no `impactInput`. The launcher rebuilt it, recorded and activated `559358a29a3094efe0064a5d45d7aa69fa93b93bf53279e0eaee9ed274eadb99`, and confirmed that the same three synthetic sources were present. The new manifest's hash and `impactInput` entry were verified. |
+| Browser and API | The reader found a supported lead, traced a path, previewed a draft, verified the Markdown download and was forbidden to save. The manager saved and revised a draft. The reader reopened the saved record with identical frozen content and Markdown, and history retained both versions with their editor and time. The saved list included the assessment. |
+| Q5 restart and replay | The same version 2 record and Markdown reopened after restart and replay. The live, rebuilt and active projections reported the same digest `fd726d35396dfa96f56a25dc74f4cea7d188d7bf0108b96da848532b79641157` at journal position 892. |
+| Q6 browser accessibility | The impact journey used the keyboard and the impact, draft and saved views each reported zero axe violations. |
+
+The home-lab run used the Order Fulfilment fixture. Deployed verification remains open for scenarios that need other fixtures, such as Confluence evidence, a relationship master list, the reference-size graph, and a snapshot change while a draft or saved assessment is open. The shared runner's deferred independent reviewer item belongs to the runtime workspace follow-up [#65](https://github.com/jamiemitchellconsultants/division-ontology/issues/65).
