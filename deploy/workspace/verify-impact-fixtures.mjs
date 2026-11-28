@@ -1,6 +1,6 @@
 // Additional deployed acceptance for #198. The workspace must be assigned to the synthetic Order Fulfilment fixture.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
+import { pinnedBytes } from '../../src/workspace/bundle.mjs';
 import { prepareImpactFixtures } from './impact-fixture-bundles.mjs';
 import { describeFixture } from './verify-replay.mjs';
 
@@ -30,8 +31,12 @@ const operator = async (service, args, options = []) => {
 };
 const replay = (...args) => operator('replay', args);
 const record = (check, details) => console.log(JSON.stringify({ check, status: 'pass', ...details }));
-const corpus = fileURLToPath(new URL('../../test/impact-corpus/', import.meta.url));
-const expected = (fixture, step, file) => readFileSync(join(corpus, fixture, 'expected', step, file), 'utf8');
+const checkout = fileURLToPath(new URL('../../', import.meta.url));
+const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: checkout, encoding: 'utf8' }).trim();
+const corpus = join(checkout, 'test/impact-corpus');
+// Read the committed baseline bytes so checkout line endings do not affect comparisons.
+const expected = (fixture, step, file) =>
+  pinnedBytes(checkout, revision, `test/impact-corpus/${fixture}/expected/${step}/${file}`).toString('utf8');
 const key = (source, node) => ({ sourceId: 'fixture/' + source, nodeIri: 'https://example.test/' + source + '/graph#' + node });
 const hasGap = (result, code) => result.gaps.some(gap => gap.code === code);
 const ids = result => result.paths.map(path => path.id);
