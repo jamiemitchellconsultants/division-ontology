@@ -33,7 +33,7 @@ For an operator's health check, open the URL printed by the demo. Sign in as `wo
 
 ### Home lab
 
-Use the assigned synthetic workspace and the existing acceptance run directory on `ai-mcp-server`. In Administrator PowerShell, run the existing launcher from the checkout. It prompts for reader and manager passwords if they are absent from the environment. Choose the reviewed release using `-ReleaseRef` if the run needs to reproduce a specific version.
+Use the assigned synthetic workspace and the existing acceptance run directory on `ai-mcp-server`. In an elevated PowerShell 7 (`pwsh`) session, run the existing launcher from the checkout. It prompts for reader and manager passwords if they are absent from the environment. Choose the reviewed release using `-ReleaseRef` if the run needs to reproduce a specific version.
 
 ```powershell
 & ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot

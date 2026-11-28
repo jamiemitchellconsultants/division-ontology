@@ -128,7 +128,7 @@ Upload the corpus object directory and stage and activate the selected manifest 
 
 Record pass, fail or blocked per id and environment. For behaviours, record both the walkthrough and executable results, the date and the walkthrough operator. For quality attributes, record the check, result, date and operator. Keep the release, fixture digest and evidence location with the run.
 
-James Mitchell approved the plain-language local checks on 28 November 2026. Codex ran them on the Mac the same day from the user-phase draft based on `7f07af85b0c7ad86ade19abc19db5df75be159ed`. The evidence directory for the draft run is `division-198-acceptance.L0P290`. Local acceptance still needs a run from a clean acceptance revision.
+James Mitchell approved the plain-language local checks on 28 November 2026. Codex ran them on the Mac the same day from the user-phase draft based on `7f07af85b0c7ad86ade19abc19db5df75be159ed`. The evidence directory for that draft run is `division-198-acceptance.L0P290`.
 
 On 28 November 2026, James accepted the reported depth-6 preview heap failure for this feature. The result remains recorded as a failure. Chunking the working set and measuring peak memory in the deployed API runtime are tracked in [#241](https://github.com/jamiemitchellconsultants/division-ontology/issues/241).
 
@@ -139,3 +139,18 @@ On 28 November 2026, James accepted the reported depth-6 preview heap failure fo
 | Q1 | Search p95 was 233 ms and depth-4 paths p95 was 108 ms. A bounded depth-6 trace returned 2,426,444 bytes in 1,595 ms. The five-trace depth-6 preview took 1,510 ms in the full suite and the test process reported 1,089 MiB against its 1 GiB assertion. In an isolated run the same test passed in 537 ms with a reported heap of 752 MiB. Both figures are managed heap measurements of the complete test process. |
 | Local browser, Q5 and Q6 | After installing the locked accessibility dependency, the browser rerun passed with zero axe violations on the checked impact and assessment views. Assessment version 2 survived restart and replay with the same frozen record and Markdown. The replay digest matched at journal position 430. The synthetic snapshot was `de9c812591f8f5eb070c31d6f39b54b0019818d545333917ecf1818c6b622cb7`. |
 | Deployed environment | Pending. |
+
+### Clean Mac run on 28 November 2026
+
+Codex ran the approved automated walkthrough and executable checks from clean revision `8adff907de92ecea3861bd4e76eb0aa309d35b2b`. Evidence is in `division-198-clean.6nBRws`. The local run had one accepted failure.
+
+| Check | Clean result |
+| --- | --- |
+| Node and C4 | 307 Node tests and 15 C4 acceptance tests passed. The C4 runner reported a clean checkout. |
+| .NET and Q1 | 565 of 566 passed. Search p95 was 201 ms and depth-4 paths p95 was 102 ms. A bounded depth-6 trace returned 2,426,444 bytes in 953 ms. Preview took 902 ms and the test process reported 1,027 MiB against the 1 GiB heap assertion. This was the previously accepted failure tracked in #241. |
+| Browser, Q5 and Q6 | The browser walkthrough, restart and replay checks passed on synthetic snapshot `a5b0ecc9fde8bbabc54e035bedd84371a5f6fbe579899ab2af2950a46c53b42e`. Axe reported zero violations on the checked impact and assessment views. Assessment version 2 had the same frozen content and Markdown after restart and replay. The replay digest matched at journal position 430. |
+| Home-lab configuration | The Compose configuration check passed. |
+
+### Home lab
+
+The [workspace images for `7f07af8`](https://github.com/jamiemitchellconsultants/division-ontology/actions/runs/46156566902) were published. The clean acceptance checkout is staged on `ai-mcp-server`, with the verified pre-feature synthetic fixture staged to exercise the rebuild. The deployed walkthrough remains pending entry of the fixture manager and reader passwords through the launcher's secure prompts.
