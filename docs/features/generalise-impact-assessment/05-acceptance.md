@@ -171,8 +171,25 @@ James Mitchell ran the automated walkthrough and deployed executable checks on `
 | Q5 restart and replay | The same version 2 record and Markdown reopened after restart and replay. The live, rebuilt and active projections reported the same digest `fd726d35396dfa96f56a25dc74f4cea7d188d7bf0108b96da848532b79641157` at journal position 892. |
 | Q6 browser accessibility | The impact journey used the keyboard and the impact, draft and saved views each reported zero axe violations. |
 
-The home-lab run used the Order Fulfilment fixture. Deployed verification remains open for scenarios that need other fixtures, such as Confluence evidence, a relationship master list, the reference-size graph, and a snapshot change while a draft or saved assessment is open. The shared runner's deferred independent reviewer item belongs to the runtime workspace follow-up [#65](https://github.com/jamiemitchellconsultants/division-ontology/issues/65).
+The standard home-lab run used the Order Fulfilment fixture. The supplemental run below covers the additional fixtures. The standard runner's deferred independent reviewer item belongs to the runtime workspace follow-up [#65](https://github.com/jamiemitchellconsultants/division-ontology/issues/65).
 
 ### Supplemental Mac verification on 28 November 2026
 
-Codex verified the supplemental launcher on a disposable Mac deployment. All ten check groups passed. The 100-run p95 was 118 ms for search and 68 ms for depth-four traces, and the API refused a citation outside the 500 returned paths. The synthetic Order Fulfilment snapshot `cbdf144ea31b59dd9daf7cb984085ce4fb7d53e150e4150655ae59739baf0cd4` was restored. Evidence is in `division-198-supp.pVKtDl/deployable.log`. The supplemental home-lab run remains pending.
+Codex verified the supplemental launcher on a disposable Mac deployment. All ten check groups passed. The 100-run p95 was 118 ms for search and 68 ms for depth-four traces, and the API refused a citation outside the 500 returned paths. The synthetic Order Fulfilment snapshot `cbdf144ea31b59dd9daf7cb984085ce4fb7d53e150e4150655ae59739baf0cd4` was restored. Evidence is in `division-198-supp.pVKtDl/deployable.log`.
+
+### Supplemental home-lab results on 28 November 2026
+
+James Mitchell ran the automated walkthrough and executable checks on `ai-mcp-server` via local Caddy. All **10 of 10 supplemental check groups passed** on workspace release `7f07af85b0c7ad86ade19abc19db5df75be159ed` with acceptance checkout `eaea2d92f57f25f745aa8203744a68751e161aa0`. The run also passed fixture and HTTPS ingress preflight. `run.json`, `impact-fixtures.log` and the eight manifest digests in `impact-fixtures.json` are in `C:\mcp\division-198-acceptance\evidence-db69290c-0a22-41e4-a1d4-078f381e8e7f`.
+
+| Deployed check | Walkthrough and executable result |
+| --- | --- |
+| Confluence and document evidence (B1–B3, B5, B23, B25–B27, B29, B38, Q3, Q4, Q7) | Passed the fixture checks for supported and unsupported leads, excerpts, missing metadata and text, and an unmapped view. The selected Markdown matched the pinned CLI output byte for byte. Repeat search, path and preview responses matched. Injected markup stayed inert, and the cited lines were absent from the public catalog and API specification. |
+| Relationships and pilot (B6–B14, B28, B37, B39) | Passed the tested master-list paths and gaps, reviewed crossings in both directions, the specialization boundary and the unlinked variant. Preview accepted a reviewed crossing without an evidence IRI. The pilot binding and its code excerpt were present, and the context diagram matched the CLI baseline. |
+| Access and pagination (B15, B19, B21, B31, Q2) | All checked routes returned 401 without sign-in. Save, edit and successor returned 403 for a reader, and preview refused a sign-off field. Lead pages returned 100, 100 and 50 unique results. The saved list advanced its cursor on a one-record page and rejected a limit of 51. |
+| Snapshot change (B33–B36, Q5) | An open draft was discarded after activation. The earlier synthetic assessment reopened with the same frozen content and Markdown, edits were refused, and its saved successor linked back to it. |
+| Reference graph (B40, Q1) | On the 10,000-node, 50,000-assertion fixture, p95 was **189 ms for search** and **88.5 ms for depth-four paths**, from 100 requests each. The bounded depth-six trace returned 500 paths and a truncation gap. Preview refused a citation outside that bound. |
+| Snapshot restoration | The runner restored Order Fulfilment snapshot `559358a29a3094efe0064a5d45d7aa69fa93b93bf53279e0eaee9ed274eadb99`. A separate server check confirmed it was active at journal position 903. The synthetic assessment and its successor remain in the acceptance journal. |
+
+Q1 used reference manifest `9b90d053b19e31f82d74309ad08af4f3ef325ccaccb3d47463fda775b97eaf1f` and the Linux amd64 API image at digest `sha256:28176ba302df9a3bb24db1b787021d991457f99ffef5797934fefcd473172ac6`. Docker applied no explicit per-container CPU or memory limit to the API. The timings include the signed-in browser request through local Caddy.
+
+The interrupted-write fault injection (B18, Q5), the 51-record saved-list fixture (B21), and the full pinned command-line corpus (B24, B37) have local executable evidence. The home-lab runs cover their selected deployed cases above. The local preview heap failure remains accepted for #198 and tracked in #241.
