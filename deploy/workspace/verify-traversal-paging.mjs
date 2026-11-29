@@ -64,7 +64,7 @@ async function login(role) {
 
 async function expectStatus(client, path, body, status) {
   const response = await client.call(path, body);
-  assert.equal(response.status, status, `${path} returned ${response.status}: ${JSON.stringify(response.data)?.slice(0, 300)}`);
+  assert.equal(response.status, status, `${path} returned ${response.status}`);
   return response;
 }
 
@@ -186,11 +186,11 @@ try {
       const endpoints = page.paths.flatMap(path => path.steps.flatMap(step => [step.from, step.to]));
       for (const key of endpoints) {
         const entity = page.entities.find(candidate => sameKey(candidate.key, key));
-        assert.ok(entity && entity.label && entity.provenance && 'available' in entity && Array.isArray(entity.annotations),
+        assert.ok(entity && entity.label && entity.provenance && 'available' in entity && Array.isArray(entity.annotationPage?.entries),
           `page lacks context for ${key.identifier}`);
       }
     }
-    record('B7', 'every page carries label, provenance, availability and annotations for its endpoints');
+    record('B7', 'every page carries label, provenance, availability and an annotation page for its endpoints');
 
     const incoming = await follow(reader, { ...outgoing, start: to, direction: 'incoming' });
     const incomingIds = incoming.flatMap(page => page.paths.map(signature)).filter(id => ids.has(id));
@@ -233,8 +233,30 @@ try {
 
     const note = await expectStatus(manager, '/api/contributions/annotations',
       { target: to, category: 'businessExplanation', text: `Paging staleness probe ${run}.` }, 201);
-    assertRestart(await reader.call('/api/traverse', { ...outgoing, cursor }), 409, 'staleCursor');
-    await expectStatus(manager, `/api/contributions/${note.data.id}/remove`, { expectedVersion: note.data.version }, 200);
+    try {
+      assertRestart(await reader.call('/api/traverse', { ...outgoing, cursor }), 409, 'staleCursor');
+      const detail = await expectStatus(reader, '/api/entities/detail', { key: to }, 200);
+      let page = detail.data.annotationPage;
+      const visited = new Set();
+      const entries = new Set();
+      do {
+        assert.ok(page.entries.length <= 50);
+        for (const entry of page.entries) {
+          assert.ok(!entries.has(entry.id), 'a collection entry appeared twice');
+          entries.add(entry.id);
+        }
+        if (!page.nextCursor) break;
+        assert.ok(!visited.has(page.nextCursor), 'a collection cursor did not advance');
+        visited.add(page.nextCursor);
+        page = (await expectStatus(reader, '/api/contributions/read/collection',
+          { kind: 'annotations', target: to, cursor: page.nextCursor }, 200)).data;
+        assert.ok(page.entries.length > 0);
+      } while (true);
+      assert.ok(entries.has(note.data.id), 'the reader recovered the seeded annotation');
+      record('B10', 'annotation continuation recovered the seeded record once');
+    } finally {
+      await expectStatus(manager, `/api/contributions/${note.data.id}/remove`, { expectedVersion: note.data.version }, 200);
+    }
     record('B11', 'an unrelated annotation made an outstanding cursor fail 409 staleCursor');
   }
 } finally {

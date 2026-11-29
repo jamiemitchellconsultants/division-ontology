@@ -102,7 +102,7 @@ internal static class ContributionReadRoutes
             var next = cursor.Ordinal + 1 < part.PartCount ? Encode(cursor with { Ordinal = cursor.Ordinal + 1 }) : null;
             var body = JsonSerializer.SerializeToUtf8Bytes(
                 new ContributionRecordPart(part.Ordinal, part.Bytes, part.TotalBytes, part.Sha256, next), WireOptions);
-            context.Response.ContentType = ContributionResponseBudget.JsonContentType;
+            ContributionResponseBudget.PrepareHeaders(context);
             return BoundedJson(body, context, "record");
         });
     }
@@ -127,7 +127,7 @@ internal static class ContributionReadRoutes
     private static async Task<IResult> WritePageAsync<T>(NpgsqlTransaction tx, T result, IReadOnlyList<OwnerPage> owners,
         HttpContext context, string route, CancellationToken token)
     {
-        context.Response.ContentType = ContributionResponseBudget.JsonContentType;
+        ContributionResponseBudget.PrepareHeaders(context);
         var headers = context.Response.Headers;
         var capacity = ContributionResponseBudget.BodyCapacity(headers, StatusCodes.Status200OK);
         var baseBytes = JsonSerializer.SerializeToUtf8Bytes(result, WireOptions);
@@ -139,6 +139,8 @@ internal static class ContributionReadRoutes
             throw BudgetExceeded();
         }
         var freshHeaders = new HeaderDictionary { ["Content-Type"] = ContributionResponseBudget.JsonContentType };
+        if (headers.TryGetValue(ContributionResponseBudget.InvocationHeader, out var invocation))
+            freshHeaders[ContributionResponseBudget.InvocationHeader] = invocation;
         var freshCapacity = ContributionResponseBudget.BodyCapacity(freshHeaders, StatusCodes.Status200OK);
         var emptyPageBytes = PageShellBytes(null);
 

@@ -1,15 +1,20 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Amazon.Lambda.Serialization.SystemTextJson;
 using RuntimeKnowledge.Api;
 using RuntimeKnowledge.Contracts;
 using RuntimeKnowledge.Store;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace RuntimeKnowledge.Tests;
 
 [Trait("Category", "Database")]
-public sealed class ContributionPagingTests
+public sealed class ContributionPagingTests(ITestOutputHelper output)
 {
     private const string Collection = "/api/contributions/read/collection";
     private static readonly CancellationToken None = CancellationToken.None;
@@ -34,6 +39,10 @@ public sealed class ContributionPagingTests
                 .GetProperty("targetProvenance").GetProperty("key").Deserialize<PublishedKey>(WorkspaceJson.Options)));
 
         var cursor = Cursor(first)!;
+        var lambda = api.CreateLambdaHost();
+        await AssertMeasuredAsync(lambda, reader, "/api/entities/detail", new EntityDetailRequest(s.A), detail, output);
+        await AssertMeasuredAsync(lambda, reader, Collection, new ContributionCollectionRequest("annotations", s.A, cursor),
+            pages[1], output);
         await CountRefusalAsync(api.CreateClient(), s.A, cursor, HttpStatusCode.Unauthorized, "authenticationRequired");
         await CountRefusalAsync(api.ClientWithToken([]), s.A, cursor, HttpStatusCode.Forbidden, "roleRequired");
         await new ContributionStore(s.Db).ApplyAsync(s.Actor, new CreateAnnotation(s.A, "businessExplanation", "Change"), None);
@@ -78,6 +87,7 @@ public sealed class ContributionPagingTests
         using var reader = api.ClientWithToken(["ReadKnowledgeGraph"]);
         var request = new TraversalRequest(s.A);
         var graph = await PostAsync(reader, "/api/traverse", request);
+        await AssertMeasuredAsync(api.CreateLambdaHost(), reader, "/api/traverse", request, graph, output);
         var secondOwner = Assert.Single(graph.GetProperty("entities").EnumerateArray(), entity =>
             entity.GetProperty("key").Deserialize<PublishedKey>(WorkspaceJson.Options) == s.B);
         var deferred = secondOwner.GetProperty("annotationPage");
@@ -115,6 +125,34 @@ public sealed class ContributionPagingTests
         Assert.True(new ContributionResponseBudget().Fits(bytes, headers, (int)response.StatusCode));
         using var json = JsonDocument.Parse(bytes);
         return json.RootElement.Clone();
+    }
+
+    internal static async Task AssertMeasuredAsync(LambdaHosting host, HttpClient reader, string route, object request,
+        JsonElement expected, ITestOutputHelper output)
+    {
+        var invocation = new ContributionResponseBudgetTests.FixtureContext(Guid.NewGuid().ToString("D"));
+        var gatewayRequest = ContributionResponseBudgetTests.Request(route, JsonSerializer.Serialize(request, WorkspaceJson.Options),
+            reader.DefaultRequestHeaders.Authorization?.ToString());
+        var response = await host.FunctionHandlerAsync(gatewayRequest, invocation);
+        Assert.Equal(200, response.StatusCode);
+        Assert.Equal(invocation.AwsRequestId, response.Headers[ContributionResponseBudget.InvocationHeader]);
+        using var marshalled = new MemoryStream();
+        new DefaultLambdaJsonSerializer().Serialize(response, marshalled);
+        using var metadata = JsonDocument.Parse(Assert.Single(invocation.Messages));
+        var measured = metadata.RootElement;
+        Assert.Equal(invocation.AwsRequestId, measured.GetProperty("requestId").GetString());
+        Assert.Equal(response.StatusCode, measured.GetProperty("statusCode").GetInt32());
+        Assert.Equal(marshalled.Length, measured.GetProperty("envelopeBytes").GetInt64());
+        Assert.InRange(marshalled.Length, 1, ContributionResponseBudget.MaxBytes);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(response.Body), JsonNode.Parse(expected.GetRawText())));
+        output.WriteLine(JsonSerializer.Serialize(new
+        {
+            environment = "local",
+            transport = "lambda",
+            simulated = true,
+            measurement = measured,
+            parityDigest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(response.Body)))
+        }, WorkspaceJson.Options));
     }
 
     private static async Task<IReadOnlyList<JsonElement>> CollectAsync(HttpClient client, PublishedKey target,

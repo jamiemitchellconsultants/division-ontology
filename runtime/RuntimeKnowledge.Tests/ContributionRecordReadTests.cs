@@ -7,12 +7,13 @@ using Microsoft.AspNetCore.WebUtilities;
 using RuntimeKnowledge.Contracts;
 using RuntimeKnowledge.Store;
 using Xunit;
+using Xunit.Abstractions;
 using static RuntimeKnowledge.Store.WorkspaceSql;
 
 namespace RuntimeKnowledge.Tests;
 
 [Trait("Category", "Database")]
-public sealed class ContributionRecordReadTests
+public sealed class ContributionRecordReadTests(ITestOutputHelper output)
 {
     private const string Route = "/api/contributions/read/record";
     private static readonly CancellationToken None = CancellationToken.None;
@@ -67,6 +68,8 @@ public sealed class ContributionRecordReadTests
         await RefusedAsync(anonymous, secondRequest, HttpStatusCode.Unauthorized, "authenticationRequired");
         await RefusedAsync(noRole, secondRequest, HttpStatusCode.Forbidden, "roleRequired");
         var second = await ReadAsync(secondRequest);
+        await ContributionPagingTests.AssertMeasuredAsync(api.CreateLambdaHost(), reader, Route, secondRequest,
+            JsonSerializer.SerializeToElement(second, WorkspaceJson.Options), output);
         var retry = await ReadAsync(secondRequest);
         Assert.Equal(1, retry.Ordinal);
         Assert.Equal(second.Base64, retry.Base64);

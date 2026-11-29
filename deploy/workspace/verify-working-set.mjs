@@ -243,6 +243,154 @@ export function compareSemanticRuns(baseline, candidate) {
   }
 }
 
+const contributionFamilies = ['small-details', 'wide-annotations', 'shared-traversal', 'oversized-record'];
+const contributionEnvelopeLimit = 5 * 1024 ** 2;
+const contributionPartBytes = 256 * 1024;
+const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+function validateCollectionProgress(pages, count, firstRoute) {
+  let cursor = null;
+  let entries = 0;
+  const issued = new Set();
+  for (const [index, page] of pages.entries()) {
+    const next = page.nextCursorDigest ?? null;
+    const canDefer = index === 0 && firstRoute === 'traversal' && next !== null;
+    if (page.route !== (index === 0 ? firstRoute : 'collection') ||
+        (page.cursorDigest ?? null) !== cursor || (index > 0 && cursor === null) ||
+        (next !== null && (!isDigest(next) || issued.has(next)))) {
+      throw new Error('Contribution collection cursor did not advance in order.');
+    }
+    if (!Number.isSafeInteger(page.entries) || page.entries < (canDefer ? 0 : 1) || page.entries > 50) {
+      throw new Error('Contribution collection returned an invalid entry count.');
+    }
+    if (next !== null) issued.add(next);
+    cursor = next;
+    entries += page.entries;
+  }
+  if (cursor !== null || entries !== count) throw new Error('Contribution collection did not recover its expected entry count.');
+}
+
+function validateRecordProgress(group) {
+  const [reference, ...parts] = group.samples;
+  if (!Number.isSafeInteger(group.standaloneEnvelopeBytes) || group.standaloneEnvelopeBytes <= contributionEnvelopeLimit ||
+      !['detail', 'collection'].includes(reference?.route) || !isDigest(reference.openTokenDigest)) {
+    throw new Error('Oversized record evidence must include its open reference and standalone envelope size.');
+  }
+  const total = parts[0]?.totalBytes;
+  if (!Number.isSafeInteger(total) || total <= contributionPartBytes) throw new Error('Supply the oversized record byte length.');
+  let cursor = reference.openTokenDigest;
+  let offset = 0;
+  let ordinal = 0;
+  let resumed = false;
+  let previous;
+  const issued = new Set([cursor]);
+  for (const part of parts) {
+    const next = part.nextCursorDigest ?? null;
+    const expected = Math.min(contributionPartBytes, total - offset);
+    if (part.route !== 'record' || part.totalBytes !== total) throw new Error('Record parts do not share one byte length.');
+    if (previous && part.ordinal === ordinal - 1) {
+      if (part.ordinal === 0 || part.cursorDigest !== previous.cursorDigest ||
+          next !== (previous.nextCursorDigest ?? null) || part.partBytes !== previous.partBytes ||
+          part.parityDigest !== previous.parityDigest) throw new Error('Record resume changed the retried part.');
+      resumed = true;
+      continue;
+    }
+    if (cursor === null || part.cursorDigest !== cursor || part.ordinal !== ordinal || part.partBytes !== expected ||
+        (next === null) !== (offset + expected === total) || (next && (!isDigest(next) || issued.has(next)))) {
+      throw new Error('Record part cursor, ordinal or bytes are inconsistent.');
+    }
+    if (next !== null) issued.add(next);
+    offset += expected;
+    cursor = next;
+    ordinal++;
+    previous = part;
+  }
+  if (offset !== total || cursor !== null) throw new Error('Record parts did not recover the full byte length.');
+  if (!resumed) throw new Error('Supply evidence of an interrupted and resumed record part.');
+}
+
+function validateContributionFamily(group) {
+  const annotations = group.samples.filter(sample => sample.ownerKind === 'annotations');
+  switch (group.family) {
+    case 'small-details': {
+      const codifications = group.samples.filter(sample => sample.ownerKind === 'codifications');
+      for (const pages of [annotations, codifications]) {
+        validateCollectionProgress(pages, 123, 'detail');
+        if (pages.map(page => page.entries).join() !== '50,50,23') throw new Error('Small details must fill 50, 50 and 23 entries.');
+      }
+      break;
+    }
+    case 'wide-annotations':
+      validateCollectionProgress(annotations, 123, 'detail');
+      if (group.textBytes !== 128 * 1024 || annotations[0].entries >= 50) {
+        throw new Error('Supply a size-limited page of 128 KiB annotations.');
+      }
+      break;
+    case 'shared-traversal': {
+      const [graph, ...continued] = group.samples;
+      if (group.textBytes !== 70 * 1024 || graph.route !== 'traversal' || !Array.isArray(graph.owners) ||
+          graph.owners.length !== 2 || new Set(graph.owners.map(owner => owner?.ownerDigest)).size !== 2 ||
+          !graph.owners.some(owner => owner?.occurrences > 1) || !graph.owners.some(owner => owner?.entries === 0) ||
+          !graph.owners.every(owner => isDigest(owner?.ownerDigest) && Number.isSafeInteger(owner.occurrences) && owner.occurrences > 0)) {
+        throw new Error('Supply two distinct traversal owners, a repeated owner and a zero-entry prefix.');
+      }
+      for (const owner of graph.owners) {
+        const pages = continued.filter(page => page.ownerDigest === owner.ownerDigest);
+        validateCollectionProgress([{ ...owner, route: 'traversal' }, ...pages], 50, 'traversal');
+      }
+      break;
+    }
+    case 'oversized-record':
+      validateRecordProgress(group);
+      break;
+  }
+}
+
+export function validateContributionRun(record) {
+  if (record?.environment !== 'aws' || record.simulated || record.transport !== 'lambda') {
+    throw new Error('Contribution qualification requires deployed Lambda evidence.');
+  }
+  if (!hasText(record.release) || !isDigest(record.fixtureDigest)) {
+    throw new Error('Pin the deployed release and contribution fixture digest.');
+  }
+  if (!Array.isArray(record.cases) || record.cases.length !== contributionFamilies.length * 2) {
+    throw new Error('Supply every contribution family at one and four concurrent requests.');
+  }
+  const groups = new Set();
+  const requestIds = new Set();
+  for (const group of record.cases) {
+    const key = `${group?.family}/${group?.concurrency}`;
+    if (!contributionFamilies.includes(group?.family) || ![1, 4].includes(group.concurrency) || groups.has(key)) {
+      throw new Error('Contribution family or concurrency is unknown or duplicated.');
+    }
+    groups.add(key);
+    if (!isDigest(group.parityDigest) || group.parityDigest !== group.expectedParityDigest) {
+      throw new Error('Contribution workload does not match pinned fixture parity.');
+    }
+    if (!Array.isArray(group.samples) || !group.samples.length) throw new Error('A contribution family needs response samples.');
+    for (const sample of group.samples) {
+      if (!hasText(sample?.requestId) || requestIds.has(sample.requestId) ||
+          sample.requestId !== sample.measurement?.requestId) throw new Error('A contribution sample needs a unique matched Lambda request ID.');
+      requestIds.add(sample.requestId);
+      if (sample.simulated || sample.measurement.simulated ||
+          (sample.environment !== undefined && sample.environment !== 'aws') ||
+          (sample.measurement.environment !== undefined && sample.measurement.environment !== 'aws')) {
+        throw new Error('Every sample must come from the deployed Lambda environment.');
+      }
+      if (!['detail', 'collection', 'traversal', 'record'].includes(sample.route) ||
+          sample.measurement.route !== sample.route) throw new Error('The Lambda measurement must match the contribution route.');
+      if (!Number.isSafeInteger(sample.status) || sample.status < 200 || sample.status >= 300 ||
+          sample.status !== sample.measurement.statusCode) throw new Error('Contribution samples require a measured successful response.');
+      const bytes = sample.measurement.envelopeBytes;
+      if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > contributionEnvelopeLimit) {
+        throw new Error('A measured Lambda contribution envelope must fit within 5 MiB.');
+      }
+      if (!isDigest(sample.parityDigest)) throw new Error('Supply a parity digest for every contribution sample.');
+    }
+    validateContributionFamily(group);
+  }
+}
+
 async function readEvidenceJson(path, label) {
   const contents = await readFile(path, 'utf8');
   try {
@@ -262,6 +410,12 @@ async function readDeploymentRelease(path) {
 }
 
 async function main(args, env) {
+  if (args[0] === 'qualify-contributions' && args.length === 2) {
+    const record = await readEvidenceJson(args[1], 'Contribution record');
+    validateContributionRun(record);
+    console.log(JSON.stringify({ release: record.release, environment: record.environment, cases: record.cases.length }));
+    return;
+  }
   if (args[0] === 'compare-semantic' && args.length === 3) {
     const baseline = await readEvidenceJson(args[1], 'Baseline record');
     const candidate = await readEvidenceJson(args[2], 'Candidate record');
@@ -289,7 +443,7 @@ async function main(args, env) {
     return;
   }
   if (args.length !== 1 || args[0] !== 'smoke') {
-    throw new Error('Use verify-working-set.mjs smoke, validate RUN.json [BASELINE.json], or compare-semantic BASELINE.json CANDIDATE.json.');
+    throw new Error('Use verify-working-set.mjs smoke, validate RUN.json [BASELINE.json], compare-semantic BASELINE.json CANDIDATE.json, or qualify-contributions RUN.json.');
   }
   const result = await runSmoke({
     baseUrl: env.WORKSPACE_VERIFY_ORIGIN,

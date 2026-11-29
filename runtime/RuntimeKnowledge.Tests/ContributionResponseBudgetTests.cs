@@ -59,13 +59,14 @@ public sealed class ContributionResponseBudgetTests
         var body = Body("short");
         var host = Host(async context =>
         {
-            context.Response.ContentType = "application/json; charset=utf-8";
+            ContributionResponseBudget.PrepareHeaders(context);
             ContributionResponseBudget.MarkCovered(context, "collection");
             await context.Response.Body.WriteAsync(body);
         });
         var context = new FixtureContext();
         var response = await host.FunctionHandlerAsync(Request(), context);
         Assert.Equal(200, response.StatusCode);
+        Assert.Equal(context.AwsRequestId, response.Headers[ContributionResponseBudget.InvocationHeader]);
         var log = Assert.Single(context.Messages);
         Assert.Contains("collection", log);
         Assert.Contains("fixture-request", log);
@@ -96,24 +97,29 @@ public sealed class ContributionResponseBudgetTests
         builder.Configure(app => app.Run(handler));
     });
 
-    private static APIGatewayHttpApiV2ProxyRequest Request() => new()
+    internal static APIGatewayHttpApiV2ProxyRequest Request(string path = "/fixture", string? body = null, string? bearer = null) => new()
     {
         Version = "2.0",
-        RawPath = "/fixture",
+        RawPath = path,
+        Body = body,
+        Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Content-Type"] = ContributionResponseBudget.JsonContentType, ["Authorization"] = bearer ?? ""
+        },
         RequestContext = new APIGatewayHttpApiV2ProxyRequest.ProxyRequestContext
         {
             DomainName = "workspace.test",
             Http = new APIGatewayHttpApiV2ProxyRequest.HttpDescription
             {
-                Method = "POST", Path = "/fixture", Protocol = "HTTP/1.1", SourceIp = "127.0.0.1"
+                Method = "POST", Path = path, Protocol = "HTTP/1.1", SourceIp = "127.0.0.1"
             }
         }
     };
 
-    private sealed class FixtureContext : ILambdaContext
+    internal sealed class FixtureContext(string requestId = "fixture-request") : ILambdaContext
     {
         public List<string> Messages { get; } = [];
-        public string AwsRequestId => "fixture-request";
+        public string AwsRequestId => requestId;
         public IClientContext ClientContext => null!;
         public string FunctionName => "fixture";
         public string FunctionVersion => "1";

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { compareSemanticRuns, runSmoke, validateRun } from '../deploy/workspace/verify-working-set.mjs';
+import { compareSemanticRuns, runSmoke, validateContributionRun, validateRun } from '../deploy/workspace/verify-working-set.mjs';
 
 test('pins the observed release before checking the protected workspace boundary', async () => {
   const calls = [];
@@ -297,5 +297,88 @@ test('compares semantic run files and reports the recorded environment', async (
     });
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+const maxEnvelope = 5 * 1024 ** 2;
+const evidenceDigest = number => number.toString(16).padStart(64, '0');
+
+function contributionQualification() {
+  let sequence = 0;
+  const sample = (route, fields = {}) => {
+    const requestId = `lambda-${++sequence}`;
+    return { route, requestId, status: 200, parityDigest: evidenceDigest(sequence),
+      measurement: { requestId, route, statusCode: 200, envelopeBytes: maxEnvelope }, ...fields };
+  };
+  const collection = (ownerKind, ownerDigest, counts, initial = null) => {
+    let cursorDigest = initial;
+    return counts.map((entries, index) => {
+      const nextCursorDigest = index + 1 < counts.length ? evidenceDigest(sequence + 10_000) : null;
+      const response = sample(index || initial ? 'collection' : 'detail',
+        { ownerKind, ownerDigest, entries, cursorDigest, nextCursorDigest });
+      cursorDigest = nextCursorDigest;
+      return response;
+    });
+  };
+  const cases = [1, 4].flatMap(concurrency => {
+    const firstOwner = evidenceDigest(1);
+    const deferredOwner = evidenceDigest(2);
+    const firstCursor = evidenceDigest(100);
+    const deferredCursor = evidenceDigest(101);
+    const openTokenDigest = evidenceDigest(200);
+    const parts = [];
+    const totalBytes = maxEnvelope + 1;
+    const partSize = 256 * 1024;
+    let cursorDigest = openTokenDigest;
+    for (let ordinal = 0; ordinal * partSize < totalBytes; ordinal++) {
+      const partBytes = Math.min(partSize, totalBytes - ordinal * partSize);
+      const nextCursorDigest = (ordinal + 1) * partSize < totalBytes ? evidenceDigest(ordinal + 201) : null;
+      const part = { ordinal, partBytes, totalBytes, cursorDigest, nextCursorDigest, parityDigest: evidenceDigest(300 + ordinal) };
+      parts.push(sample('record', part));
+      if (ordinal === 1) parts.push(sample('record', part));
+      cursorDigest = nextCursorDigest;
+    }
+    return [
+      { family: 'small-details', samples: [
+        ...collection('annotations', firstOwner, [50, 50, 23]),
+        ...collection('codifications', deferredOwner, [50, 50, 23])
+      ] },
+      { family: 'wide-annotations', textBytes: 128 * 1024,
+        samples: collection('annotations', firstOwner, [39, 39, 39, 6]) },
+      { family: 'shared-traversal', textBytes: 70 * 1024, samples: [
+        sample('traversal', { owners: [
+          { ownerDigest: firstOwner, occurrences: 2, entries: 49, nextCursorDigest: firstCursor },
+          { ownerDigest: deferredOwner, occurrences: 3, entries: 0, nextCursorDigest: deferredCursor }
+        ] }),
+        ...collection('annotations', firstOwner, [1], firstCursor),
+        ...collection('annotations', deferredOwner, [50], deferredCursor)
+      ] },
+      { family: 'oversized-record', standaloneEnvelopeBytes: maxEnvelope + 100,
+        samples: [sample('detail', { openTokenDigest }), ...parts] }
+    ].map(group => ({ ...group, concurrency, parityDigest: evidenceDigest(150), expectedParityDigest: evidenceDigest(150) }));
+  });
+  return { environment: 'aws', transport: 'lambda', release: 'candidate', fixtureDigest: evidenceDigest(42), cases };
+}
+
+test('qualifies every contribution family with correlated Lambda envelopes at the boundary', () => {
+  assert.doesNotThrow(() => validateContributionRun(contributionQualification()));
+  for (const [change, error] of [
+    [record => { record.cases.pop(); }, /family/i],
+    [record => { record.environment = 'local'; }, /deployed Lambda/i],
+    [record => { record.cases[0].samples[0].measurement.envelopeBytes++; }, /envelope/i],
+    [record => { delete record.cases[0].samples[0].measurement.envelopeBytes; }, /envelope/i],
+    [record => { record.cases[0].samples[0].measurement.requestId = 'wrong-invocation'; }, /request/i],
+    [record => { record.cases[0].samples[0].measurement.route = 'record'; }, /route/i],
+    [record => { record.cases[0].samples[0].measurement.simulated = true; }, /deployed Lambda/i],
+    [record => {
+      const page = record.cases[0].samples[1];
+      page.nextCursorDigest = page.cursorDigest;
+    }, /cursor/i],
+    [record => { record.cases[3].samples.splice(3, 1); }, /resum/i],
+    [record => { record.cases[3].samples.pop(); }, /record|bytes/i]
+  ]) {
+    const record = contributionQualification();
+    change(record);
+    assert.throws(() => validateContributionRun(record), error);
   }
 });

@@ -4,6 +4,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Amazon.Lambda.APIGatewayEvents;
 using Amazon.Lambda.AspNetCoreServer;
+using Amazon.Lambda.Core;
 using Amazon.Lambda.Serialization.SystemTextJson;
 using Microsoft.Extensions.Primitives;
 
@@ -13,6 +14,7 @@ public sealed class ContributionResponseBudget
 {
     public const int MaxBytes = 5 * 1024 * 1024;
     internal const string JsonContentType = "application/json; charset=utf-8";
+    internal const string InvocationHeader = "X-Workspace-Invocation-Id";
     internal static readonly object CoveredResponse = new();
     private static readonly BudgetSerializer Serializer = new();
     private static readonly LambdaHosting EncodingRules = new();
@@ -34,6 +36,13 @@ public sealed class ContributionResponseBudget
     }
 
     internal static void MarkCovered(HttpContext context, string route) => context.Items[CoveredResponse] = route;
+
+    internal static void PrepareHeaders(HttpContext context)
+    {
+        context.Response.ContentType = JsonContentType;
+        if (context.Items.TryGetValue(AbstractAspNetCoreFunction.LAMBDA_CONTEXT, out var value) && value is ILambdaContext invocation)
+            context.Response.Headers[InvocationHeader] = invocation.AwsRequestId;
+    }
 
     internal static long BodyCapacity(IHeaderDictionary headers, int statusCode) =>
         MaxBytes - Serializer.FrameBytes(CreateEnvelope(headers, statusCode));

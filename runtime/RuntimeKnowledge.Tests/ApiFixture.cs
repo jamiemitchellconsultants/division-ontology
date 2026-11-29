@@ -112,6 +112,23 @@ internal sealed class ApiFixture : IAsyncDisposable
 
     public HttpClient CreateClient() => _factory.CreateClient();
 
+    internal LambdaHosting CreateLambdaHost() => new(builder =>
+    {
+        var metadata = new OpenIdConnectConfiguration { Issuer = Issuer };
+        metadata.SigningKeys.Add(_signingKey);
+        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Workspace"] = _scenario.ConnectionString,
+            ["Workspace:Identity:Provider"] = _provider,
+            ["Workspace:Identity:Issuer"] = Issuer,
+            ["Workspace:Identity:Audience"] = Audience,
+            ["Workspace:Identity:ClientId"] = ClientId
+        }));
+        builder.ConfigureServices(services => services.PostConfigure<JwtBearerOptions>(
+            JwtBearerDefaults.AuthenticationScheme, options =>
+                options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata)));
+    });
+
     internal Scenario Scenario => _scenario;
 
     public T Service<T>() where T : notnull => _factory.Services.GetRequiredService<T>();
