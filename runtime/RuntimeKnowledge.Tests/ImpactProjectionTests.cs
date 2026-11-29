@@ -38,7 +38,7 @@ public sealed class ImpactProjectionTests
     {
         await using var scenario = await Scenario.OpenAsync();
         var fixture = Fixture(scenario.Bundles);
-        await scenario.Store.StageAsync(fixture.Snapshot, None);
+        await StageLegacyAsync(scenario, fixture.Snapshot);
         var writer = new ImpactProjectionWriter(scenario.Bundles);
         var first = Assert.IsType<PreparedImpactProjection>(await writer.PrepareAsync(fixture.Snapshot, None));
         var spool = first.SpoolPath;
@@ -100,7 +100,7 @@ public sealed class ImpactProjectionTests
         Assert.Null(await writer.PrepareAsync(legacy, None));
         var error = await Assert.ThrowsAsync<WorkspaceException>(() => writer.PrepareAsync(corrupt.Snapshot, None));
         Assert.Equal("invalidBundle", error.Code);
-        await scenario.Store.StageAsync(fixture.Snapshot, None);
+        await StageLegacyAsync(scenario, fixture.Snapshot);
         await using var prepared = Assert.IsType<PreparedImpactProjection>(await writer.PrepareAsync(fixture.Snapshot, None));
         await using var connection = await scenario.Db.OpenAsync(None);
         await using (var interrupted = await connection.BeginTransactionAsync(None))
@@ -129,6 +129,15 @@ public sealed class ImpactProjectionTests
         Assert.Equal(0L, await ScalarAsync(check, "SELECT count(*) FROM workspace_projection.impact_projection_blocks", None));
         Assert.True(await writer.PublishAsync(check, live.Generation, prepared, None));
         await check.CommitAsync(None);
+    }
+
+    internal static async Task StageLegacyAsync(Scenario scenario, string id)
+    {
+        var bundle = await new BundleReader(scenario.Bundles).ReadAsync(id, None);
+        await using var connection = await scenario.Db.OpenAsync(None);
+        await using var tx = await connection.BeginTransactionAsync(None);
+        await SnapshotStore.StageProjectionAsync(tx, await ReadStateAsync(tx, None), bundle, None);
+        await tx.CommitAsync(None);
     }
 
     private static async Task<string[]> ReadKeysAsync(NpgsqlTransaction tx, Guid generation, string snapshot, string kind, string order)

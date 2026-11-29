@@ -7,15 +7,19 @@ namespace RuntimeKnowledge.Store;
 public sealed class SnapshotStore(Db db, IBundleObjects objects, TimeProvider? clock = null)
 {
     private readonly BundleReader _reader = new(objects);
+    private readonly ImpactProjectionWriter _impact = new(objects);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<SnapshotCandidate> StageAsync(string manifestId, CancellationToken cancellationToken)
     {
         var bundle = await _reader.ReadAsync(manifestId, cancellationToken);
+        await using var indexed = ImpactModels.HasImpactInput(bundle)
+            ? await _impact.PrepareAsync(manifestId, cancellationToken) : null;
         await using var connection = await db.OpenAsync(cancellationToken);
         await using var tx = await connection.BeginTransactionAsync(cancellationToken);
         var state = await ReadStateAsync(tx, cancellationToken);
         await StageProjectionAsync(tx, state, bundle, cancellationToken);
+        if (indexed is not null) await _impact.PublishAsync(tx, state.Generation, indexed, cancellationToken);
         await ExecuteAsync(tx, """
             UPDATE workspace_projection.snapshots SET index_requested = true
             WHERE generation = $1 AND snapshot_id = $2
@@ -24,98 +28,114 @@ public sealed class SnapshotStore(Db db, IBundleObjects objects, TimeProvider? c
         return new SnapshotCandidate(manifestId, state.SnapshotId == manifestId ? "active" : "staged");
     }
 
-    public async Task<long> ActivateAsync(string manifestId, CancellationToken cancellationToken)
+    public async Task<long> ActivateAsync(string manifestId, CancellationToken token)
     {
         if (!BundleReader.Hex(manifestId, 64)) throw new WorkspaceException("invalidBundle", "Invalid snapshot digest.");
-        await using var connection = await db.OpenAsync(cancellationToken);
-        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
-        await LockHeadAsync(tx, cancellationToken);
-        var state = await ReadStateAsync(tx, cancellationToken);
-        if (state.WritesPaused) throw new WorkspaceException("writesPaused", "Workspace writes are paused for rebuild.");
-        if (state.SnapshotId == manifestId)
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            await RepairModelAsync(tx, state, manifestId, cancellationToken);
-            await tx.CommitAsync(cancellationToken);
-            return state.ActivationPosition ?? throw new InvalidOperationException("Activation position missing.");
+            var (position, repair) = await ActivateIfReadyAsync(manifestId, token);
+            if (position is { } activated) return activated;
+            await RepairSnapshotAsync(repair!, token);
         }
-        if (await ScalarAsync(tx, """
-            SELECT EXISTS (SELECT FROM workspace_projection.snapshots WHERE generation = $1 AND snapshot_id = $2)
-            """, cancellationToken, state.Generation, manifestId) is not true)
-            throw new WorkspaceException("snapshotNotStaged", "Stage and validate the snapshot before activation.");
+        throw new WorkspaceException("snapshotProjectionPending", "The impact projection is not ready in the active generation.");
+    }
 
-        var profile = await IndexRepository.ReadActiveProfileAsync(tx, cancellationToken);
-        if (profile is not null && !await IndexRepository.BaselineReadyAsync(tx, state.Generation, manifestId,
-            profile.Id, cancellationToken))
-            throw new WorkspaceException("snapshotIndexPending", "The staged snapshot is waiting for its baseline search index.");
-        // Only once activation will go ahead, so a pending index never rebuilds the model under the lock.
-        await RepairModelAsync(tx, state, manifestId, cancellationToken);
+    private async Task<(long? Position, RepairPlan? Repair)> ActivateIfReadyAsync(string manifestId, CancellationToken token)
+    {
+        await using var connection = await db.OpenAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(token);
+        await LockHeadAsync(tx, token);
+        var state = await ReadStateAsync(tx, token);
+        if (state.WritesPaused) throw new WorkspaceException("writesPaused", "Workspace writes are paused for rebuild.");
+
+        var impactInput = (bool?)await ScalarAsync(tx, """
+            SELECT EXISTS (SELECT FROM jsonb_array_elements(s.manifest->'files') f WHERE f->>'role' = 'impactInput')
+            FROM workspace_projection.snapshots s WHERE s.generation = $1 AND s.snapshot_id = $2
+            """, token, state.Generation, manifestId)
+            ?? throw new WorkspaceException("snapshotNotStaged", "Stage and validate the snapshot before activation.");
+
+        if (state.SnapshotId != manifestId)
+        {
+            var profile = await IndexRepository.ReadActiveProfileAsync(tx, token);
+            if (profile is not null && !await IndexRepository.BaselineReadyAsync(tx, state.Generation, manifestId, profile.Id, token))
+                throw new WorkspaceException("snapshotIndexPending", "The staged snapshot is waiting for its baseline search index.");
+        }
+        if (impactInput)
+        {
+            var legacy = !await ImpactModels.ExistsAsync(tx, state.Generation, manifestId, token);
+            var indexed = await ImpactProjectionWriter.ReadDigestAsync(tx, state.Generation, manifestId, token) is null;
+            if (legacy || indexed) return (null, new RepairPlan(state.Generation, manifestId, legacy, indexed));
+        }
+
+        if (state.SnapshotId == manifestId)
+            return (state.ActivationPosition ?? throw new InvalidOperationException("Activation position missing."), null);
 
         var position = await AppendAsync(tx, "snapshotActivated", manifestId, null, null, null,
-            _clock.GetUtcNow(), new { manifestId }, cancellationToken);
+            _clock.GetUtcNow(), new { manifestId }, token);
         await ExecuteAsync(tx, """
             UPDATE workspace_projection.state SET snapshot_id = $1, activation_position = $2 WHERE singleton
-            """, cancellationToken, manifestId, position);
+            """, token, manifestId, position);
         await ExecuteAsync(tx, """
             UPDATE workspace_projection.snapshots SET index_requested = false
             WHERE generation = $1 AND snapshot_id = $2
-            """, cancellationToken, state.Generation, manifestId);
-        await tx.CommitAsync(cancellationToken);
-        return position;
+            """, token, state.Generation, manifestId);
+        await tx.CommitAsync(token);
+        return (position, null);
     }
 
-    /// <summary>ADR 0036, amended: builds the missing model of every snapshot the journal has activated in this
-    /// generation whose staged manifest lists impact input. Each model is stored in its own short transaction,
-    /// outside the journal-head lock, and nothing is done while writes are paused for a rebuild. Returns how many
-    /// models it stored.</summary>
+    /// <summary>Repairs legacy packages for activated snapshots and v2 for activated or staged snapshots.</summary>
     public async Task<int> RepairModelsAsync(CancellationToken token)
     {
-        List<string> missing = [];
+        List<RepairPlan> missing = [];
         await using (var connection = await db.OpenAsync(token))
         await using (var tx = await connection.BeginTransactionAsync(token))
         {
             var state = await ReadStateAsync(tx, token);
             if (state.WritesPaused) return 0;
             await using var command = Command(tx, """
-                SELECT DISTINCT s.snapshot_id FROM workspace_projection.snapshots s
-                 WHERE s.generation = $1
-                   AND EXISTS (SELECT FROM workspace_journal.events e
-                                WHERE e.event_type = 'snapshotActivated' AND e.snapshot_id = s.snapshot_id)
-                   AND EXISTS (SELECT FROM jsonb_array_elements(s.manifest -> 'files') f WHERE f ->> 'role' = 'impactInput')
-                   AND NOT EXISTS (SELECT FROM workspace_projection.impact_models m
-                                    WHERE m.generation = s.generation AND m.snapshot_id = s.snapshot_id)
-                 ORDER BY s.snapshot_id
-                """, state.Generation);
+                WITH snapshots AS (
+                    SELECT s.snapshot_id, s.index_requested,
+                           m.snapshot_id IS NULL AS legacy, p.snapshot_id IS NULL AS indexed,
+                           EXISTS (SELECT FROM workspace_journal.events e
+                                   WHERE e.event_type = 'snapshotActivated' AND e.snapshot_id = s.snapshot_id) AS activated
+                    FROM workspace_projection.snapshots s
+                    LEFT JOIN workspace_projection.impact_models m USING (generation, snapshot_id)
+                    LEFT JOIN workspace_projection.impact_projection_ready p
+                      ON p.generation = s.generation AND p.snapshot_id = s.snapshot_id AND p.format = $2
+                    WHERE s.generation = $1
+                      AND EXISTS (SELECT FROM jsonb_array_elements(s.manifest->'files') f WHERE f->>'role' = 'impactInput')
+                )
+                SELECT snapshot_id, legacy, indexed FROM snapshots
+                WHERE activated AND (legacy OR indexed) OR index_requested AND indexed
+                ORDER BY snapshot_id
+                """, state.Generation, ImpactProjectionWriter.Format);
             await using var rows = await command.ExecuteReaderAsync(token);
-            while (await rows.ReadAsync(token)) missing.Add(rows.GetString(0));
+            while (await rows.ReadAsync(token))
+                missing.Add(new RepairPlan(state.Generation, rows.GetString(0), rows.GetBoolean(1), rows.GetBoolean(2)));
         }
 
         var repaired = 0;
-        foreach (var snapshotId in missing)
-        {
-            var bundle = await _reader.ReadAsync(snapshotId, token);
-            await using var connection = await db.OpenAsync(token);
-            await using var tx = await connection.BeginTransactionAsync(token);
-            var state = await ReadStateAsync(tx, token);
-            if (state.WritesPaused) break;
-            if (await ImpactModels.ExistsAsync(tx, state.Generation, snapshotId, token)) continue;
-            await ImpactModels.StageAsync(tx, state, bundle, token);
-            await tx.CommitAsync(token);
-            repaired++;
-        }
+        foreach (var snapshot in missing)
+            if (await RepairSnapshotAsync(snapshot, token)) repaired++;
         return repaired;
     }
 
-    // ADR 0036: a snapshot staged without its model, for example by an older worker, gains it here. The bundle is
-    // read only when the model is missing and the staged manifest lists impact input.
-    private async Task RepairModelAsync(NpgsqlTransaction tx, ProjectionState state, string manifestId, CancellationToken token)
+    private async Task<bool> RepairSnapshotAsync(RepairPlan plan, CancellationToken token)
     {
-        if (await ImpactModels.ExistsAsync(tx, state.Generation, manifestId, token)) return;
-        if (await ScalarAsync(tx, """
-            SELECT EXISTS (SELECT FROM workspace_projection.snapshots s, jsonb_array_elements(s.manifest -> 'files') f
-                            WHERE s.generation = $1 AND s.snapshot_id = $2 AND f ->> 'role' = 'impactInput')
-            """, token, state.Generation, manifestId) is not true) return;
-        await ImpactModels.StageAsync(tx, state, await _reader.ReadAsync(manifestId, token), token);
+        await using var indexed = plan.Indexed ? await _impact.PrepareAsync(plan.SnapshotId, token) : null;
+        var legacy = plan.Legacy ? ImpactModels.Prepare(await _reader.ReadAsync(plan.SnapshotId, token)) : null;
+        await using var connection = await db.OpenAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(token);
+        var state = await ReadStateAsync(tx, token);
+        if (state.Generation != plan.Generation || state.WritesPaused) return false;
+        var repaired = legacy is not null && await ImpactModels.StoreAsync(tx, state.Generation, plan.SnapshotId, legacy, token);
+        if (indexed is not null)
+            repaired |= await _impact.PublishAsync(tx, state.Generation, indexed, token);
+        await tx.CommitAsync(token);
+        return repaired;
     }
+
+    private sealed record RepairPlan(Guid Generation, string SnapshotId, bool Legacy, bool Indexed);
 
     internal static async Task StageProjectionAsync(NpgsqlTransaction tx, ProjectionState state,
         VerifiedBundle bundle, CancellationToken token)

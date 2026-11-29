@@ -15,6 +15,11 @@ public static class ImpactModels
     internal static async Task StageAsync(NpgsqlTransaction tx, ProjectionState state, VerifiedBundle bundle, CancellationToken token)
     {
         if (!HasImpactInput(bundle) || await ExistsAsync(tx, state.Generation, bundle.SnapshotId, token)) return;
+        await StoreAsync(tx, state.Generation, bundle.SnapshotId, Prepare(bundle), token);
+    }
+
+    internal static PreparedModel Prepare(VerifiedBundle bundle)
+    {
         var (package, sha256) = ModelPackage.Create(bundle.SnapshotId, bundle.ManifestBytes,
             digest => bundle.ImpactObjects[digest]);
         try
@@ -25,11 +30,17 @@ public static class ImpactModels
         {
             throw new WorkspaceException("invalidBundle", "Impact input is invalid: " + ex.Message, ex);
         }
+        return new PreparedModel(package, sha256);
+    }
+
+    internal static async Task<bool> StoreAsync(NpgsqlTransaction tx, Guid generation, string snapshotId,
+        PreparedModel prepared, CancellationToken token) =>
         await ExecuteAsync(tx, """
             INSERT INTO workspace_projection.impact_models (generation, snapshot_id, package, package_sha256)
                 VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING
-            """, token, state.Generation, bundle.SnapshotId, package, sha256);
-    }
+            """, token, generation, snapshotId, prepared.Package, prepared.Digest) == 1;
+
+    internal sealed record PreparedModel(byte[] Package, string Digest);
 
     internal static bool HasImpactInput(VerifiedBundle bundle) => bundle.Manifest.Files.Any(f => f.Role == "impactInput");
 
