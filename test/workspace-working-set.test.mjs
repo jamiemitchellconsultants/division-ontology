@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { runSmoke, validateRun } from '../deploy/workspace/verify-working-set.mjs';
+import { compareSemanticRuns, runSmoke, validateRun } from '../deploy/workspace/verify-working-set.mjs';
 
 test('pins the observed release before checking the protected workspace boundary', async () => {
   const calls = [];
@@ -193,5 +193,94 @@ test('rejects sample provenance that contradicts its run', () => {
     assert.throws(() => validateRun({
       ...candidate, workloads: [{ ...sample, [field]: value }]
     }, baseline), error);
+  }
+});
+
+function semanticRun(phase) {
+  const groups = [10_000, 20_000].flatMap(eligible => [1, 4].map(concurrency => ({
+    eligible,
+    concurrency,
+    count: 100,
+    peakAboveIdleBytes: 64 * 1024 ** 2,
+    tempBytes: 4096,
+    p95Ms: 25,
+    parityDigest: 'a'.repeat(64)
+  })));
+  return {
+    ...baseline,
+    phase,
+    release: phase,
+    groups,
+    workloads: groups.flatMap(({ eligible, concurrency, count, p95Ms }) =>
+      Array.from({ length: count }, (_, index) => ({
+        requestId: `${phase}-${eligible}-${concurrency}-${index}`,
+        case: 'semantic-pinned-query',
+        concurrency,
+        parameters: { eligible, limit: 100 },
+        status: 200,
+        elapsedMs: index < 94 ? 5 : p95Ms
+      })))
+  };
+}
+
+test('compares all four exact-search workloads against baseline parity and limits', () => {
+  const original = semanticRun('baseline');
+  const next = semanticRun('candidate');
+  assert.doesNotThrow(() => compareSemanticRuns(original, next));
+  assert.doesNotThrow(() => compareSemanticRuns(original, { ...next, groups: [...next.groups].reverse() }));
+  for (const [field, value, error] of [
+    ['count', 99, /count/i],
+    ['parityDigest', 'b'.repeat(64), /parity/i],
+    ['peakAboveIdleBytes', original.dbBudgetBytes + 1, /budget/i],
+    ['tempBytes', 4097, /temporary/i],
+    ['p95Ms', 26, /p95/i]
+  ]) {
+    const groups = [{ ...next.groups[0], [field]: value }, ...next.groups.slice(1)];
+    assert.throws(() => compareSemanticRuns(original, { ...next, groups }), error);
+  }
+});
+
+test('uses each group’s measured p95 and rejects reused or missing samples', () => {
+  const original = semanticRun('baseline');
+  const next = semanticRun('candidate');
+  const modified = change => ({ ...next, workloads: next.workloads.map(change) });
+  const slow = modified((sample, index) => index >= 94 && index < 100
+    ? { ...sample, elapsedMs: 26 } : sample);
+  assert.throws(() => compareSemanticRuns(original, slow), /p95/i);
+  assert.throws(() => compareSemanticRuns(original, {
+    ...slow, groups: [{ ...next.groups[0], p95Ms: 26 }, ...next.groups.slice(1)]
+  }), /p95/i);
+  assert.throws(() => compareSemanticRuns(original, modified((sample, index) =>
+    index === 0 ? { ...sample, requestId: original.workloads[0].requestId } : sample)), /request id/i);
+  assert.throws(() => compareSemanticRuns(
+    { ...original, workloads: original.workloads.slice(1) },
+    { ...next, workloads: next.workloads.slice(1) }
+  ), /count/i);
+  assert.throws(() => compareSemanticRuns(original, {
+    ...next, groups: [...next.groups.slice(1), next.groups[1]]
+  }), /group/i);
+  assert.throws(() => compareSemanticRuns({
+    ...original, dbBudgetBytes: original.dbBudgetBytes + 1
+  }, next), /budget/i);
+});
+
+test('compares semantic run files and reports the recorded environment', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'semantic-run-test-'));
+  try {
+    const baselineFile = join(directory, 'baseline.json');
+    const candidateFile = join(directory, 'candidate.json');
+    await Promise.all([
+      writeFile(baselineFile, JSON.stringify({ ...semanticRun('baseline'), environment: 'local' })),
+      writeFile(candidateFile, JSON.stringify({ ...semanticRun('candidate'), environment: 'local' }))
+    ]);
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      fileURLToPath(new URL('../deploy/workspace/verify-working-set.mjs', import.meta.url)),
+      'compare-semantic', baselineFile, candidateFile
+    ]);
+    assert.deepEqual(JSON.parse(stdout), {
+      baseline: 'baseline', candidate: 'candidate', environment: 'local', simulated: false, groups: 4
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });
