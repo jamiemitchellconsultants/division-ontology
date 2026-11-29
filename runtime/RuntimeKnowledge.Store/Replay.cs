@@ -127,6 +127,8 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
         if (await DigestAsync(tx, rebuilt, head, token) != expectedDigest ||
             await DigestAsync(tx, live, head, token) != expectedDigest)
             throw new WorkspaceException("rebuildMismatch", "The rebuilt and live projection checksums differ.");
+        if (!await ContributionReadStore.IsReadyAsync(tx, rebuilt.Generation, token))
+            throw new WorkspaceException("rebuildMismatch", "The rebuilt contribution read projections do not match their revisions.");
 
         await ExecuteAsync(tx, """
             UPDATE workspace_projection.state
