@@ -34,7 +34,7 @@ public sealed class DocumentDescriptionTests
         Assert.NotEmpty(operations);
         foreach (var (path, method, op) in operations)
         {
-            var manages = path.StartsWith("/api/contributions/") ||
+            var manages = (path.StartsWith("/api/contributions/") && !path.StartsWith("/api/contributions/read/")) ||
                 (method, path) is ("post", "/api/assessments") or ("put", "/api/assessments/{id}") or ("post", "/api/assessments/{id}/successor");
             var expected = manages ? "ManageKnowledgeGraph" : "ReadKnowledgeGraph";
             Assert.Equal(expected, (string)op["x-workspace-role"]!);

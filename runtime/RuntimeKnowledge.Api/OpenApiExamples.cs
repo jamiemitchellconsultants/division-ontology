@@ -14,6 +14,8 @@ internal static class OpenApiExamples
     public static readonly SearchRequest Search = new("example order lifecycle", 10);
     public static readonly TraversalRequest Traversal = new(Order, "outgoing", 2);
     public static readonly TraversalRequest TraversalNextPage = new(Order, "outgoing", 2, Cursor: "opaque-continuation-cursor");
+    public static readonly ContributionCollectionRequest ContributionCollection =
+        new("annotations", Order, "opaque-annotation-continuation");
 
     public static readonly ImpactKey ClaimLead = new("example-claims", "https://example.test/claims/graph#claim");
     public const string ExampleSnapshot = "example-snapshot-id";
@@ -44,6 +46,6 @@ internal static class OpenApiExamples
     public static readonly AssessmentEditRequest AssessmentEdit = new(ExampleSnapshot, 1, ExampleRecord());
 
     public static IReadOnlyList<object> All { get; } =
-        [CreateAnnotation, CreateRelationship, Search, Traversal, TraversalNextPage, ImpactSearch, ImpactSearchNextPage, ImpactPaths, ImpactView,
+        [CreateAnnotation, CreateRelationship, Search, Traversal, TraversalNextPage, ContributionCollection, ImpactSearch, ImpactSearchNextPage, ImpactPaths, ImpactView,
          AssessmentDraft, AssessmentEdit];
 }

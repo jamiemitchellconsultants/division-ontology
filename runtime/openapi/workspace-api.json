@@ -1146,6 +1146,120 @@
         "x-agent-output": "ContributionResult"
       }
     },
+    "/api/contributions/read/collection": {
+      "post": {
+        "tags": [
+          "Reading"
+        ],
+        "summary": "Continue an annotation or codification collection",
+        "description": "Continue one annotation or codification collection using its nextCursor and the same kind and target. Each response returns at most 50 entries in ID order. A different target or kind fails 422 invalidCursor. A workspace change fails 409 staleCursor and requires reopening the collection.",
+        "operationId": "readContributionCollection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContributionCollectionRequest"
+              },
+              "example": {
+                "kind": "annotations",
+                "target": {
+                  "sourceId": "example-sales",
+                  "kind": "concept",
+                  "identifier": "https://example.test/sales#Order"
+                },
+                "cursor": "opaque-annotation-continuation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionPage"
+                }
+              }
+            },
+            "links": {
+              "next": {
+                "operationId": "readContributionCollection",
+                "parameters": {
+                  "cursor": "$response.body#/nextCursor"
+                },
+                "description": "Follow nextCursor with the same kind and target."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/unreadableRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "409": {
+            "description": "Conflict. Codes: staleCursor",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "staleCursor"
+            ]
+          },
+          "422": {
+            "description": "Unprocessable Entity. Codes: invalidCursor, responseBudgetExceeded",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "invalidCursor",
+              "responseBudgetExceeded"
+            ]
+          },
+          "500": {
+            "$ref": "#/components/responses/internalError"
+          },
+          "503": {
+            "description": "Service Unavailable. Codes: snapshotUnavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "snapshotUnavailable"
+            ]
+          }
+        },
+        "security": [
+          {
+            "bearer": [ ]
+          }
+        ],
+        "x-workspace-role": "ReadKnowledgeGraph",
+        "x-agent-tool-name": "workspace_read_contribution_collection",
+        "x-agent-idempotent": true,
+        "x-agent-retryable": true,
+        "x-agent-side-effects": "none",
+        "x-agent-input": "ContributionCollectionRequest",
+        "x-agent-output": "ContributionPage"
+      }
+    },
     "/api/contributions/relationships": {
       "post": {
         "tags": [
@@ -1703,8 +1817,8 @@
         "tags": [
           "Reading"
         ],
-        "summary": "Get one published entity with its annotations",
-        "description": "Read-only lookup despite POST: the published key is the request body. Returns the entity with its runtime annotations.",
+        "summary": "Get one published entity and the first page of its annotations",
+        "description": "Read-only lookup despite POST. Returns the entity and the first annotation page. Continue annotationPage.nextCursor with readContributionCollection, kind annotations and the same entity key.",
         "operationId": "getEntityDetail",
         "requestBody": {
           "content": {
@@ -1757,6 +1871,19 @@
             },
             "x-workspace-codes": [
               "entityNotFound"
+            ]
+          },
+          "422": {
+            "description": "Unprocessable Entity. Codes: responseBudgetExceeded",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "responseBudgetExceeded"
             ]
           },
           "500": {
@@ -2383,7 +2510,7 @@
           "Reading"
         ],
         "summary": "Get one published or runtime relationship",
-        "description": "Read-only lookup despite POST. Identify the relationship by published key or by runtime contribution id in the request body.",
+        "description": "Read-only lookup despite POST. Identify the relationship by published key or runtime contribution ID. A published relationship includes its first codification page.",
         "operationId": "getRelationshipDetail",
         "requestBody": {
           "content": {
@@ -2435,7 +2562,7 @@
             ]
           },
           "422": {
-            "description": "Unprocessable Entity. Codes: invalidRelationship",
+            "description": "Unprocessable Entity. Codes: invalidRelationship, responseBudgetExceeded",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2444,7 +2571,8 @@
               }
             },
             "x-workspace-codes": [
-              "invalidRelationship"
+              "invalidRelationship",
+              "responseBudgetExceeded"
             ]
           },
           "500": {
@@ -2630,7 +2758,7 @@
           "Reading"
         ],
         "summary": "Traverse relationships from a published entity",
-        "description": "Read-only graph walk despite POST, paged at 100 paths. Start from a published key, follow direction up to maxDepth. When another page exists the response carries nextCursor and truncated=true (the walk is not proven finished); submit nextCursor as cursor with the same start, direction, maxDepth and includeUnavailable to continue. A malformed or parameter-mismatched cursor fails 422 invalidCursor and a moved-on snapshot or workspace fails 409 staleCursor; both tell you to restart from the first page. A walk whose remaining frontier exceeds the cursor size limit fails 422 invalidTraversal and tells you to restart with a smaller maxDepth or a more specific start.",
+        "description": "Read-only graph walk despite POST, paged at 100 paths. Start from a published key, follow direction up to maxDepth. Follow nextCursor with the same start, direction, maxDepth and includeUnavailable to continue the walk. Entity annotation pages and relationship codification pages carry separate cursors for readContributionCollection. A malformed or mismatched graph cursor fails 422 invalidCursor and a workspace change fails 409 staleCursor. A walk whose remaining frontier exceeds the cursor size limit fails 422 invalidTraversal.",
         "operationId": "traverseGraph",
         "requestBody": {
           "content": {
@@ -2734,7 +2862,7 @@
             ]
           },
           "422": {
-            "description": "Unprocessable Entity. Codes: invalidCursor, invalidTraversal",
+            "description": "Unprocessable Entity. Codes: invalidCursor, invalidTraversal, responseBudgetExceeded",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2744,7 +2872,8 @@
             },
             "x-workspace-codes": [
               "invalidCursor",
-              "invalidTraversal"
+              "invalidTraversal",
+              "responseBudgetExceeded"
             ]
           },
           "500": {
@@ -3244,6 +3373,86 @@
           }
         }
       },
+      "ContributionCollectionRequest": {
+        "required": [
+          "kind",
+          "target",
+          "cursor"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/PublishedKey"
+          },
+          "cursor": {
+            "type": "string"
+          }
+        }
+      },
+      "ContributionEntry": {
+        "required": [
+          "id",
+          "revision",
+          "kind"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "contribution": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RuntimeContribution"
+              }
+            ]
+          },
+          "openToken": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ContributionPage": {
+        "required": [
+          "entries"
+        ],
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContributionEntry"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "ContributionResult": {
         "required": [
           "id",
@@ -3477,7 +3686,7 @@
           "snapshotId",
           "entity",
           "available",
-          "annotations"
+          "annotationPage"
         ],
         "type": "object",
         "properties": {
@@ -3490,11 +3699,8 @@
           "available": {
             "type": "boolean"
           },
-          "annotations": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RuntimeContribution"
-            }
+          "annotationPage": {
+            "$ref": "#/components/schemas/ContributionPage"
           }
         }
       },
@@ -4956,13 +5162,28 @@
           }
         }
       },
+      "TraversalCodification": {
+        "required": [
+          "key",
+          "page"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/PublishedKey"
+          },
+          "page": {
+            "$ref": "#/components/schemas/ContributionPage"
+          }
+        }
+      },
       "TraversalEntity": {
         "required": [
           "key",
           "label",
           "provenance",
           "available",
-          "annotations"
+          "annotationPage"
         ],
         "type": "object",
         "properties": {
@@ -4978,11 +5199,8 @@
           "available": {
             "type": "boolean"
           },
-          "annotations": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RuntimeContribution"
-            }
+          "annotationPage": {
+            "$ref": "#/components/schemas/ContributionPage"
           }
         }
       },
@@ -5073,6 +5291,15 @@
               "null",
               "string"
             ]
+          },
+          "codifications": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/TraversalCodification"
+            }
           }
         }
       },
@@ -5172,14 +5399,15 @@
               }
             ]
           },
-          "codifyingContributions": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/RuntimeContribution"
-            }
+          "codificationPage": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ContributionPage"
+              }
+            ]
           }
         }
       },

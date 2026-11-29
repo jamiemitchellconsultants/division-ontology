@@ -99,5 +99,5 @@ public sealed class GraphNeighbourhoodTests
             edges.Length == 0 ? [Entity(Ecommerce)] : [Entity(Ecommerce), Entity(Warehouse)], cursor);
 
     private static TraversalEntity Entity(PublishedKey key) =>
-        new(key, "Order", new Provenance(key, "commit", "snapshot", null, []), true, []);
+        new(key, "Order", new Provenance(key, "commit", "snapshot", null, []), true, ContributionPage.Empty);
 }

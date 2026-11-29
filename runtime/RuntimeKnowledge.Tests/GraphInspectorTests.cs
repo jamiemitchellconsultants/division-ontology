@@ -166,12 +166,12 @@ public sealed class GraphInspectorTests
                     var query = (await request.Content!.ReadFromJsonAsync<TraversalRequest>(WorkspaceJson.Options, token))!;
                     Traversals.Enqueue(query);
                     return Json(new TraversalResult("snapshot", query.Cursor is null ? [new([PublishedStep]), new([RuntimeStep])] : [],
-                        [], query.Cursor is null, [new(Focus, "Order", Origin(Focus), true, []), new(Neighbour, "Order", Origin(Neighbour), true, [])],
+                        [], query.Cursor is null, [new(Focus, "Order", Origin(Focus), true, ContributionPage.Empty), new(Neighbour, "Order", Origin(Neighbour), true, ContributionPage.Empty)],
                         query.Cursor is null ? "next" : null));
                 case "/api/entities/detail":
                     var entity = (await request.Content!.ReadFromJsonAsync<EntityDetailRequest>(WorkspaceJson.Options, token))!.Key;
                     EntityReads.Enqueue(entity);
-                    return Json(new EntityDetail("snapshot", new(entity, "Order", "The selected node.", [], Origin(entity)), true, []));
+                    return Json(new EntityDetail("snapshot", new(entity, "Order", "The selected node.", [], Origin(entity)), true, ContributionPage.Empty));
                 case "/api/relationships/detail":
                     var relationship = (await request.Content!.ReadFromJsonAsync<RelationshipDetailRequest>(WorkspaceJson.Options, token))!;
                     RelationshipReads.Enqueue(relationship);

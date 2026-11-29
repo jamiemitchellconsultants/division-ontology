@@ -1,4 +1,28 @@
+using System.Text.Json.Serialization;
+
 namespace RuntimeKnowledge.Contracts;
+
+public sealed record ContributionEntry(Guid Id, int Revision, string Kind,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RuntimeContribution? Contribution = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OpenToken = null)
+{
+    [JsonIgnore] public byte[]? WireRecord { get; init; }
+}
+
+public sealed class ContributionPage(IReadOnlyList<ContributionEntry> entries, string? nextCursor = null)
+{
+    public IReadOnlyList<ContributionEntry> Entries { get; } = entries;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NextCursor { get; set; } = nextCursor;
+
+    public static ContributionPage Empty => new([]);
+    public static ContributionPage FromRecords(IEnumerable<RuntimeContribution> records) =>
+        new(records.Select(record => new ContributionEntry(record.Id, record.Version, record.Kind, record)).ToArray());
+    [JsonIgnore] public IReadOnlyList<RuntimeContribution> Records =>
+        Entries.Select(entry => entry.Contribution).OfType<RuntimeContribution>().ToArray();
+}
+
+public sealed record ContributionCollectionRequest(string Kind, PublishedKey Target, string Cursor);
 
 public abstract record ContributionCommand;
 public sealed record CreateAnnotation(PublishedKey Target, string Category, string Text) : ContributionCommand;
@@ -31,4 +55,7 @@ public sealed record HistoryPage(IReadOnlyList<HistoryEntry> Entries, string? Ne
 
 public sealed record EndpointContext(PublishedKey Key, string Label, Provenance Provenance, bool Available);
 public sealed record TraversalEntity(PublishedKey Key, string Label, Provenance Provenance, bool Available,
-    IReadOnlyList<RuntimeContribution> Annotations);
+    ContributionPage AnnotationPage)
+{
+    [JsonIgnore] public IReadOnlyList<RuntimeContribution> Annotations => AnnotationPage.Records;
+}

@@ -69,6 +69,16 @@ public sealed class GraphQueries(Db db)
     internal async Task<TraversalResult> TraverseAsync(TraversalRequest request, CancellationToken cancellationToken,
         TraversalCounters? counters)
     {
+        await using var connection = await db.OpenAsync(cancellationToken);
+        await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
+        var state = await ReadStateAsync(tx, cancellationToken);
+        var journalHead = await ReadJournalPositionAsync(tx, cancellationToken);
+        return await TraverseAsync(tx, state, journalHead, request, cancellationToken, counters);
+    }
+
+    internal static async Task<TraversalResult> TraverseAsync(NpgsqlTransaction tx, ProjectionState state, long journalHead,
+        TraversalRequest request, CancellationToken cancellationToken, TraversalCounters? counters = null)
+    {
         var budget = counters?.Budget ?? MaxExaminedSteps;
         var counter = counters ?? new TraversalCounters();
         if (request.Start is null || request.MaxDepth is < 1 or > 8 ||
@@ -76,12 +86,7 @@ public sealed class GraphQueries(Db db)
             throw new WorkspaceException("invalidTraversal", "Traversal requires a start, a valid direction and a depth from 1 to 8.");
         var examined = 0;
         var queries = 0;
-        await using var connection = await db.OpenAsync(cancellationToken);
-        await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
-        var state = await ReadStateAsync(tx, cancellationToken);
         var snapshot = state.RequireSnapshot();
-        var journalHead = (long)(await ScalarAsync(tx,
-            "SELECT COALESCE(MAX(position), 0) FROM workspace_journal.events", cancellationToken) ?? 0);
         TraversalCursorPayload? resume = null;
         if (request.Cursor is not null)
             resume = TraversalCursor.Decode(request.Cursor, request, snapshot, journalHead);
@@ -149,10 +154,8 @@ public sealed class GraphQueries(Db db)
                         var raw = await ReadPublishedAsync(tx, state, edgeKey, cancellationToken) ??
                             throw new InvalidOperationException("AGE edge lacks a published record.");
                         var edge = ReadJson<PublishedEdge>(raw);
-                        var codifying = await ContributionStore.CodifyingAsync(tx, state, edge.Key, cancellationToken);
                         step = new TraversalStep(edge.Key, null, edge.From, edge.To, edge.Label,
-                            DirectionOf(edge.From, active.At), "published", edge.Provenance, Context: edge.Context,
-                            CodifyingContributions: codifying);
+                            DirectionOf(edge.From, active.At), "published", edge.Provenance, Context: edge.Context);
                         reference = "p:" + edge.Key.StorageKey;
                     }
                     else
@@ -208,12 +211,8 @@ public sealed class GraphQueries(Db db)
                     reached.Add(key, endpoint);
             }
 
-        var entities = new List<TraversalEntity>();
-        foreach (var endpoint in reached.Values)
-        {
-            var notes = await ContributionStore.AnnotationsAsync(tx, state, endpoint.Key, cancellationToken);
-            entities.Add(new TraversalEntity(endpoint.Key, endpoint.Label, endpoint.Provenance, endpoint.Available, notes));
-        }
+        var entities = reached.Values.Select(endpoint =>
+            new TraversalEntity(endpoint.Key, endpoint.Label, endpoint.Provenance, endpoint.Available, ContributionPage.Empty)).ToArray();
         counter.ExaminedSteps = examined;
         counter.NeighbourQueries = queries;
         return new TraversalResult(snapshot, result, await GapsAsync(tx, state, cancellationToken), truncated, entities, nextCursor);
@@ -266,10 +265,8 @@ public sealed class GraphQueries(Db db)
                     var raw = await ReadPublishedAsync(tx, state, edgeKey, cancellationToken) ??
                         throw InvalidResume();
                     var edge = ReadJson<PublishedEdge>(raw);
-                    var codifying = await ContributionStore.CodifyingAsync(tx, state, edge.Key, cancellationToken);
                     step = new TraversalStep(edge.Key, null, edge.From, edge.To, edge.Label,
-                        DirectionOf(edge.From, at), "published", edge.Provenance, Context: edge.Context,
-                        CodifyingContributions: codifying);
+                        DirectionOf(edge.From, at), "published", edge.Provenance, Context: edge.Context);
                 }
                 else
                 {
@@ -312,28 +309,32 @@ public sealed class GraphQueries(Db db)
         public string After { get; set; } = "";
     }
 
-    public async Task<EntityDetail> EntityDetailAsync(PublishedKey key, CancellationToken token)
+    internal static async Task<EntityDetail> EntityDetailAsync(NpgsqlTransaction tx, ProjectionState state,
+        PublishedKey key, CancellationToken token)
     {
         if (key?.Kind is not ("concept" or "node" or "relationshipType"))
             throw new WorkspaceException("entityNotFound", "Select a published entity or relationship type.");
-        await using var connection = await db.OpenAsync(token);
-        await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
-        var state = await ReadStateAsync(tx, token);
         var snapshot = state.RequireSnapshot();
         var entity = await ContributionStore.ResolveEndpointAsync(tx, state, key, token) ??
             throw new WorkspaceException("entityNotFound", "Published entity was not found.");
         return new EntityDetail(snapshot, entity, entity.Provenance.SnapshotId == snapshot,
-            await ContributionStore.AnnotationsAsync(tx, state, key, token));
+            ContributionPage.Empty);
     }
 
     public async Task<RelationshipDetail> RelationshipDetailAsync(RelationshipDetailRequest request,
         CancellationToken token)
     {
-        if ((request.Key is null) == (request.RuntimeId is null))
-            throw new WorkspaceException("invalidRelationship", "Choose one published or runtime relationship.");
         await using var connection = await db.OpenAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         var state = await ReadStateAsync(tx, token);
+        return await RelationshipDetailAsync(tx, state, request, token);
+    }
+
+    internal static async Task<RelationshipDetail> RelationshipDetailAsync(NpgsqlTransaction tx, ProjectionState state,
+        RelationshipDetailRequest request, CancellationToken token)
+    {
+        if ((request.Key is null) == (request.RuntimeId is null))
+            throw new WorkspaceException("invalidRelationship", "Choose one published or runtime relationship.");
         var snapshot = state.RequireSnapshot();
         if (request.RuntimeId is Guid runtimeId)
         {
@@ -353,10 +354,8 @@ public sealed class GraphQueries(Db db)
             ? await ReadPublishedAsync(tx, state, key.StorageKey, token) : null;
         if (raw is null) throw new WorkspaceException("relationshipNotFound", "Published relationship was not found.");
         var edge = ReadJson<PublishedEdge>(raw);
-        var codifying = await ContributionStore.CodifyingAsync(tx, state, key, token);
         return new RelationshipDetail(snapshot, new TraversalStep(edge.Key, null, edge.From, edge.To,
-            edge.Label, "outgoing", "published", edge.Provenance, Context: edge.Context,
-            CodifyingContributions: codifying));
+            edge.Label, "outgoing", "published", edge.Provenance, Context: edge.Context, CodificationPage: ContributionPage.Empty));
 
         async Task<EndpointContext> EndpointAsync(PublishedKey endpoint)
         {
@@ -365,6 +364,10 @@ public sealed class GraphQueries(Db db)
             return new EndpointContext(endpoint, entity.Label, entity.Provenance, entity.Provenance.SnapshotId == snapshot);
         }
     }
+
+    internal static async Task<long> ReadJournalPositionAsync(NpgsqlTransaction tx, CancellationToken token) =>
+        (long)(await ScalarAsync(tx, "SELECT position FROM workspace_journal.head WHERE singleton", token)
+            ?? throw new InvalidOperationException("Journal head is missing."));
 
     internal static async Task<string?> ReadPublishedAsync(NpgsqlTransaction tx, ProjectionState state,
         string key, CancellationToken token) => (string?)await ScalarAsync(tx, """

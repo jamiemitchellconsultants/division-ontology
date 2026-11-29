@@ -1,0 +1,96 @@
+@implements IDisposable
+@inject WorkspaceClient Api
+
+<ApiError Error="error" />
+@foreach (var entry in current.Entries)
+{
+    @if (entry.Contribution is { } record)
+    {
+        @if (ChildContent is null)
+        {
+            <ContributionRecord @key="entry.Id" Record="record" />
+        }
+        else
+        {
+            @ChildContent(record)
+        }
+    }
+}
+@if (error?.Code == "staleCursor")
+{
+    <button type="button" disabled="@loading" @onclick="Restart">Restart collection</button>
+}
+else if (current.NextCursor is not null)
+{
+    <button type="button" disabled="@loading" @onclick="Next">Next contribution page</button>
+}
+else if (current.Entries.Count == 0 && EmptyText is not null)
+{
+    <p>@EmptyText</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public PublishedKey Target { get; set; } = default!;
+    [Parameter, EditorRequired] public string Kind { get; set; } = "";
+    [Parameter, EditorRequired] public ContributionPage Page { get; set; } = ContributionPage.Empty;
+    [Parameter] public RenderFragment<RuntimeContribution>? ChildContent { get; set; }
+    [Parameter] public string? EmptyText { get; set; }
+
+    private ContributionPage current = ContributionPage.Empty;
+    private ContributionPage? initial;
+    private CancellationTokenSource? request;
+    private WorkspaceApiException? error;
+    private bool loading;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(initial, Page)) return;
+        request?.Cancel();
+        request = null;
+        initial = current = Page;
+        error = null;
+        loading = false;
+    }
+
+    private Task Next() => current.NextCursor is { } cursor
+        ? Load(token => Api.ContributionCollection(new ContributionCollectionRequest(Kind, Target, cursor), token))
+        : Task.CompletedTask;
+
+    private Task Restart() => Load(async token => Kind == "annotations"
+        ? (await Api.Entity(Target, token)).AnnotationPage
+        : (await Api.Relationship(new RelationshipDetailRequest(Target), token)).Relationship.CodificationPage
+            ?? ContributionPage.Empty);
+
+    private async Task Load(Func<CancellationToken, Task<ContributionPage>> read)
+    {
+        if (loading) return;
+        loading = true;
+        error = null;
+        using var cancellation = new CancellationTokenSource();
+        request = cancellation;
+        try
+        {
+            var page = await read(cancellation.Token);
+            if (request == cancellation) current = page;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (WorkspaceApiException problem)
+        {
+            if (request == cancellation) error = problem;
+        }
+        finally
+        {
+            if (request == cancellation)
+            {
+                request = null;
+                loading = false;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        request?.Cancel();
+        request = null;
+    }
+}

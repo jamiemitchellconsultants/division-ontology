@@ -1,4 +1,5 @@
 using Npgsql;
+using System.Net.Http.Json;
 using RuntimeKnowledge.Contracts;
 using RuntimeKnowledge.Store;
 using Xunit;
@@ -128,38 +129,52 @@ public sealed class ContributionTests
     [Fact]
     public async Task RoleNotesReturnDuringTraversalAndRemovalKeepsHistory()
     {
-        await using var s = await Scenario.OpenAsync();
-        await s.ActivateAsync("initial");
+        await using var api = await ApiFixture.OpenAsync("Keycloak");
+        var s = api.Scenario;
+        using var reader = api.ClientWithToken(["ReadKnowledgeGraph"]);
         var store = new ContributionStore(s.Db);
         var note = await store.ApplyAsync(s.Actor, new CreateAnnotation(s.B, "businessRbac",
             "Only the finance team releases invoices."), None);
-        var traversal = await s.Graph.TraverseAsync(new TraversalRequest(s.A), None);
+        var traversal = await TraverseAsync();
         Assert.Contains(traversal.Paths.SelectMany(path => path.Steps), step => step.Key == s.PublishedEdge);
         var context = Assert.Single(traversal.Entities.Where(entity => entity.Key == s.B).SelectMany(entity => entity.Annotations));
         Assert.Equal(note.Id, context.Id);
         Assert.Equal("businessRbac", context.Annotation!.Category);
         await store.ApplyAsync(s.Actor, new RemoveContribution(note.Id, note.Version), None);
-        traversal = await s.Graph.TraverseAsync(new TraversalRequest(s.A), None);
+        traversal = await TraverseAsync();
         Assert.Empty(traversal.Entities.SelectMany(entity => entity.Annotations));
         Assert.Collection((await store.HistoryAsync(note.Id, new PageRequest(), None)).Entries,
             created => Assert.Equal("annotationCreated", created.Type),
             removed => Assert.True(removed.After.Removed));
+
+        async Task<TraversalResult> TraverseAsync()
+        {
+            using var response = await reader.PostAsJsonAsync("/api/traverse", new TraversalRequest(s.A), None);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<TraversalResult>(WorkspaceJson.Options, None))!;
+        }
     }
 
     [Fact]
     public async Task ExplicitAssociationPreservesBothEdgesAndProvenances()
     {
-        await using var s = await Scenario.OpenAsync();
-        var snapshot = await s.ActivateAsync("initial");
+        await using var api = await ApiFixture.OpenAsync("Keycloak");
+        var s = api.Scenario;
+        var snapshot = (await s.InventoryAsync()).SnapshotId;
         var store = new ContributionStore(s.Db);
         var edge = await store.ApplyAsync(s.Actor,
             new CreateRelationship(s.A, s.B, RelationshipMeaning.Published(Scenario.KeyType)), None);
         var association = await store.ApplyAsync(s.Actor,
             new AssociateCodification(edge.Id, edge.Version, s.PublishedEdge), None);
         Assert.Equal(2, association.Version);
-        var path = await s.TraverseAsync(s.A);
-        var published = Assert.Single(path, item => item.Key == s.PublishedEdge && item.Origin == "published");
-        Assert.Equal(edge.Id, Assert.Single(published.CodifyingContributions!).Id);
+        using var reader = api.ClientWithToken(["ReadKnowledgeGraph"]);
+        using var response = await reader.PostAsJsonAsync("/api/traverse", new TraversalRequest(s.A), None);
+        response.EnsureSuccessStatusCode();
+        var traversal = (await response.Content.ReadFromJsonAsync<TraversalResult>(WorkspaceJson.Options, None))!;
+        var path = traversal.Paths.SelectMany(item => item.Steps).DistinctBy(item => (item.Key, item.RuntimeId));
+        Assert.Contains(path, item => item.Key == s.PublishedEdge && item.Origin == "published");
+        var codifications = Assert.Single(traversal.Codifications!, owner => owner.Key == s.PublishedEdge);
+        Assert.Equal(edge.Id, Assert.Single(codifications.Page.Entries).Id);
         var runtime = Assert.Single(path, item => item.RuntimeId == edge.Id);
         var link = Assert.Single(runtime.Contribution!.Associations);
         Assert.Equal(s.PublishedEdge, link.PublishedRelationship);

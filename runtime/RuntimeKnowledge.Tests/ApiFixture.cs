@@ -154,7 +154,10 @@ internal sealed class ApiFixture : IAsyncDisposable
 
     public async Task<int> AnnotationCountAsync()
     {
-        var detail = await _scenario.Graph.EntityDetailAsync(_scenario.A, CancellationToken.None);
+        using var reader = ClientWithToken(["ReadKnowledgeGraph"]);
+        using var response = await reader.PostAsJsonAsync("/api/entities/detail", new EntityDetailRequest(_scenario.A));
+        response.EnsureSuccessStatusCode();
+        var detail = (await response.Content.ReadFromJsonAsync<EntityDetail>(WorkspaceJson.Options))!;
         return detail.Annotations.Count;
     }
 

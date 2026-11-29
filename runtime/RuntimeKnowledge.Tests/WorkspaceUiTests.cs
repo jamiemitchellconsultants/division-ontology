@@ -126,7 +126,7 @@ public sealed class WorkspaceUiTests
                 return new TraversalResult("active", [new TraversalPath([step])], [], false, []);
             }
             if (request.RequestUri.AbsolutePath == "/api/session") return new WorkspaceSession(true, false);
-            return new EntityDetail("active", new PublishedEntity(from, "Start", null, [], provenance), true, []);
+            return new EntityDetail("active", new PublishedEntity(from, "Start", null, [], provenance), true, ContributionPage.Empty);
         })) { BaseAddress = new Uri("https://workspace.test") };
         context.Services.AddSingleton(new WorkspaceClient(http));
         var view = context.Render<Entity>(parameters => parameters.Add(component => component.Key, WorkspaceLinks.Encode(from)));

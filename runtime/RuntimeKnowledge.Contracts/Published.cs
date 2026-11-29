@@ -50,10 +50,15 @@ public sealed record TraversalStep(PublishedKey? Key, Guid? RuntimeId, Published
     string Label, string Direction, string Origin, Provenance? Provenance,
     bool EndpointUnavailable = false, string? LastKnownSnapshotId = null, JsonElement? Context = null,
     RuntimeContribution? Contribution = null, EndpointContext? FromEndpoint = null, EndpointContext? ToEndpoint = null,
-    IReadOnlyList<RuntimeContribution>? CodifyingContributions = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContributionPage? CodificationPage = null)
+{
+    [JsonIgnore] public IReadOnlyList<RuntimeContribution>? CodifyingContributions => CodificationPage?.Records;
+}
+public sealed record TraversalCodification(PublishedKey Key, ContributionPage Page);
 public sealed record TraversalResult(string SnapshotId, IReadOnlyList<TraversalPath> Paths,
     IReadOnlyList<CoverageGap> Gaps, bool Truncated, IReadOnlyList<TraversalEntity> Entities,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NextCursor = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NextCursor = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<TraversalCodification>? Codifications = null);
 
 public sealed class WorkspaceException(string code, string message, Exception? inner = null, RuntimeContribution? current = null)
     : Exception(message, inner)
