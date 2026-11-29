@@ -10,6 +10,7 @@ public sealed class MasterList
     public const string Path = "relationships/master-list.json";
 
     public JsonObject Identity { get; }
+    public IEnumerable<KeyValuePair<string, string>> Directions => _impacts;
     private readonly Dictionary<string, string> _impacts;
 
     private MasterList(JsonObject identity, Dictionary<string, string> impacts)
@@ -26,6 +27,11 @@ public sealed class MasterList
         if (input["masterList"] is not JsonObject identity) return null;
         var bytes = bundle.Read("relationshipMasterList", "division-core", Path)
             ?? throw new ImpactException("invalid impact bundle: master list digest");
+        return ReadVerified(identity, bytes);
+    }
+
+    public static MasterList ReadVerified(JsonObject identity, byte[] bytes)
+    {
         if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != identity["sha256"]?.GetValue<string>())
             throw new ImpactException("invalid impact bundle: master list digest");
         var impacts = new Dictionary<string, string>(StringComparer.Ordinal);

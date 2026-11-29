@@ -39,6 +39,39 @@ internal sealed class BundleReader(IBundleObjects objects)
         }
     }
 
+    // Write only objects the impact engine reads; verify every object in the workspace manifest.
+    internal async Task<BundleManifest> SpoolImpactAsync(string id, string directory, CancellationToken token)
+    {
+        if (!Hex(id, 64)) throw Invalid("Invalid snapshot digest.");
+        try
+        {
+            var manifestBytes = await ReadObjectAsync($"manifests/{id}.json", id, null, token);
+            var manifest = Deserialize<BundleManifest>(manifestBytes);
+            ValidateManifest(manifest);
+            if (!manifest.Files.Any(file => file.Role == "impactInput")) return manifest;
+            foreach (var content in manifest.Files.GroupBy(file => file.Sha256, StringComparer.Ordinal))
+            {
+                var file = content.First();
+                if (content.Any(reference => reference.Bytes != file.Bytes))
+                    throw Invalid("References to one bundle object have different lengths.");
+                await using var local = content.Any(reference => ModelPackage.Roles.Contains(reference.Role))
+                    ? new FileStream(Path.Combine(directory, file.Sha256), FileMode.CreateNew, FileAccess.Write,
+                        FileShare.None, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan)
+                    : null;
+                await CopyVerifiedAsync($"blobs/{file.Sha256}", file.Sha256, file.Bytes, local, token);
+            }
+            return manifest;
+        }
+        catch (JsonException ex)
+        {
+            throw new WorkspaceException("invalidBundle", "Bundle contains invalid JSON.", ex);
+        }
+        catch (FileNotFoundException ex)
+        {
+            throw new WorkspaceException("invalidBundle", "Bundle object is missing.", ex);
+        }
+    }
+
     private static Dictionary<string, string> ValidateManifest(BundleManifest manifest)
     {
         if (manifest.SchemaVersion != 1 || !Hex(manifest.DivisionCommit, 40) ||
@@ -126,22 +159,29 @@ internal sealed class BundleReader(IBundleObjects objects)
 
     private async Task<byte[]> ReadObjectAsync(string key, string digest, long? length, CancellationToken token)
     {
-        await using var source = await objects.OpenAsync(key, token);
         using var bytes = new MemoryStream();
+        await CopyVerifiedAsync(key, digest, length, bytes, token);
+        return bytes.ToArray();
+    }
+
+    private async Task CopyVerifiedAsync(string key, string digest, long? length, Stream? destination, CancellationToken token)
+    {
+        await using var source = await objects.OpenAsync(key, token);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[65536];
+        long total = 0;
         while (true)
         {
             var read = await source.ReadAsync(buffer, token);
             if (read == 0) break;
-            if (bytes.Length + read > (length ?? MaxBytes))
+            total += read;
+            if (total > (length ?? MaxBytes))
                 throw Invalid("Bundle object length does not match its manifest.");
-            bytes.Write(buffer, 0, read);
+            hash.AppendData(buffer, 0, read);
+            if (destination is not null) await destination.WriteAsync(buffer.AsMemory(0, read), token);
         }
-        var result = bytes.ToArray();
-        if ((length is not null && result.LongLength != length) ||
-            Convert.ToHexStringLower(SHA256.HashData(result)) != digest)
+        if ((length is not null && total != length) || Convert.ToHexStringLower(hash.GetHashAndReset()) != digest)
             throw Invalid("Bundle object digest or length does not match its manifest.");
-        return result;
     }
 
     private static T Deserialize<T>(byte[] bytes) =>

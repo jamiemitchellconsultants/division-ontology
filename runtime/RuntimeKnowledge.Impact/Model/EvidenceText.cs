@@ -6,6 +6,7 @@ namespace RuntimeKnowledge.Impact.Model;
 
 public sealed record CitedText(string SourceId, string EvidenceIri, string Path, int StartLine, int EndLine,
     string Role, IReadOnlyList<string>? Lines, PageMetadata? Page, JsonObject? Gap);
+public sealed record EvidenceFileDescription(int? Lines, PageMetadata? Page);
 
 public static class EvidenceText
 {
@@ -13,6 +14,56 @@ public static class EvidenceText
 
     private static readonly UTF8Encoding Strict = new(false, throwOnInvalidBytes: true);
     private static readonly ConditionalWeakTable<ImpactModel, Dictionary<(string, string), string?>> Decoded = new();
+
+    /// <summary>Verifies the UTF-8 and counts the same newline-delimited lines as the cited text reader.</summary>
+    public static EvidenceFileDescription Describe(Stream bytes, string path, CancellationToken token)
+    {
+        using var text = new StreamReader(bytes, Strict, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+        var buffer = new char[8192];
+        StringBuilder? header = IsMarkdown(path) ? new() : null;
+        PageMetadata? page = null;
+        var lineStart = 0;
+        var lines = 1;
+        try
+        {
+            for (var length = text.Read(buffer); length > 0; length = text.Read(buffer))
+            {
+                token.ThrowIfCancellationRequested();
+                foreach (var character in buffer.AsSpan(0, length))
+                {
+                    if (character == '\n')
+                    {
+                        if (header is not null)
+                        {
+                            var width = header.Length - lineStart;
+                            if (width > 0 && header[^1] == '\r') width--;
+                            var delimiter = width == 3 && header[lineStart] == '-' &&
+                                header[lineStart + 1] == '-' && header[lineStart + 2] == '-';
+                            if (lines == 1 && !delimiter) header = null;
+                            else if (lines > 1 && delimiter)
+                            {
+                                page = FrontMatter.Parse(header.ToString());
+                                header = null;
+                            }
+                            else
+                            {
+                                header.Append('\n');
+                                lineStart = header.Length;
+                            }
+                        }
+                        lines++;
+                    }
+                    else if (header is not null)
+                    {
+                        if (lines == 1 && header.Length == 4) header = null;
+                        else header.Append(character);
+                    }
+                }
+            }
+        }
+        catch (DecoderFallbackException) { return new EvidenceFileDescription(null, null); }
+        return new EvidenceFileDescription(lines, page ?? (header is null ? null : FrontMatter.Parse(header.ToString())));
+    }
 
     /// <summary>Reads the cited lines of one evidence record from the bundle, strictly as UTF-8.</summary>
     public static CitedText Read(ImpactModel model, string sourceId, JsonObject evidence)
