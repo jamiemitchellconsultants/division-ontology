@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -278,6 +279,9 @@ function validateRecordProgress(group) {
   }
   const total = parts[0]?.totalBytes;
   if (!Number.isSafeInteger(total) || total <= contributionPartBytes) throw new Error('Supply the oversized record byte length.');
+  if (!isDigest(group.reconstructedDigest) || group.reconstructedDigest !== group.expectedRecordDigest) {
+    throw new Error('Reconstructed record digest does not match the pinned record.');
+  }
   let cursor = reference.openTokenDigest;
   let offset = 0;
   let ordinal = 0;
@@ -288,6 +292,7 @@ function validateRecordProgress(group) {
     const next = part.nextCursorDigest ?? null;
     const expected = Math.min(contributionPartBytes, total - offset);
     if (part.route !== 'record' || part.totalBytes !== total) throw new Error('Record parts do not share one byte length.');
+    if (part.recordDigest !== group.reconstructedDigest) throw new Error('Record parts do not match the reconstructed digest.');
     if (previous && part.ordinal === ordinal - 1) {
       if (part.ordinal === 0 || part.cursorDigest !== previous.cursorDigest ||
           next !== (previous.nextCursorDigest ?? null) || part.partBytes !== previous.partBytes ||
@@ -364,9 +369,6 @@ export function validateContributionRun(record) {
       throw new Error('Contribution family or concurrency is unknown or duplicated.');
     }
     groups.add(key);
-    if (!isDigest(group.parityDigest) || group.parityDigest !== group.expectedParityDigest) {
-      throw new Error('Contribution workload does not match pinned fixture parity.');
-    }
     if (!Array.isArray(group.samples) || !group.samples.length) throw new Error('A contribution family needs response samples.');
     for (const sample of group.samples) {
       if (!hasText(sample?.requestId) || requestIds.has(sample.requestId) ||
@@ -388,6 +390,11 @@ export function validateContributionRun(record) {
       if (!isDigest(sample.parityDigest)) throw new Error('Supply a parity digest for every contribution sample.');
     }
     validateContributionFamily(group);
+    const observedParity = createHash('sha256')
+      .update(JSON.stringify(group.samples.map(({ route, parityDigest }) => [route, parityDigest]))).digest('hex');
+    if (observedParity !== group.parityDigest || observedParity !== group.expectedParityDigest) {
+      throw new Error('Contribution workload sample digests do not match pinned fixture parity.');
+    }
   }
 }
 

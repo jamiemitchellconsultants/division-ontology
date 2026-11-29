@@ -40,8 +40,10 @@ public sealed class ContributionResponseBudget
     internal static void PrepareHeaders(HttpContext context)
     {
         context.Response.ContentType = JsonContentType;
-        if (context.Items.TryGetValue(AbstractAspNetCoreFunction.LAMBDA_CONTEXT, out var value) && value is ILambdaContext invocation)
-            context.Response.Headers[InvocationHeader] = invocation.AwsRequestId;
+        context.Response.Headers[InvocationHeader] =
+            context.Items.TryGetValue(AbstractAspNetCoreFunction.LAMBDA_CONTEXT, out var value) && value is ILambdaContext invocation
+                ? invocation.AwsRequestId
+                : Guid.NewGuid().ToString("D");
     }
 
     internal static long BodyCapacity(IHeaderDictionary headers, int statusCode) =>

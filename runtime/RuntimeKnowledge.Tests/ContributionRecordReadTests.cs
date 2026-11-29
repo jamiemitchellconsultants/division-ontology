@@ -85,8 +85,14 @@ public sealed class ContributionRecordReadTests(ITestOutputHelper output)
         }
         var wire = reconstructed.ToArray();
         Assert.Equal(first.TotalBytes, wire.LongLength);
-        Assert.Equal(first.Sha256, Convert.ToHexStringLower(SHA256.HashData(wire)));
+        var reconstructedDigest = Convert.ToHexStringLower(SHA256.HashData(wire));
+        Assert.Equal(first.Sha256, reconstructedDigest);
         Assert.True(JsonNode.DeepEquals(JsonSerializer.SerializeToNode(authoritative, WorkspaceJson.Options), JsonNode.Parse(wire)));
+        output.WriteLine(JsonSerializer.Serialize(new
+        {
+            environment = "local", simulated = true, family = "oversized-record",
+            totalBytes = wire.LongLength, reconstructedDigest, partCount = ordinal
+        }, WorkspaceJson.Options));
 
         await s.ActivateAsync("changed");
         await RefusedAsync(reader, secondRequest, HttpStatusCode.Conflict, "staleCursor");

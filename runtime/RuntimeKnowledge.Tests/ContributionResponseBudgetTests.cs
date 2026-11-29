@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Amazon.Lambda.APIGatewayEvents;
+using Amazon.Lambda.AspNetCoreServer;
 using Amazon.Lambda.Core;
 using Amazon.Lambda.Serialization.SystemTextJson;
 using Microsoft.AspNetCore.Builder;
@@ -14,6 +15,25 @@ namespace RuntimeKnowledge.Tests;
 
 public sealed class ContributionResponseBudgetTests
 {
+    [Fact]
+    public void ContainerAndLambdaAdmitTheSameRecordAtTheExactThreshold()
+    {
+        var container = new DefaultHttpContext();
+        var lambda = new DefaultHttpContext();
+        lambda.Items[AbstractAspNetCoreFunction.LAMBDA_CONTEXT] = new FixtureContext(Guid.NewGuid().ToString("D"));
+        ContributionResponseBudget.PrepareHeaders(container);
+        ContributionResponseBudget.PrepareHeaders(lambda);
+        var capacity = ContributionResponseBudget.BodyCapacity(lambda.Response.Headers, 200);
+        var sizeWithoutPadding = ContributionResponseBudget.EscapedBytes(Body(""));
+        var longest = Body(new string('x', checked((int)(capacity - sizeWithoutPadding))));
+        Assert.Equal(capacity, ContributionResponseBudget.EscapedBytes(longest));
+        Assert.True(ContributionResponseBudget.Fits(longest, lambda.Response.Headers, 200));
+        Assert.True(ContributionResponseBudget.Fits(longest, container.Response.Headers, 200));
+        var over = Body(new string('x', checked((int)(capacity - sizeWithoutPadding + 1))));
+        Assert.False(ContributionResponseBudget.Fits(over, lambda.Response.Headers, 200));
+        Assert.False(ContributionResponseBudget.Fits(over, container.Response.Headers, 200));
+    }
+
     [Fact]
     public async Task AdmissionMatchesTheActualLambdaEnvelopeAtAndAboveFiveMiB()
     {

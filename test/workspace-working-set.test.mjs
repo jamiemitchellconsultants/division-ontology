@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -329,11 +330,13 @@ function contributionQualification() {
     const parts = [];
     const totalBytes = maxEnvelope + 1;
     const partSize = 256 * 1024;
+    const recordDigest = evidenceDigest(400);
     let cursorDigest = openTokenDigest;
     for (let ordinal = 0; ordinal * partSize < totalBytes; ordinal++) {
       const partBytes = Math.min(partSize, totalBytes - ordinal * partSize);
       const nextCursorDigest = (ordinal + 1) * partSize < totalBytes ? evidenceDigest(ordinal + 201) : null;
-      const part = { ordinal, partBytes, totalBytes, cursorDigest, nextCursorDigest, parityDigest: evidenceDigest(300 + ordinal) };
+      const part = { ordinal, partBytes, totalBytes, cursorDigest, nextCursorDigest, recordDigest,
+        parityDigest: evidenceDigest(300 + ordinal) };
       parts.push(sample('record', part));
       if (ordinal === 1) parts.push(sample('record', part));
       cursorDigest = nextCursorDigest;
@@ -354,8 +357,13 @@ function contributionQualification() {
         ...collection('annotations', deferredOwner, [50], deferredCursor)
       ] },
       { family: 'oversized-record', standaloneEnvelopeBytes: maxEnvelope + 100,
+        reconstructedDigest: recordDigest, expectedRecordDigest: recordDigest,
         samples: [sample('detail', { openTokenDigest }), ...parts] }
-    ].map(group => ({ ...group, concurrency, parityDigest: evidenceDigest(150), expectedParityDigest: evidenceDigest(150) }));
+    ].map(group => {
+      const parityDigest = createHash('sha256')
+        .update(JSON.stringify(group.samples.map(({ route, parityDigest }) => [route, parityDigest]))).digest('hex');
+      return { ...group, concurrency, parityDigest, expectedParityDigest: parityDigest };
+    });
   });
   return { environment: 'aws', transport: 'lambda', release: 'candidate', fixtureDigest: evidenceDigest(42), cases };
 }
@@ -375,7 +383,9 @@ test('qualifies every contribution family with correlated Lambda envelopes at th
       page.nextCursorDigest = page.cursorDigest;
     }, /cursor/i],
     [record => { record.cases[3].samples.splice(3, 1); }, /resum/i],
-    [record => { record.cases[3].samples.pop(); }, /record|bytes/i]
+    [record => { record.cases[3].samples.pop(); }, /record|bytes/i],
+    [record => { record.cases[3].samples[4].parityDigest = evidenceDigest(800); }, /parity/i],
+    [record => { record.cases[3].reconstructedDigest = evidenceDigest(900); }, /reconstructed.*digest/i]
   ]) {
     const record = contributionQualification();
     change(record);
