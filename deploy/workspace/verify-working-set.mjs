@@ -50,24 +50,129 @@ export async function runSmoke({ baseUrl, healthBaseUrl = baseUrl, token, expect
   return { release, healthStatus, readerStatus, anonymousStatus };
 }
 
+const digestFields = {
+  fixtureDigest: 'fixture',
+  profileDigest: 'profile',
+  vectorDigest: 'vector'
+};
+const hasText = value => typeof value === 'string' && value.trim().length > 0;
+
+function workloadKey(sample) {
+  const parameters = sample.parameters ?? {};
+  if (typeof parameters !== 'object' || Array.isArray(parameters)) {
+    throw new Error('Workload parameters must be an object.');
+  }
+  const entries = Object.entries(parameters);
+  if (entries.some(([, value]) =>
+    typeof value !== 'string' && typeof value !== 'boolean' && !Number.isFinite(value))) {
+    throw new Error('Workload parameters must be strings, booleans or finite numbers.');
+  }
+  entries.sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+  return JSON.stringify([sample.case, sample.concurrency, entries]);
+}
+
+function summarizeWorkloads(run) {
+  if (!hasText(run?.release)) throw new Error('Supply a release identifier.');
+  if (!['aws', 'home-lab', 'local'].includes(run.environment)) throw new Error('Unknown run environment.');
+  if (!['baseline', 'candidate'].includes(run.phase)) throw new Error('Unknown run phase.');
+  if (run.environment === 'aws' && run.simulated) throw new Error('Simulated evidence cannot qualify AWS.');
+
+  for (const [key, label] of Object.entries(digestFields)) {
+    if (typeof run[key] !== 'string' || !/^[a-f0-9]{64}$/.test(run[key])) {
+      throw new Error(`Supply a SHA-256 ${label} digest.`);
+    }
+  }
+
+  if (!Array.isArray(run.workloads) || !run.workloads.length) throw new Error('Supply workload outcomes.');
+  const ids = new Set();
+  const counts = new Map();
+  let hasSemantic = false;
+  for (const sample of run.workloads) {
+    if (!hasText(sample?.requestId) || ids.has(sample.requestId)) {
+      throw new Error('Each workload sample needs a unique request ID.');
+    }
+    ids.add(sample.requestId);
+    if (!hasText(sample.case) || !Number.isSafeInteger(sample.concurrency) || sample.concurrency < 1) {
+      throw new Error('Each workload sample needs a case and positive concurrency.');
+    }
+    const { status, elapsedMs } = sample;
+    if (status !== null && (!Number.isInteger(status) || status < 100 || status > 599)) {
+      throw new Error('Workload status must be an HTTP status or null for no response.');
+    }
+    if (run.phase === 'candidate' && (status === null || status < 200 || status >= 300)) {
+      throw new Error('Candidate workload status must indicate success.');
+    }
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 0) {
+      throw new Error('Workload elapsed time must be a non-negative number.');
+    }
+    hasSemantic ||= sample.case.startsWith('semantic-');
+    const key = workloadKey(sample);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  if (run.phase === 'baseline' && hasSemantic &&
+      (!Number.isSafeInteger(run.dbBudgetBytes) || run.dbBudgetBytes <= 0)) {
+    throw new Error('Publish the baseline database memory budget in bytes.');
+  }
+  return counts;
+}
+
+export function validateRun(record, baseline) {
+  const workloadCounts = summarizeWorkloads(record);
+  if (record.phase === 'candidate' && baseline === undefined) {
+    throw new Error('A candidate needs its pinned baseline record.');
+  }
+  if (baseline === undefined) return;
+
+  const baselineCounts = summarizeWorkloads(baseline);
+  if (baseline.phase !== 'baseline' || record.phase !== 'candidate') {
+    throw new Error('Compare a candidate run to a baseline run.');
+  }
+  if (record.environment !== baseline.environment || Boolean(record.simulated) !== Boolean(baseline.simulated)) {
+    throw new Error('Candidate environment differs from the baseline environment.');
+  }
+  for (const [key, label] of Object.entries(digestFields)) {
+    if (record[key] !== baseline[key]) throw new Error(`Candidate ${label} digest differs from the baseline.`);
+  }
+  if (workloadCounts.size !== baselineCounts.size ||
+      [...baselineCounts].some(([key, count]) => workloadCounts.get(key) !== count)) {
+    throw new Error('Candidate workload cases, parameters or sample counts differ from the baseline.');
+  }
+}
+
+async function readEvidenceJson(path, label) {
+  const contents = await readFile(path, 'utf8');
+  try {
+    return JSON.parse(contents);
+  } catch {
+    throw new Error(`${label} must be JSON.`);
+  }
+}
+
 async function readDeploymentRelease(path) {
   if (!path) throw new Error('Supply WORKSPACE_VERIFY_RELEASE_FILE from the running deployment metadata.');
-  const contents = await readFile(path, 'utf8');
-  let metadata;
-  try {
-    metadata = JSON.parse(contents);
-  } catch {
-    throw new Error('Deployment release metadata must be JSON.');
-  }
-  if (typeof metadata?.release !== 'string' || !metadata.release.trim()) {
+  const metadata = await readEvidenceJson(path, 'Deployment release metadata');
+  if (!hasText(metadata?.release)) {
     throw new Error('Deployment release metadata must contain a release identifier.');
   }
   return metadata.release;
 }
 
 async function main(args, env) {
+  if (args[0] === 'validate' && (args.length === 2 || args.length === 3)) {
+    const record = await readEvidenceJson(args[1], 'Run record');
+    const baseline = args[2] ? await readEvidenceJson(args[2], 'Baseline record') : undefined;
+    validateRun(record, baseline);
+    console.log(JSON.stringify({
+      release: record.release,
+      environment: record.environment,
+      phase: record.phase,
+      samples: record.workloads.length,
+      comparedTo: baseline?.release
+    }));
+    return;
+  }
   if (args.length !== 1 || args[0] !== 'smoke') {
-    throw new Error('Usage: node deploy/workspace/verify-working-set.mjs smoke');
+    throw new Error('Use verify-working-set.mjs smoke or validate RUN.json [BASELINE.json].');
   }
   const result = await runSmoke({
     baseUrl: env.WORKSPACE_VERIFY_ORIGIN,
