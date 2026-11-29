@@ -74,7 +74,7 @@ internal static class Program
                 return;
             default:
                 throw new WorkspaceException("invalidCommand",
-                    "Use migrate, provision-database, bucket-init, upload, stage, activate, index-ready, index-once, index-loop, describe-current, replay, writes, or activate-replay.");
+                    "Use migrate, provision-database, bucket-init, upload, stage, activate, index-ready, index-once, index-loop, describe-current, replay, writes, activate-replay, or verify-impact-release.");
         }
     }
 
@@ -136,6 +136,17 @@ internal static class Program
                 when Guid.TryParse(generation, out var candidate) &&
                      long.TryParse(position, CultureInfo.InvariantCulture, out var head):
                 await replay.CutoverAsync(candidate, head, token);
+                break;
+            case ["verify-impact-release", "--generation", var generation, "--expect-position", var position,
+                "--publisher-drain", var path]
+                when Guid.TryParse(generation, out var candidate) &&
+                     long.TryParse(position, CultureInfo.InvariantCulture, out var head):
+                await using (var observation = File.OpenRead(path))
+                {
+                    var drain = await JsonSerializer.DeserializeAsync<OldPublisherDrain>(observation, WorkspaceJson.Options, token)
+                        ?? throw new WorkspaceException("impactPublisherNotDrained", "Supply the publisher drain observation.");
+                    Print(await replay.VerifyImpactReleaseAsync(candidate, head, drain, token));
+                }
                 break;
             default:
                 throw new WorkspaceException("invalidCommand", "Supply the requested digest, journal position or generation.");

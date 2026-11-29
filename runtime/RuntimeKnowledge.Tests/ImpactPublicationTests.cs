@@ -23,6 +23,42 @@ public sealed class ImpactPublicationTests
     ];
 
     [Fact]
+    public async Task ApiReleaseRequiresDrainedOldPublishersAndReadyStagedAndReplayedSnapshots()
+    {
+        await using var scenario = await Scenario.OpenAsync();
+        var id = scenario.Bundles.AddCorpusBundle("confluence");
+        await scenario.Store.StageAsync(id, None);
+        var head = await scenario.Store.ActivateAsync(id, None);
+        var replay = new ReplayStore(scenario.Db, scenario.Bundles);
+        var rebuilt = await replay.RebuildAsync(head, None);
+        var oldCandidate = scenario.Bundles.AddCorpusBundle("confluence", ("fixture/policies", "inputs/999/marker.txt"));
+        using var started = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var blockedObjects = new GatedBundle(scenario.Bundles, oldCandidate);
+        var oldPublisher = Task.Run(async () =>
+        {
+            await using var manifest = await blockedObjects.OpenAsync("manifests/" + oldCandidate + ".json", started.Token);
+            await ImpactProjectionTests.StageLegacyAsync(scenario, oldCandidate);
+        }, started.Token);
+        try
+        {
+            await blockedObjects.Entered.Task.WaitAsync(started.Token);
+            var inFlight = await Assert.ThrowsAsync<WorkspaceException>(() => replay.VerifyImpactReleaseAsync(
+                rebuilt.Generation, head, new OldPublisherDrain(true, oldPublisher.IsCompleted ? 0 : 1), None));
+            Assert.Equal("impactPublisherNotDrained", inFlight.Code);
+        }
+        finally { blockedObjects.Release.TrySetResult(); }
+        await oldPublisher;
+        var missing = await Assert.ThrowsAsync<WorkspaceException>(() => replay.VerifyImpactReleaseAsync(
+            rebuilt.Generation, head, new OldPublisherDrain(true, 0), None));
+        Assert.Equal("impactReleaseNotReady", missing.Code);
+        Assert.Contains(oldCandidate, missing.Message);
+        Assert.Equal(1, await scenario.Store.RepairModelsAsync(None));
+        var verified = await replay.VerifyImpactReleaseAsync(rebuilt.Generation, head, new OldPublisherDrain(true, 0), None);
+        Assert.Equal(rebuilt.StateDigest, verified.StateDigest);
+        Assert.Equal(rebuilt.ImpactDigests, verified.ImpactDigests);
+    }
+
+    [Fact]
     public async Task RepairsALegacyOnlyStagedBundleAndReplaysBothFormats()
     {
         await using var scenario = await Scenario.OpenAsync();

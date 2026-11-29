@@ -7,6 +7,8 @@ using static RuntimeKnowledge.Store.WorkspaceSql;
 
 namespace RuntimeKnowledge.Store;
 
+public sealed record OldPublisherDrain(bool StartsDisabled, int InFlight);
+
 public sealed record ReplayImpactDigest(string SnapshotId, string? LegacyDigest, string? IndexedDigest);
 public sealed record RebuildReport(Guid Generation, long ThroughPosition, string SnapshotId, string StateDigest)
 {
@@ -30,6 +32,55 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
         {
             ImpactDigests = await ReadImpactDigestsAsync(tx, state.Generation, head, token)
         };
+    }
+
+    /// <summary>Checks the snapshot formats after the deployment stops and drains the old publisher revision.</summary>
+    public async Task<RebuildReport> VerifyImpactReleaseAsync(Guid replayGeneration, long expectedHead,
+        OldPublisherDrain drain, CancellationToken token)
+    {
+        if (!drain.StartsDisabled || drain.InFlight != 0)
+            throw new WorkspaceException("impactPublisherNotDrained", "Disable new starts and drain the previous publisher version.");
+
+        await using var connection = await db.OpenAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        var live = await ReadStateAsync(tx, token);
+        var head = (long)(await ScalarAsync(tx, "SELECT position FROM workspace_journal.head WHERE singleton", token)
+            ?? throw new InvalidOperationException("Journal head is missing."));
+        if (head != expectedHead)
+            throw new WorkspaceException("rebuildStale", "The journal advanced. Rebuild through the current position.");
+
+        var missing = (string?)await ScalarAsync(tx, """
+            SELECT s.snapshot_id
+            FROM workspace_projection.snapshots s
+            LEFT JOIN workspace_projection.impact_models m USING (generation, snapshot_id)
+            LEFT JOIN workspace_projection.impact_projection_ready p
+              ON p.generation = s.generation AND p.snapshot_id = s.snapshot_id AND p.format = $4
+            WHERE s.generation = $1
+              AND EXISTS (SELECT FROM jsonb_array_elements(s.manifest->'files') f WHERE f->>'role' = 'impactInput')
+              AND (s.index_requested OR s.snapshot_id = $2 OR EXISTS (
+                  SELECT FROM workspace_journal.events e
+                  WHERE e.event_type = 'snapshotActivated' AND e.snapshot_id = s.snapshot_id AND e.position <= $3))
+              AND (m.package_sha256 IS NULL OR p.projection_digest IS NULL)
+            ORDER BY s.snapshot_id LIMIT 1
+            """, token, live.Generation, live.RequireSnapshot(), head, ImpactProjectionWriter.Format);
+        if (missing is not null)
+            throw new WorkspaceException("impactReleaseNotReady", $"Publish both impact formats for snapshot {missing}.");
+
+        var expectedDigest = (string?)await ScalarAsync(tx, """
+            SELECT state_digest FROM workspace_projection.rebuilds
+            WHERE generation = $1 AND through_position = $2 AND snapshot_id = $3
+            """, token, replayGeneration, head, live.RequireSnapshot());
+        if (expectedDigest is null || replayGeneration == live.Generation)
+            throw new WorkspaceException("rebuildStale", "Verify against an independent rebuild at the same journal position.");
+
+        var actualDigest = await DigestAsync(tx, live, head, token);
+        var liveImpact = await ReadImpactDigestsAsync(tx, live.Generation, head, token);
+        var rebuiltImpact = await ReadImpactDigestsAsync(tx, replayGeneration, head, token);
+        if (actualDigest != expectedDigest || !liveImpact.SequenceEqual(rebuiltImpact) ||
+            rebuiltImpact.Any(item => item.LegacyDigest is null || item.IndexedDigest is null))
+            throw new WorkspaceException("rebuildMismatch", "The impact formats and projection digest must match the same journal position.");
+
+        return new RebuildReport(live.Generation, head, live.RequireSnapshot(), actualDigest) { ImpactDigests = liveImpact };
     }
 
     public async Task<RebuildReport> RebuildAsync(long throughPosition, CancellationToken token)

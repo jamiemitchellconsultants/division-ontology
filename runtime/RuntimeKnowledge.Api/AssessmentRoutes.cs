@@ -19,9 +19,9 @@ internal static class AssessmentRoutes
         var read = app.MapGroup("/api/assessments").RequireAuthorization(Identity.ReadPolicy);
         var manage = app.MapGroup("/api/assessments").RequireAuthorization(Identity.ManagePolicy);
 
-        read.MapPost("/preview", async (AssessmentDraftRequest request, ImpactModelCache cache, HttpContext context, CancellationToken token) =>
+        read.MapPost("/preview", async (AssessmentDraftRequest request, ImpactSnapshotReader readers, HttpContext context, CancellationToken token) =>
             {
-                var (frozen, markdown) = await FreezeAsync(request.SnapshotId, request.Record, request.Views, cache, token);
+                var (frozen, markdown) = await FreezeAsync(request.SnapshotId, request.Record, request.Views, readers, token);
                 WorkspaceLinks.Append(context, WorkspaceLinks.AssessmentPreview);
                 return new AssessmentPreview(request.SnapshotId, frozen["digest"]!.GetValue<string>(), frozen, markdown);
             })
@@ -29,10 +29,10 @@ internal static class AssessmentRoutes
             .ProducesWorkspaceErrors("invalidAssessment", "approvalNotSupported", "snapshotChanged", "impactUnavailable", "snapshotUnavailable")
             .WithMetadata(new RequestExample(OpenApiExamples.AssessmentDraft));
 
-        app.MapPost("/api/assessments", async (AssessmentDraftRequest request, ClaimsPrincipal user, ImpactModelCache cache,
+        app.MapPost("/api/assessments", async (AssessmentDraftRequest request, ClaimsPrincipal user, ImpactSnapshotReader readers,
                 AssessmentStore store, HttpContext context, CancellationToken token) =>
             {
-                var (frozen, markdown) = await FreezeAsync(request.SnapshotId, request.Record, request.Views, cache, token);
+                var (frozen, markdown) = await FreezeAsync(request.SnapshotId, request.Record, request.Views, readers, token);
                 var startedFrom = request.Record["startedFrom"]?["assessmentId"]?.GetValue<string>() is { } earlier
                     ? Guid.TryParse(earlier, out var parsed) ? parsed
                         : throw new WorkspaceException("invalidAssessment", "startedFrom.assessmentId must be an assessment id.")
@@ -91,14 +91,14 @@ internal static class AssessmentRoutes
             .Produces<string>(StatusCodes.Status200OK, "text/markdown")
             .ProducesWorkspaceErrors("assessmentNotFound");
 
-        manage.MapPut("/{id:guid}", async (Guid id, AssessmentEditRequest request, ClaimsPrincipal user, ImpactModelCache cache,
+        manage.MapPut("/{id:guid}", async (Guid id, AssessmentEditRequest request, ClaimsPrincipal user, ImpactSnapshotReader readers,
                 AssessmentStore store, HttpContext context, CancellationToken token) =>
             {
                 // An assessment pinned to an earlier snapshot is refused before anything is frozen (B33).
                 if (await store.PinnedToEarlierSnapshotAsync(id, token) ?? throw NotFound())
                     throw new WorkspaceException("snapshotMismatch",
                         "This assessment is pinned to an earlier snapshot and cannot be edited. Start a new assessment from it.");
-                var (frozen, markdown) = await FreezeAsync(request.SnapshotId, request.Record, request.Views, cache, token);
+                var (frozen, markdown) = await FreezeAsync(request.SnapshotId, request.Record, request.Views, readers, token);
                 var saved = await store.ReviseAsync(Identity.GetActor(user), id, request.ExpectedVersion, request.SnapshotId,
                     EcmaJson.Stringify(frozen), markdown, token);
                 WorkspaceLinks.Append(context, WorkspaceLinks.Assessment(id));
@@ -113,32 +113,30 @@ internal static class AssessmentRoutes
     // B35: a new draft on the active snapshot that carries the earlier request forward, and nothing else from it.
     // Nothing is stored; saving the draft links back through startedFrom.
     internal static void MapSuccessorRoute(this IEndpointRouteBuilder app) =>
-        app.MapPost("/api/assessments/{id:guid}/successor", async (Guid id, AssessmentStore store, ImpactModelCache cache,
+        app.MapPost("/api/assessments/{id:guid}/successor", async (Guid id, AssessmentStore store, ImpactSnapshotReader readers,
                 HttpContext context, CancellationToken token) =>
             {
                 var earlier = await store.GetAsync(id, token) ?? throw NotFound();
-                var (snapshotId, model) = await cache.GetAsync(null, token);
+                await using var reader = await readers.OpenAsync(null, token);
                 var description = earlier.Frozen["record"]?["description"]?.GetValue<string>() ?? "";
-                var record = Impact.Engine.Assessments.New(model, earlier.RequestId, description);
+                var record = await Impact.Engine.Assessments.NewAsync(reader, earlier.RequestId, description, token);
                 record["startedFrom"] = new JsonObject { ["assessmentId"] = id.ToString("D") };
                 WorkspaceLinks.Append(context, WorkspaceLinks.AssessmentPreview);
-                return new AssessmentSuccessor(snapshotId, record);
+                return new AssessmentSuccessor(reader.Identity.SnapshotId, record);
             })
             .RequireAuthorization(Identity.ManagePolicy)
             .WithSummary("Start a new assessment from a saved one").WithTags(Assessments)
             .ProducesWorkspaceErrors("assessmentNotFound", "impactUnavailable", "snapshotUnavailable");
 
     private static async Task<(JsonObject Frozen, string Markdown)> FreezeAsync(string snapshotId, JsonObject record,
-        IReadOnlyList<JsonObject>? views, ImpactModelCache cache, CancellationToken token)
+        IReadOnlyList<JsonObject>? views, ImpactSnapshotReader readers, CancellationToken token)
     {
-        var (_, model) = await cache.GetAsync(snapshotId, token);
+        await using var reader = await readers.OpenAsync(snapshotId, token);
         if (record is null || record["schemaVersion"] is not JsonValue version || !version.TryGetValue<int>(out var schema) || schema != 2)
             throw new WorkspaceException("invalidAssessment", "The workspace accepts schema 2 records only");
         try
         {
-            using var reuse = Paths.ReuseWithin();
-            var paths = Impact.Engine.Assessments.CitablePaths(model, record);
-            var frozen = Impact.Engine.Assessments.Freeze(record, model, paths, views ?? []);
+            var frozen = await Impact.Engine.Assessments.FreezeAsync(record, reader, views ?? [], token);
             return (frozen, AssessmentMarkdown.Render(frozen));
         }
         catch (ImpactException ex) when (ex.Message == "approval is not supported")

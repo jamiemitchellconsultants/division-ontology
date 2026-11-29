@@ -3,7 +3,7 @@ using static RuntimeKnowledge.Store.WorkspaceSql;
 
 namespace RuntimeKnowledge.Store;
 
-/// <summary>Reads for the API's impact model cache.</summary>
+/// <summary>Compatibility reads for older impact clients and rollback verification.</summary>
 public static class ImpactReads
 {
     public static async Task<(Guid Generation, string SnapshotId)> ActiveAsync(Db db, CancellationToken token)

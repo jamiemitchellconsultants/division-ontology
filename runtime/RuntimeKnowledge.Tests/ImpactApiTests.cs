@@ -1,6 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using RuntimeKnowledge.Contracts;
+using RuntimeKnowledge.Impact.Bundle;
+using RuntimeKnowledge.Impact.Model;
+using RuntimeKnowledge.Store;
+using static RuntimeKnowledge.Store.WorkspaceSql;
 using Xunit;
 
 namespace RuntimeKnowledge.Tests;
@@ -21,6 +25,33 @@ public sealed class ImpactApiTests
             await scenario.Store.ActivateAsync(snapshot, CancellationToken.None);
         });
         return (api, snapshot!);
+    }
+
+    [Fact]
+    public async Task IndexedRoutesReturnIdenticalColdAndWarmResultsWithoutTheCompatibilityPackage()
+    {
+        var (api, snapshot) = await OpenAsync();
+        await using var fixture = api;
+        var (generation, _) = await ImpactReads.ActiveAsync(api.Scenario.Db, CancellationToken.None);
+        var package = await ImpactReads.PackageAsync(api.Scenario.Db, generation, snapshot, CancellationToken.None);
+        Assert.Equal(snapshot, ImpactModel.Build(ModelPackage.Open(package!)).Bundle.Id);
+        await using (var connection = await api.Scenario.Db.OpenAsync(CancellationToken.None))
+        await using (var tx = await connection.BeginTransactionAsync())
+        {
+            await ExecuteAsync(tx, "DELETE FROM workspace_projection.impact_models WHERE generation = $1 AND snapshot_id = $2",
+                CancellationToken.None, generation, snapshot);
+            await tx.CommitAsync();
+        }
+        var client = api.ClientWithToken(["ReadKnowledgeGraph"]);
+        var query = new ImpactSearchRequest("expense", null, snapshot);
+        using var first = await client.PostAsJsonAsync("api/impact/search", query);
+        first.EnsureSuccessStatusCode();
+        using var second = await client.PostAsJsonAsync("api/impact/search", query);
+        second.EnsureSuccessStatusCode();
+        Assert.Equal(await first.Content.ReadAsByteArrayAsync(), await second.Content.ReadAsByteArrayAsync());
+        var path = new ImpactPathsRequest(snapshot, [new ImpactKey("fixture/policies", P + "expense-policy")]);
+        using var third = await client.PostAsJsonAsync("api/impact/paths", path);
+        third.EnsureSuccessStatusCode();
     }
 
     [Fact]

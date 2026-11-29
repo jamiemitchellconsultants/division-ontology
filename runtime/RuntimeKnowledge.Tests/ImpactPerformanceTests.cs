@@ -38,7 +38,7 @@ public sealed class ImpactPerformanceTests(ITestOutputHelper output)
         }
 
         await TimeAsync("api/impact/search", search);                                  // warm-up
-        api.Service<ImpactModelCache>().Clear();
+        api.Service<ImpactBlockCache>().Clear();
         var coldLoad = await TimeAsync("api/impact/search", search);
 
         static double P95(List<double> samples) => samples.Order().ElementAt((int)Math.Ceiling(samples.Count * 0.95) - 1);
