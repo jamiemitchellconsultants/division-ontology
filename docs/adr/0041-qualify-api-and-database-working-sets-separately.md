@@ -1,7 +1,8 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-29
 feature: 244
+superseded-by: 0044
 ---
 
 # 0041 — Qualify API and database working sets separately
