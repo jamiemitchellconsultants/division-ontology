@@ -16,6 +16,7 @@ developer (plan, then build), and user. Each role is a phase with its own artefa
 feature with the `feature` skill. Each role has its own `feature-<role>` skill.
 
 - **The order of the phases is enforced.** Each persona skill checks the gate before doing any
+- **Artefacts carry frontmatter.** Every artefact in `docs/features/<slug>/` and every ADR starts with a frontmatter block naming its feature, as the persona skills describe. Feature artefacts hold only facts that never change; their progress stays on the issues. `feature-gate` fails a phase pull request whose frontmatter is missing or wrong, and `node scripts/feature.mjs check-frontmatter --feature <n>` runs the same check locally.
   work, and the `feature-gate` check fails a phase pull request whose earlier phases are not done.
 - **The only bypass is the `gate-override` label** on the pull request, with the reason given in its
   Narrative sections. An admin override for merging is separate and does not open a gate.
