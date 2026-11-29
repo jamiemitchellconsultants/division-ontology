@@ -6,6 +6,33 @@ namespace RuntimeKnowledge.Store;
 
 public sealed class SearchStore(Db db, IEmbeddingProvider embeddings, double minimumSimilarity = 0.35)
 {
+    internal const string RankedHitsSql = """
+    WITH winners AS MATERIALIZED (
+        SELECT j.job_id, p.record_key, c.contribution_id, 1 - (j.embedding <=> $4::vector) AS score
+        FROM workspace_projection.embedding_jobs j
+        LEFT JOIN workspace_projection.contributions c
+          ON c.generation = j.generation AND c.contribution_id = j.contribution_id
+          AND c.revision = j.revision AND NOT c.removed
+        JOIN workspace_projection.published_records p
+          ON p.generation = j.generation AND p.snapshot_id = $2
+          AND p.record_key = CASE WHEN j.contribution_id IS NULL THEN j.record_key ELSE c.target_key END
+        WHERE j.generation = $1 AND j.profile_id = $3 AND j.embedding IS NOT NULL
+          AND (j.contribution_id IS NOT NULL OR j.scope = $2)
+        ORDER BY score DESC NULLS LAST, j.job_id
+        LIMIT $6
+    )
+    SELECT (SELECT p.body::text FROM workspace_projection.published_records p
+            WHERE p.generation = $1 AND p.snapshot_id = $2 AND p.record_key = w.record_key),
+           (SELECT c.body::text FROM workspace_projection.contributions c
+            WHERE c.generation = $1 AND c.contribution_id = w.contribution_id),
+           (SELECT j.input_text FROM workspace_projection.embedding_jobs j WHERE j.job_id = w.job_id),
+           w.score
+    FROM winners w
+    -- Scores below the cutoff sort after every qualifying hit.
+    WHERE w.score >= $5
+    ORDER BY w.score DESC, w.job_id
+    """;
+
     public async Task<SearchResult> SearchAsync(string query, int limit, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(query) || query.Length > 2048 || limit is < 1 or > 100)
@@ -36,25 +63,7 @@ public sealed class SearchStore(Db db, IEmbeddingProvider embeddings, double min
             if (profile != current) continue;
 
             var hits = new List<SearchHit>();
-            await using (var command = Command(tx, """
-                WITH eligible AS MATERIALIZED (
-                    SELECT p.body AS entity, c.body AS annotation, j.input_text, j.embedding, j.job_id
-                    FROM workspace_projection.embedding_jobs j
-                    LEFT JOIN workspace_projection.contributions c
-                      ON c.generation = j.generation AND c.contribution_id = j.contribution_id
-                      AND c.revision = j.revision AND NOT c.removed
-                    JOIN workspace_projection.published_records p
-                      ON p.generation = j.generation AND p.snapshot_id = $2
-                      AND p.record_key = CASE WHEN j.contribution_id IS NULL THEN j.record_key ELSE c.target_key END
-                    WHERE j.generation = $1 AND j.profile_id = $3 AND j.embedding IS NOT NULL
-                      AND (j.contribution_id IS NOT NULL OR j.scope = $2)
-                ), scored AS (
-                    SELECT entity, annotation, input_text, job_id, 1 - (embedding <=> $4::vector) AS score
-                    FROM eligible
-                )
-                SELECT entity::text, annotation::text, input_text, score FROM scored
-                WHERE score >= $5 ORDER BY score DESC, job_id LIMIT $6
-                """, state.Generation, snapshot, profile.Id, IndexRepository.VectorText(vector),
+            await using (var command = Command(tx, RankedHitsSql, state.Generation, snapshot, profile.Id, IndexRepository.VectorText(vector),
                 minimumSimilarity, limit))
             await using (var rows = await command.ExecuteReaderAsync(token))
             {
