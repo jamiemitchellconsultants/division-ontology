@@ -92,6 +92,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [82](#entry-docs-feature-define-workspace-api-working-set-architecture) | 2026-11-29 | docs(feature): define workspace API working-set architecture | product | - Derive a versioned and indexed impact projection from verified bundles, with generation-pinned reads and byte-accounted caching. |
 | [83](#entry-docs-feature-bound-contribution-responses-by-bytes) | 2026-11-29 | docs(feature): bound contribution responses by bytes | product | Keep 50 as the maximum entry count and qualify against a 5 MiB buffered response envelope. Graph attachments share the available bytes and provide independent continuations, including when a first page has space for zero entries. |
 | [84](#entry-docs-feature-design-byte-budgeted-contribution-reads) | 2026-11-29 | docs(feature): design byte-budgeted contribution reads | product | - Share one serialized response budget across graph attachments and issue a start cursor for a collection with a zero-entry prefix. |
+| [85](#entry-docs-feature-plan-workspace-api-working-set-increments) | 2026-11-29 | docs(feature): plan workspace API working-set increments | product | Plan four increments. Establish the authenticated and measured baseline first. Then deliver the narrow semantic query and byte-budgeted contribution delivery independently. |
 
 ---
 
@@ -2305,3 +2306,25 @@ The [merged analyst amendment](https://github.com/jamiemitchellconsultants/divis
 Backfill the contribution metadata and record parts before the API and Web cutover. Clients can continue each collection independently and resume an oversized record from the next unread part of the same revision. The release fixtures measure the whole response envelope and verify parity without logging contribution bodies.
 
 AI-Fingerprint: sha256:56cb0b7d8192
+
+---
+
+<a id="entry-docs-feature-plan-workspace-api-working-set-increments"></a>
+
+## Entry 85 — 2026-11-29 — docs(feature): plan workspace API working-set increments
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The approved feature spans a shared impact engine and snapshot migration, exact semantic search, and contribution reads bounded by the serialized API response. Candidate qualification depends on a reproducible baseline captured before changes to those paths.
+
+## Decision
+
+Plan four increments. Establish the authenticated and measured baseline first. Then deliver the narrow semantic query and byte-budgeted contribution delivery independently. Keep publisher readiness, replay, indexed impact reads and CLI/API parity together for the impact cutover.
+
+## Consequences
+
+Each active behaviour is delivered by exactly one increment. The build can stop at each green CI checkpoint, and the plan keeps the existing compatibility package for rollback during cutover. The release evidence measures the API instance, the serialized Lambda response and PostgreSQL against their own approved thresholds.
+
+AI-Fingerprint: sha256:7d60d9c89689
