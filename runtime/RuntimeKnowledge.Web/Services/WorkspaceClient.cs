@@ -21,6 +21,9 @@ public sealed class WorkspaceClient(HttpClient http) : IDisposable
     public Task<ContributionPage> ContributionCollection(ContributionCollectionRequest request,
         CancellationToken cancellationToken = default) =>
         Post<ContributionPage>("api/contributions/read/collection", request, cancellationToken);
+    public Task<ContributionRecordPart> ContributionPart(ContributionRecordRequest request,
+        CancellationToken cancellationToken = default) =>
+        Post<ContributionRecordPart>("api/contributions/read/record", request, cancellationToken);
     public Task<SearchResult> Search(string query) => Post<SearchResult>("api/search", new SearchRequest(query));
     public Task<ImpactSearchResult> ImpactSearch(ImpactSearchRequest request) => Post<ImpactSearchResult>("api/impact/search", request);
     public Task<ImpactPathsResult> ImpactPaths(ImpactPathsRequest request) => Post<ImpactPathsResult>("api/impact/paths", request);

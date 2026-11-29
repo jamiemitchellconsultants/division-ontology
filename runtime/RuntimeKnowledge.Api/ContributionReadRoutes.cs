@@ -81,6 +81,32 @@ internal static class ContributionReadRoutes
         });
     }
 
+    internal static Task<IResult> RecordAsync(ContributionRecordRequest request, Db db, HttpContext context,
+        CancellationToken token)
+    {
+        var cursor = Decode<RecordCursor>(request.Token);
+        if (cursor.Version != CursorVersion || !ValidOwner(request.Kind, request.Target) ||
+            cursor.Kind != request.Kind || cursor.Owner != request.Target || cursor.Id == Guid.Empty ||
+            cursor.Id != request.Id || cursor.Revision < 1 || cursor.Revision != request.Revision || cursor.Ordinal < 0)
+            throw InvalidCursor();
+        ValidatePin(cursor.Pin);
+        return WithReadViewAsync(db, token, async (tx, state, head) =>
+        {
+            CheckPin(cursor.Pin, state, head);
+            if (!await ContributionReadStore.IsMemberAsync(tx, state.Generation, CollectionKind(request.Kind),
+                    request.Target, request.Id, request.Revision, token))
+                throw InvalidCursor();
+            var part = await ContributionReadStore.ReadPartAsync(tx, state.Generation, request.Id, request.Revision,
+                cursor.Ordinal, token);
+            if (part is null || cursor.Ordinal >= part.PartCount) throw InvalidCursor();
+            var next = cursor.Ordinal + 1 < part.PartCount ? Encode(cursor with { Ordinal = cursor.Ordinal + 1 }) : null;
+            var body = JsonSerializer.SerializeToUtf8Bytes(
+                new ContributionRecordPart(part.Ordinal, part.Bytes, part.TotalBytes, part.Sha256, next), WireOptions);
+            context.Response.ContentType = ContributionResponseBudget.JsonContentType;
+            return BoundedJson(body, context, "record");
+        });
+    }
+
     private static async Task<IResult> WithReadViewAsync(Db db, CancellationToken token,
         Func<NpgsqlTransaction, ProjectionState, long, Task<IResult>> action)
     {
@@ -153,7 +179,12 @@ internal static class ContributionReadRoutes
         }
 
         var body = JsonSerializer.SerializeToUtf8Bytes(result, WireOptions);
-        if (!ContributionResponseBudget.Fits(body, headers, StatusCodes.Status200OK)) throw BudgetExceeded();
+        return BoundedJson(body, context, route);
+    }
+
+    private static IResult BoundedJson(byte[] body, HttpContext context, string route)
+    {
+        if (!ContributionResponseBudget.Fits(body, context.Response.Headers, StatusCodes.Status200OK)) throw BudgetExceeded();
         ContributionResponseBudget.MarkCovered(context, route);
         return new BufferedJson(body);
     }

@@ -1190,6 +1190,10 @@
                   "cursor": "$response.body#/nextCursor"
                 },
                 "description": "Follow nextCursor with the same kind and target."
+              },
+              "openRecord": {
+                "operationId": "readContributionRecord",
+                "description": "Open an oversized entry using its id, revision and openToken with the same kind and target."
               }
             }
           },
@@ -1258,6 +1262,139 @@
         "x-agent-side-effects": "none",
         "x-agent-input": "ContributionCollectionRequest",
         "x-agent-output": "ContributionPage"
+      }
+    },
+    "/api/contributions/read/record": {
+      "post": {
+        "tags": [
+          "Reading"
+        ],
+        "summary": "Open or resume one protected contribution revision",
+        "description": "Read one ordered part of a contribution revision using its openToken or nextToken. Supply the same kind, target, ID and revision on every read. Retry the same token after an interruption. Reassemble the base64-decoded bytes and verify totalBytes and sha256. A mismatched request fails 422 invalidCursor. A workspace change fails 409 staleCursor and requires reopening the record.",
+        "operationId": "readContributionRecord",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContributionRecordRequest"
+              },
+              "examples": {
+                "open": {
+                  "value": {
+                    "kind": "annotations",
+                    "target": {
+                      "sourceId": "example-sales",
+                      "kind": "concept",
+                      "identifier": "https://example.test/sales#Order"
+                    },
+                    "id": "98494115-4d57-402f-a91a-a85df8145549",
+                    "revision": 2,
+                    "token": "opaque-open-token"
+                  }
+                },
+                "resume": {
+                  "value": {
+                    "kind": "annotations",
+                    "target": {
+                      "sourceId": "example-sales",
+                      "kind": "concept",
+                      "identifier": "https://example.test/sales#Order"
+                    },
+                    "id": "98494115-4d57-402f-a91a-a85df8145549",
+                    "revision": 2,
+                    "token": "opaque-next-part-token"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionRecordPart"
+                }
+              }
+            },
+            "links": {
+              "next": {
+                "operationId": "readContributionRecord",
+                "parameters": {
+                  "token": "$response.body#/nextToken"
+                },
+                "description": "Follow nextToken with the same kind, target, id and revision."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/unreadableRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "409": {
+            "description": "Conflict. Codes: staleCursor",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "staleCursor"
+            ]
+          },
+          "422": {
+            "description": "Unprocessable Entity. Codes: invalidCursor, responseBudgetExceeded",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "invalidCursor",
+              "responseBudgetExceeded"
+            ]
+          },
+          "500": {
+            "$ref": "#/components/responses/internalError"
+          },
+          "503": {
+            "description": "Service Unavailable. Codes: snapshotUnavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "snapshotUnavailable"
+            ]
+          }
+        },
+        "security": [
+          {
+            "bearer": [ ]
+          }
+        ],
+        "x-workspace-role": "ReadKnowledgeGraph",
+        "x-agent-tool-name": "workspace_read_contribution_record",
+        "x-agent-idempotent": true,
+        "x-agent-retryable": true,
+        "x-agent-side-effects": "none",
+        "x-agent-input": "ContributionRecordRequest",
+        "x-agent-output": "ContributionRecordPart"
       }
     },
     "/api/contributions/relationships": {
@@ -3450,6 +3587,79 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "ContributionRecordPart": {
+        "required": [
+          "ordinal",
+          "base64",
+          "totalBytes",
+          "sha256"
+        ],
+        "type": "object",
+        "properties": {
+          "ordinal": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "base64": {
+            "type": "string",
+            "format": "byte"
+          },
+          "totalBytes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "nextToken": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ContributionRecordRequest": {
+        "required": [
+          "kind",
+          "target",
+          "id",
+          "revision",
+          "token"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/PublishedKey"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "token": {
+            "type": "string"
           }
         }
       },

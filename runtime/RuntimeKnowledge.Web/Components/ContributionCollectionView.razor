@@ -15,6 +15,11 @@
             @ChildContent(record)
         }
     }
+    else if (entry.OpenToken is not null)
+    {
+        <ContributionRecordView @key="(entry.Id, entry.Revision, entry.OpenToken)" Target="Target" Kind="@Kind"
+            Entry="entry" OnReopen="Restart" ChildContent="ChildContent" />
+    }
 }
 @if (error?.Code == "staleCursor")
 {

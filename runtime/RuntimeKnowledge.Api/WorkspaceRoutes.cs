@@ -41,6 +41,11 @@ internal static class WorkspaceRoutes
             .Produces<ContributionPage>()
             .ProducesWorkspaceErrors("invalidCursor", "staleCursor", "snapshotUnavailable", "responseBudgetExceeded")
             .WithMetadata(new RequestExample(OpenApiExamples.ContributionCollection));
+        api.MapPost("/contributions/read/record", ContributionReadRoutes.RecordAsync)
+            .WithSummary("Open or resume one protected contribution revision").WithTags(Reading)
+            .Produces<ContributionRecordPart>()
+            .ProducesWorkspaceErrors("invalidCursor", "staleCursor", "snapshotUnavailable", "responseBudgetExceeded")
+            .WithMetadata(new RequestExamples([("open", OpenApiExamples.ContributionRecordOpen), ("resume", OpenApiExamples.ContributionRecordResume)]));
         api.MapPost("/search", async (SearchRequest request, SearchStore search, HttpContext context, CancellationToken token) =>
             {
                 var result = await search.SearchAsync(request.Query, request.Limit, token);

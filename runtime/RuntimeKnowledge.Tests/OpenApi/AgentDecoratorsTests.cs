@@ -17,6 +17,7 @@ public sealed class AgentDecoratorsTests
         { "post", "/api/entities/detail", "getEntityDetail", "workspace_get_entity_detail", "none", true, true, "EntityDetailRequest", "EntityDetail" },
         { "post", "/api/relationships/detail", "getRelationshipDetail", "workspace_get_relationship_detail", "none", true, true, "RelationshipDetailRequest", "RelationshipDetail" },
         { "post", "/api/contributions/read/collection", "readContributionCollection", "workspace_read_contribution_collection", "none", true, true, "ContributionCollectionRequest", "ContributionPage" },
+        { "post", "/api/contributions/read/record", "readContributionRecord", "workspace_read_contribution_record", "none", true, true, "ContributionRecordRequest", "ContributionRecordPart" },
         { "post", "/api/search", "searchWorkspace", "workspace_search", "none", true, true, "SearchRequest", "SearchResult" },
         { "post", "/api/traverse", "traverseGraph", "workspace_traverse_graph", "none", true, true, "TraversalRequest", "TraversalResult" },
         { "get", "/api/history", "listHistory", "workspace_list_history", "none", true, true, "parameters", "HistoryPage" },

@@ -24,6 +24,11 @@ public sealed class ContributionPage(IReadOnlyList<ContributionEntry> entries, s
 
 public sealed record ContributionCollectionRequest(string Kind, PublishedKey Target, string Cursor);
 
+public sealed record ContributionRecordRequest(string Kind, PublishedKey Target, Guid Id, int Revision, string Token);
+
+public sealed record ContributionRecordPart(int Ordinal, byte[] Base64, long TotalBytes, string Sha256,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NextToken = null);
+
 public abstract record ContributionCommand;
 public sealed record CreateAnnotation(PublishedKey Target, string Category, string Text) : ContributionCommand;
 public sealed record CreateRelationship(PublishedKey From, PublishedKey To, RelationshipMeaning Meaning) : ContributionCommand;

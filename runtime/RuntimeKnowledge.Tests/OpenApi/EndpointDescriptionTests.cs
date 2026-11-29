@@ -21,6 +21,8 @@ public sealed class EndpointDescriptionTests
             ["invalidRelationship", "relationshipNotFound", "snapshotUnavailable", "responseBudgetExceeded"] },
         { "post", "/api/contributions/read/collection", "Continue an annotation or codification collection", "Reading", Read, "200 ContributionPage", "ContributionCollectionRequest",
             ["invalidCursor", "staleCursor", "snapshotUnavailable", "responseBudgetExceeded"] },
+        { "post", "/api/contributions/read/record", "Open or resume one protected contribution revision", "Reading", Read, "200 ContributionRecordPart", "ContributionRecordRequest",
+            ["invalidCursor", "staleCursor", "snapshotUnavailable", "responseBudgetExceeded"] },
         { "post", "/api/search", "Search published entities and annotations by meaning", "Reading", Read, "200 SearchResult", "SearchRequest",
             ["invalidSearch", "searchUnavailable", "snapshotUnavailable"] },
         { "post", "/api/traverse", "Traverse relationships from a published entity", "Reading", Read, "200 TraversalResult", "TraversalRequest",

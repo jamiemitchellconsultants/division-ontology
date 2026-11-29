@@ -58,6 +58,29 @@ public static class ContributionReadStore
             : null;
     }
 
+    internal static async Task<bool> IsMemberAsync(NpgsqlTransaction tx, Guid generation, ContributionCollectionKind kind,
+        PublishedKey owner, Guid id, int revision, CancellationToken token)
+    {
+        var (sql, key) = kind switch
+        {
+            ContributionCollectionKind.Annotations => ("""
+                SELECT EXISTS (
+                    SELECT FROM workspace_projection.contributions c
+                    WHERE c.generation = $1 AND c.target_key = $2 AND c.contribution_id = $3
+                      AND c.revision = $4 AND c.kind = 'annotation' AND NOT c.removed)
+                """, owner.StorageKey),
+            ContributionCollectionKind.Codifications => ("""
+                SELECT EXISTS (
+                    SELECT FROM workspace_projection.contribution_codifications k
+                    JOIN workspace_projection.contribution_wire_records w USING (generation, contribution_id)
+                    WHERE k.generation = $1 AND k.published_key = $2::jsonb AND k.contribution_id = $3
+                      AND w.revision = $4)
+                """, Json(owner)),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        return await ScalarAsync(tx, sql, token, generation, key, id, revision) is true;
+    }
+
     internal static async Task<bool> IsReadyAsync(NpgsqlTransaction tx, Guid generation, CancellationToken token) =>
         await ScalarAsync(tx, "SELECT workspace_projection.contribution_reads_ready($1)", token, generation) is true;
 }

@@ -16,6 +16,10 @@ internal static class OpenApiExamples
     public static readonly TraversalRequest TraversalNextPage = new(Order, "outgoing", 2, Cursor: "opaque-continuation-cursor");
     public static readonly ContributionCollectionRequest ContributionCollection =
         new("annotations", Order, "opaque-annotation-continuation");
+    public static readonly ContributionRecordRequest ContributionRecordOpen =
+        new("annotations", Order, Guid.Parse("98494115-4d57-402f-a91a-a85df8145549"), 2, "opaque-open-token");
+    public static readonly ContributionRecordRequest ContributionRecordResume =
+        ContributionRecordOpen with { Token = "opaque-next-part-token" };
 
     public static readonly ImpactKey ClaimLead = new("example-claims", "https://example.test/claims/graph#claim");
     public const string ExampleSnapshot = "example-snapshot-id";
@@ -46,6 +50,7 @@ internal static class OpenApiExamples
     public static readonly AssessmentEditRequest AssessmentEdit = new(ExampleSnapshot, 1, ExampleRecord());
 
     public static IReadOnlyList<object> All { get; } =
-        [CreateAnnotation, CreateRelationship, Search, Traversal, TraversalNextPage, ContributionCollection, ImpactSearch, ImpactSearchNextPage, ImpactPaths, ImpactView,
+        [CreateAnnotation, CreateRelationship, Search, Traversal, TraversalNextPage, ContributionCollection,
+         ContributionRecordOpen, ContributionRecordResume, ImpactSearch, ImpactSearchNextPage, ImpactPaths, ImpactView,
          AssessmentDraft, AssessmentEdit];
 }
