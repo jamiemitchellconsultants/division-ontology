@@ -36,7 +36,7 @@ public static class CommandRunner
                     {
                         var query = GetFlag(args, "--query") ?? "";
                         var exactIri = GetFlag(args, "--exact-iri");
-                        var result = Candidates.Find(model, query, exactIri);
+                        var result = SearchAsync(model, query, exactIri).GetAwaiter().GetResult();
                         files.Add(("candidates.json", EcmaJson.File(result)));
                     }
                     break;
@@ -151,6 +151,12 @@ public static class CommandRunner
     }
 
     // Decodes as Node's readFileSync(path, 'utf8') does: a leading byte order mark is kept, not stripped.
+    private static async Task<JsonObject> SearchAsync(ImpactModel model, string query, string? exactIri)
+    {
+        await using var reader = model.OpenReader();
+        return await Candidates.FindAllAsync(reader, query, exactIri, CancellationToken.None);
+    }
+
     private static string ReadText(string path) => System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(path));
 
     private static string? GetFlag(string[] args, string name)

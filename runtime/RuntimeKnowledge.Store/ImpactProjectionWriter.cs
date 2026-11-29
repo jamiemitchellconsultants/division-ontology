@@ -125,7 +125,13 @@ internal sealed class ImpactProjectionWriter(IBundleObjects objects)
                     reader.Object(name =>
                     {
                         if (name == "concepts") reader.Array(item =>
-                            Append(new("concept", Required(item, "source"), Required(item, "iri"), item.GetRawText())));
+                        {
+                            var source = Required(item, "source");
+                            var iri = Required(item, "iri");
+                            Append(new("concept", source, iri, item.GetRawText()));
+                            var definition = item.TryGetProperty("definition", out var value) ? value.GetString() : null;
+                            Append(new("lead-concept", source, iri, Json(new { label = Required(item, "label"), definition })));
+                        });
                         else reader.Skip();
                     });
                     break;
@@ -253,6 +259,7 @@ internal sealed class ImpactProjectionWriter(IBundleObjects objects)
     {
         var iri = Required(item, "iri");
         Write(rows, new("node", "", iri, item.GetRawText()));
+        Write(rows, new("lead-node", "", iri, Json(new { label = Required(item, "label") })));
         if (item.TryGetProperty("denotes", out var term) && term.GetString() is { } denoted)
             Write(rows, new("term", "", iri, "null", denoted, iri));
         Citations(rows, item, iri, null);

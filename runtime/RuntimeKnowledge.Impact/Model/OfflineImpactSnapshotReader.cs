@@ -9,16 +9,23 @@ namespace RuntimeKnowledge.Impact.Model;
 internal sealed class OfflineImpactSnapshotReader(ImpactModel model) : IImpactSnapshotReader
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private readonly Lazy<ILookup<string, (Descriptor Descriptor, int Ordinal)>> _rows = new(() =>
+        Descriptors(model).Select((descriptor, ordinal) => (Descriptor: descriptor, Ordinal: ordinal))
+            .ToLookup(item => item.Descriptor.Kind, StringComparer.Ordinal));
+    private readonly Lazy<Dictionary<string, SourceModel>> _sources = new(() =>
+        model.Sources.ToDictionary(source => source.Id, StringComparer.Ordinal));
     public ImpactSnapshotIdentity Identity { get; } = new(Guid.Empty, model.Bundle.Id, 2);
 
     public Task<ImpactRowWindow> ReadWindowAsync(ImpactRowQuery query, ImpactRowCursor? after, CancellationToken token)
     {
-        var matches = Descriptors().Select((descriptor, ordinal) => (Descriptor: descriptor, Ordinal: ordinal))
-            .Where(item => item.Descriptor.Kind == query.Kind
-                && (query.SourceId is null || item.Descriptor.Source == query.SourceId)
+        var matches = _rows.Value[query.Kind]
+            .Where(item => (query.SourceId is null || item.Descriptor.Source == query.SourceId)
                 && (query.ItemKey is null || item.Descriptor.Key == query.ItemKey)
                 && (query.From is null || item.Descriptor.From == query.From)
-                && (query.To is null || item.Descriptor.To == query.To))
+                && (query.To is null || item.Descriptor.To == query.To)
+                && (query.ItemKeys is null || query.ItemKeys.Contains(item.Descriptor.Key, StringComparer.Ordinal))
+                && (!query.PageCitationsOnly || (_sources.Value.TryGetValue(item.Descriptor.Source, out var source)
+                    && item.Descriptor.From is { } iri && (string?)source.EvidenceNode(iri)?["role"] == EvidenceText.PageRole)))
             .Select(item => (item.Descriptor, Cursor: ToCursor(item.Ordinal, item.Descriptor, query.Order)));
         var comparer = Comparer<ImpactRowCursor>.Create(Compare);
         var page = matches.Where(item => after is null || Compare(item.Cursor, after) > 0);
@@ -73,7 +80,7 @@ internal sealed class OfflineImpactSnapshotReader(ImpactModel model) : IImpactSn
         CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        using var reader = new StringReader(Descriptors().ElementAt(checked((int)ordinal)).Body()!);
+        using var reader = new StringReader(Descriptors(model).ElementAt(checked((int)ordinal)).Body()!);
         return await consume(reader, token);
     }
 
@@ -93,7 +100,7 @@ internal sealed class OfflineImpactSnapshotReader(ImpactModel model) : IImpactSn
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private IEnumerable<Descriptor> Descriptors()
+    private static IEnumerable<Descriptor> Descriptors(ImpactModel model)
     {
         if (model.Bundle.Manifest["sources"] is JsonArray revisions)
             foreach (var revision in revisions)
@@ -112,6 +119,7 @@ internal sealed class OfflineImpactSnapshotReader(ImpactModel model) : IImpactSn
             {
                 var iri = Get(node, "iri");
                 yield return Row("node", id, iri, node);
+                yield return new("lead-node", id, iri, () => JsonSerializer.Serialize(new { label = (string?)node["label"] }, Json));
                 if (node["denotes"]?.GetValue<string>() is { } term)
                     yield return new("term", id, iri, () => "null", term, iri);
                 foreach (var citation in Cite(id, node, iri)) yield return citation;
@@ -129,7 +137,11 @@ internal sealed class OfflineImpactSnapshotReader(ImpactModel model) : IImpactSn
                 yield return Row("coverage", id, "", coverage);
         }
         foreach (var concept in model.Concepts)
+        {
             yield return Row("concept", Get(concept, "source"), Get(concept, "iri"), concept);
+            yield return new("lead-concept", Get(concept, "source"), Get(concept, "iri"), () =>
+                JsonSerializer.Serialize(new { label = (string?)concept["label"], definition = (string?)concept["definition"] }, Json));
+        }
         foreach (var link in model.ReviewedLinks)
             yield return Row("link", Get(link, "source"), Get(link, "local"), link, Get(link, "local"), Get(link, "shared"));
         foreach (var mapping in model.Registry.Mappings)

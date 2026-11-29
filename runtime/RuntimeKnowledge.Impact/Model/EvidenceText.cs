@@ -93,6 +93,72 @@ public static class EvidenceText
         return new CitedText(sourceId, iri, path, start, end, role, cited, page, page == null ? null : MetadataGap(sourceId, path, page));
     }
 
+    internal static CitedText DescribeCite(string sourceId, JsonObject evidence, ImpactEvidenceFile? file)
+    {
+        var iri = (string)evidence["iri"]!;
+        var path = (string)evidence["path"]!;
+        var start = (int)evidence["startLine"]!;
+        var end = (int)evidence["endLine"]!;
+        var role = (string?)evidence["role"] ?? "";
+        if (file?.Description?.Lines is not { } lines || start < 1 || end < start || end > lines)
+            return new(sourceId, iri, path, start, end, role, null, null, new JsonObject
+            {
+                ["code"] = "evidence-text-unavailable",
+                ["sourceId"] = sourceId,
+                ["evidenceIri"] = iri,
+                ["path"] = path,
+                ["reason"] = "Cited text could not be read at the pinned commit"
+            });
+        var page = role == PageRole ? file.Description.Page : null;
+        return new(sourceId, iri, path, start, end, role, null, page, page is null ? null : MetadataGap(sourceId, path, page));
+    }
+
+    internal static async Task<CitedText> ReadAsync(IImpactSnapshotReader reader, string sourceId,
+        JsonObject evidence, bool includeLines, CancellationToken token)
+    {
+        var file = await reader.FileAsync("graphEvidence", sourceId, (string)evidence["path"]!, token);
+        var described = DescribeCite(sourceId, evidence, file);
+        if (file?.Description?.Lines is null || !includeLines || (string?)described.Gap?["code"] == "evidence-text-unavailable")
+            return described;
+
+        List<string> lines = [];
+        var decoder = Strict.GetDecoder();
+        var chars = new char[8192];
+        var line = new StringBuilder();
+        var number = 1;
+        for (var ordinal = 0; number <= described.EndLine && (long)ordinal * ImpactReaderLimits.BlockBytes < file.Bytes; ordinal++)
+        {
+            using var block = await reader.ReadBlockAsync(file.Sha256, file.Bytes, ordinal, token);
+            var remaining = block.Content;
+            var final = (long)ordinal * ImpactReaderLimits.BlockBytes + remaining.Length == file.Bytes;
+            while (!remaining.IsEmpty && number <= described.EndLine)
+            {
+                token.ThrowIfCancellationRequested();
+                decoder.Convert(remaining.Span, chars, final, out var bytesUsed, out var charsUsed, out _);
+                remaining = remaining[bytesUsed..];
+                for (var index = 0; index < charsUsed && number <= described.EndLine; index++)
+                {
+                    var character = chars[index];
+                    if (character == '\n')
+                    {
+                        if (number >= described.StartLine) CompleteLine();
+                        number++;
+                    }
+                    else if (number >= described.StartLine) line.Append(character);
+                }
+            }
+        }
+        if (number >= described.StartLine && number <= described.EndLine) CompleteLine();
+        return described with { Lines = lines };
+
+        void CompleteLine()
+        {
+            if (line.Length > 0 && line[^1] == '\r') line.Length--;
+            lines.Add(line.ToString());
+            line.Clear();
+        }
+    }
+
     // An exported page is a Markdown file that opens with front matter; any other selected document is ordinary.
     private static bool IsMarkdown(string path) =>
         path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase);

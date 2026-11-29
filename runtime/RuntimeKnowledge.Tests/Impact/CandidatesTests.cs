@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 using RuntimeKnowledge.Impact;
 using RuntimeKnowledge.Impact.Bundle;
@@ -58,10 +59,83 @@ public sealed class CandidatesTests
         Assert.Equal("query or exact IRI is required",
             Assert.Throws<ImpactException>(() => Candidates.Find(TestModels.MakeModel(), "  ")).Message);
 
+    [Fact]
+    public async Task WindowsKeepTheFullSearchOrderAndReportGapsFromLaterPages()
+    {
+        const string prefix = "https://alpha.example/#";
+        var model = TestModels.MakeModel(input =>
+        {
+            var graph = input["sources"]![0]!["graph"]!.AsObject();
+            var evidence = graph["evidence"]!.AsArray();
+            evidence.Add(new JsonObject
+            {
+                ["iri"] = prefix + "page", ["path"] = "src/app.md", ["role"] = "selected-document",
+                ["startLine"] = 5, ["endLine"] = 5
+            });
+            evidence.Add(new JsonObject
+            {
+                ["iri"] = prefix + "missing-page", ["path"] = "missing.md", ["role"] = "selected-document",
+                ["startLine"] = 5, ["endLine"] = 5
+            });
+            foreach (var suffix in Enumerable.Range(0, 201).Select(i => $"match{i:000}").Concat(["\uE000", "\U00010000"]))
+            {
+                graph["nodes"]!.AsArray().Add(new JsonObject
+                {
+                    ["iri"] = prefix + suffix, ["label"] = "Repeated search label", ["kind"] = "fixture",
+                    ["evidenceIris"] = new JsonArray(prefix + (suffix == "match200" ? "missing-page" : "page"))
+                });
+            }
+            input["sources"]![1]!["graph"]!["nodes"]!.AsArray().Add(new JsonObject
+            {
+                ["iri"] = prefix + "match001", ["label"] = "Repeated search label", ["kind"] = "fixture"
+            });
+        }, _ => Encoding.UTF8.GetBytes("---\ntitle: Page\nconfluence_url: https://example.test/pages/7\n---\nCited line.\n"),
+            appPath: "src/app.md");
+        var baseline = Candidates.Find(model, "repeated search");
+        Assert.Equal(204, Leads(baseline).Count);
+        Assert.Contains(baseline["gaps"]!.AsArray(), gap => (string?)gap!["evidenceIri"] == prefix + "missing-page");
+
+        await using var reader = new ObservedReader(model.OpenReader());
+        List<JsonNode?> results = [];
+        ImpactLeadSortKey? next = null;
+        do
+        {
+            var before = reader.BlockReads;
+            var page = await Candidates.FindPageAsync(reader, "repeated search", null, next, 100, CancellationToken.None);
+            Assert.Equal(EcmaJson.Stringify(baseline["gaps"]), EcmaJson.Stringify(page.Result["gaps"]));
+            Assert.InRange(Leads(page.Result).Count, 1, 100);
+            if (next is null)
+            {
+                Assert.All(Leads(page.Result), lead => Assert.NotNull(lead!["pageEvidence"]));
+                Assert.Equal(100, reader.BlockReads - before);
+            }
+            results.AddRange(Leads(page.Result).Select(lead => lead?.DeepClone()));
+            next = page.NextKey;
+        } while (next is not null);
+        Assert.Equal(EcmaJson.Stringify(Leads(baseline)), EcmaJson.Stringify(new JsonArray(results.ToArray())));
+        Assert.Equal(204, results.Count);
+    }
+
+    private sealed class ObservedReader(IImpactSnapshotReader inner) : IImpactSnapshotReader
+    {
+        public ImpactSnapshotIdentity Identity => inner.Identity;
+        public int BlockReads { get; private set; }
+        public Task<ImpactRowWindow> ReadWindowAsync(ImpactRowQuery query, ImpactRowCursor? after, CancellationToken token) =>
+            inner.ReadWindowAsync(query, after, token);
+        public Task<T> ReadLargeRowAsync<T>(long ordinal, Func<TextReader, CancellationToken, Task<T>> consume, CancellationToken token) =>
+            inner.ReadLargeRowAsync(ordinal, consume, token);
+        public ValueTask<IImpactBlockLease> ReadBlockAsync(string digest, long fileBytes, int ordinal, CancellationToken token)
+        {
+            BlockReads++;
+            return inner.ReadBlockAsync(digest, fileBytes, ordinal, token);
+        }
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
+
     [Theory]
     [InlineData("pilot")]
     [InlineData("walkthrough")]
-    public void Search_steps_reproduce_the_baseline_bytes(string scenario)
+    public async Task Search_steps_reproduce_the_baseline_bytes(string scenario)
     {
         var steps = CorpusPaths.Steps(scenario);
         for (var i = 0; i < steps.Count; i++)
@@ -71,8 +145,9 @@ public sealed class CandidatesTests
             var argv = step["argv"]!.AsArray().Select(x => x!.GetValue<string>()).ToList();
             string? Flag(string name) { var at = argv.IndexOf(name); return at < 0 ? null : argv[at + 1]; }
             var model = ImpactModel.Build(ImpactBundle.Open(CorpusPaths.Objects, step["manifest"]!.GetValue<string>()));
-            var actual = EcmaJson.File(Candidates.Find(model, Flag("--query") ?? "", Flag("--exact-iri")));
-            Assert.Equal(File.ReadAllText(CorpusPaths.Expected(scenario, i, "candidates.json")), actual);
+            await using var reader = model.OpenReader();
+            var actual = await Candidates.FindAllAsync(reader, Flag("--query") ?? "", Flag("--exact-iri"), CancellationToken.None);
+            Assert.Equal(File.ReadAllText(CorpusPaths.Expected(scenario, i, "candidates.json")), EcmaJson.File(actual));
         }
     }
 }

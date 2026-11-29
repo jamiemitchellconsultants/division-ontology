@@ -13,29 +13,12 @@ public static class Coverage
         {
             if (source.Status != "available")
             {
-                gaps.Add(new JsonObject
-                {
-                    ["code"] = "graph-unavailable",
-                    ["sourceId"] = source.Id,
-                    ["reason"] = source.Reason ?? "Graph unavailable"
-                });
+                gaps.Add(Unavailable(source.Id, source.Reason));
                 continue;
             }
             foreach (var c in source.Coverage)
             {
-                var status = c["status"]!.GetValue<string>();
-                if (status != "covered")
-                {
-                    var gap = new JsonObject
-                    {
-                        ["code"] = "coverage-" + status,
-                        ["sourceId"] = source.Id,
-                        ["coverageIri"] = c["iri"]!.GetValue<string>(),
-                        ["selector"] = c["selector"]!.GetValue<string>()
-                    };
-                    if (c["reason"] is JsonValue rv) gap["reason"] = rv.DeepClone();
-                    gaps.Add(gap);
-                }
+                if (RecordGap(source.Id, c) is { } gap) gaps.Add(gap);
             }
         }
         gaps.StableSort((a, b) => string.CompareOrdinal(EcmaJson.Stringify(a), EcmaJson.Stringify(b)));
@@ -48,13 +31,39 @@ public static class Coverage
         foreach (var source in model.Sources)
             foreach (var entry in source.Coverage)
             {
-                var record = new JsonObject { ["sourceId"] = source.Id };
-                foreach (var (key, value) in entry)
-                    if (!key.Equals("sourceId", System.StringComparison.Ordinal))
-                        record[key] = value!.DeepClone();
-                records.Add(record);
+                records.Add(Record(source.Id, entry));
             }
         records.StableSort((a, b) => string.CompareOrdinal(EcmaJson.Stringify(a), EcmaJson.Stringify(b)));
         return records;
+    }
+
+    internal static JsonObject Unavailable(string sourceId, string? reason) => new()
+    {
+        ["code"] = "graph-unavailable",
+        ["sourceId"] = sourceId,
+        ["reason"] = reason ?? "Graph unavailable"
+    };
+
+    internal static JsonObject? RecordGap(string sourceId, JsonObject entry)
+    {
+        var status = (string)entry["status"]!;
+        if (status == "covered") return null;
+        var gap = new JsonObject
+        {
+            ["code"] = "coverage-" + status,
+            ["sourceId"] = sourceId,
+            ["coverageIri"] = (string)entry["iri"]!,
+            ["selector"] = (string)entry["selector"]!
+        };
+        if (entry["reason"] is JsonValue reason) gap["reason"] = reason.DeepClone();
+        return gap;
+    }
+
+    internal static JsonObject Record(string sourceId, JsonObject entry)
+    {
+        var record = new JsonObject { ["sourceId"] = sourceId };
+        foreach (var (key, value) in entry)
+            if (key != "sourceId") record[key] = value?.DeepClone();
+        return record;
     }
 }

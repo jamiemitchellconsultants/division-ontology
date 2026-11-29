@@ -77,6 +77,21 @@ public sealed class ImpactSnapshotReader(Db db, IImpactBlockLeaseProvider? block
             AddFilter("item_key", query.ItemKey);
             AddFilter("from_key", query.From);
             AddFilter("to_key", query.To);
+            if (query.ItemKeys is { } itemKeys)
+            {
+                values.Add(itemKeys);
+                conditions.Add($"item_key = ANY(${values.Count})");
+            }
+            if (query.PageCitationsOnly)
+                conditions.Add("""
+                    EXISTS (
+                        SELECT 1 FROM workspace_projection.impact_projection_rows AS evidence
+                        WHERE evidence.generation = $1 AND evidence.snapshot_id = $2 AND evidence.format = $3
+                          AND evidence.kind = 'evidence' AND evidence.source_id = item.source_id
+                          AND evidence.item_key = item.from_key
+                          AND evidence.body::json ->> 'role' = 'selected-document'
+                    )
+                    """);
             if (after is not null)
             {
                 var start = values.Count + 1;
@@ -107,7 +122,7 @@ public sealed class ImpactSnapshotReader(Db db, IImpactBlockLeaseProvider? block
                             + coalesce(octet_length(from_key), 0) + coalesce(octet_length(to_key), 0))
                             + octet_length(key_order) + octet_length({endpoint}) AS descriptor,
                         2::bigint * octet_length(body) AS payload
-                    FROM {RowsTable}
+                    FROM {RowsTable} AS item
                     WHERE {Scope} AND kind = $4 {where}
                     ORDER BY {inputOrder}
                     LIMIT {ImpactReaderLimits.WindowRows + 1}

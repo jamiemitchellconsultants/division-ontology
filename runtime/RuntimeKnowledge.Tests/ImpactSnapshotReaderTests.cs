@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 using RuntimeKnowledge.Api;
 using RuntimeKnowledge.Contracts;
 using RuntimeKnowledge.Impact.Bundle;
+using RuntimeKnowledge.Impact.Engine;
+using RuntimeKnowledge.Impact.Json;
 using RuntimeKnowledge.Impact.Model;
 using RuntimeKnowledge.Store;
 using Xunit;
@@ -38,7 +40,10 @@ public sealed class ImpactSnapshotReaderTests
         Assert.Single((await fresh.ReadWindowAsync(marker, null, None)).Rows);
 
         var package = await ImpactReads.PackageAsync(scenario.Db, older.Identity.Generation, first, None);
-        await using var offline = ImpactModel.Build(ModelPackage.Open(package!)).OpenReader();
+        var fixture = ImpactModel.Build(ModelPackage.Open(package!));
+        await using var offline = fixture.OpenReader();
+        var search = await Candidates.FindPageAsync(older, "expense", null, null, 100, None);
+        Assert.Equal(EcmaJson.File(Candidates.Find(fixture, "expense")), EcmaJson.File(search.Result));
         foreach (var query in new[]
         {
             new ImpactRowQuery("source"), new ImpactRowQuery("node", Order: ImpactRowOrder.Key),

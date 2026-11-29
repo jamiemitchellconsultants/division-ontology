@@ -13,7 +13,8 @@ public static class ImpactReaderLimits
 public enum ImpactRowOrder { Original, Key, Forward, Reverse }
 
 public sealed record ImpactRowQuery(string Kind, string? SourceId = null, string? ItemKey = null,
-    string? From = null, string? To = null, ImpactRowOrder Order = ImpactRowOrder.Original);
+    string? From = null, string? To = null, ImpactRowOrder Order = ImpactRowOrder.Original,
+    string[]? ItemKeys = null, bool PageCitationsOnly = false);
 
 public sealed record ImpactRowCursor(long Ordinal, byte[] KeyOrder, byte[] EndpointOrder);
 

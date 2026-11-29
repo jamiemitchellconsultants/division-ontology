@@ -18,13 +18,13 @@ internal static class TestModels
     private const string BetaId = "fixture/Beta";
 
     public static ImpactModel MakeModel(Action<JsonObject>? change = null, Func<string, byte[]>? blobOverride = null,
-        JsonObject? masterList = null)
+        JsonObject? masterList = null, string appPath = "src/app.ts")
     {
         var alphaCommit = new string('c', 40);
         var betaCommit = new string('d', 40);
         var catalogCommit = new string('a', 40);
         var registryCommit = new string('e', 40);
-        var appBytes = blobOverride?.Invoke("src/app.ts") ?? Encoding.UTF8.GetBytes("export const api = 1;\n");
+        var appBytes = blobOverride?.Invoke(appPath) ?? Encoding.UTF8.GetBytes("export const api = 1;\n");
         var appSha256 = Convert.ToHexStringLower(SHA256.HashData(appBytes));
 
         static JsonObject Key(string sourceId, string nodeIri) => new() { ["sourceId"] = sourceId, ["nodeIri"] = nodeIri };
@@ -159,8 +159,8 @@ internal static class TestModels
             ["registryCommit"] = registryCommit,
             ["files"] = new JsonArray(
                 new JsonObject { ["role"] = "impactInput", ["sourceId"] = "division-core", ["path"] = "impact-input.json", ["sha256"] = impactDigest, ["bytes"] = impactBytes.Length },
-                new JsonObject { ["role"] = "graphEvidence", ["sourceId"] = AlphaId, ["path"] = "src/app.ts", ["sha256"] = appSha256, ["bytes"] = appBytes.Length },
-                new JsonObject { ["role"] = "inspectedSource", ["sourceId"] = AlphaId, ["path"] = "src/app.ts", ["sha256"] = appSha256, ["bytes"] = appBytes.Length })
+                new JsonObject { ["role"] = "graphEvidence", ["sourceId"] = AlphaId, ["path"] = appPath, ["sha256"] = appSha256, ["bytes"] = appBytes.Length },
+                new JsonObject { ["role"] = "inspectedSource", ["sourceId"] = AlphaId, ["path"] = appPath, ["sha256"] = appSha256, ["bytes"] = appBytes.Length })
         };
         if (listBytes != null)
             manifest["files"]!.AsArray().Add(new JsonObject
