@@ -210,6 +210,7 @@ function semanticRun(phase) {
     ...baseline,
     phase,
     release: phase,
+    dbHeadroomBytes: 64 * 1024 ** 2,
     groups,
     workloads: groups.flatMap(({ eligible, concurrency, count, p95Ms }) =>
       Array.from({ length: count }, (_, index) => ({
@@ -262,6 +263,20 @@ test('uses each group’s measured p95 and rejects reused or missing samples', (
   assert.throws(() => compareSemanticRuns({
     ...original, dbBudgetBytes: original.dbBudgetBytes + 1
   }, next), /budget/i);
+});
+
+test('requires the baseline budget to fit measured database headroom', () => {
+  const original = semanticRun('baseline');
+  const next = semanticRun('candidate');
+  for (const dbHeadroomBytes of [undefined, original.dbBudgetBytes - 1]) {
+    assert.throws(() => compareSemanticRuns({ ...original, dbHeadroomBytes }, next), /headroom/i);
+  }
+});
+
+test('requires a distinct semantic candidate release', () => {
+  const original = semanticRun('baseline');
+  const next = { ...semanticRun('candidate'), release: original.release };
+  assert.throws(() => compareSemanticRuns(original, next), /distinct.*release/i);
 });
 
 test('compares semantic run files and reports the recorded environment', async () => {

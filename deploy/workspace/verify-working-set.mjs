@@ -217,16 +217,23 @@ function summarizeSemanticGroups(run) {
 
 export function compareSemanticRuns(baseline, candidate) {
   validateRun(candidate, baseline);
+  if (candidate.release.trim() === baseline.release.trim()) {
+    throw new Error('Baseline and candidate must have distinct releases.');
+  }
   const baselineIds = new Set(baseline.workloads.map(({ requestId }) => requestId));
   if (candidate.workloads.some(({ requestId }) => baselineIds.has(requestId))) {
     throw new Error('Baseline and candidate samples must have distinct request IDs.');
   }
   const originalGroups = summarizeSemanticGroups(baseline);
   const candidateGroups = summarizeSemanticGroups(candidate);
-  const budget = baseline.dbBudgetBytes;
+  const { dbBudgetBytes: budget, dbHeadroomBytes: headroom } = baseline;
   if (budget > Math.max(...[...originalGroups.values()].map(group => group.peakAboveIdleBytes))) {
     throw new Error('The published database budget exceeds the measured baseline peak above idle.');
   }
+  if (!Number.isSafeInteger(headroom) || headroom <= 0) {
+    throw new Error('Supply measured database headroom in the baseline record as dbHeadroomBytes.');
+  }
+  if (budget > headroom) throw new Error('The published database budget exceeds the measured database headroom.');
   for (const [key, group] of candidateGroups) {
     const original = originalGroups.get(key);
     if (group.parityDigest !== original.parityDigest) throw new Error(`Semantic parity differs for ${key}.`);
