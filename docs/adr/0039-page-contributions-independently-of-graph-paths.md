@@ -1,7 +1,8 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-29
 feature: 244
+superseded-by: 0042
 ---
 
 # 0039 — Page contributions independently of graph paths
