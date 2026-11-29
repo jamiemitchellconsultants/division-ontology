@@ -67,7 +67,11 @@ Run `node scripts/feature.mjs gate --feature <n> --phase analyst` and act on the
 
    Every outcome needs at least one behaviour. Assign and keep ids as Behaviour ids describes.
 4. Update the ontology, following the ontology protocol in the repo's AGENTS.md: add each new domain term to the ontology source, regenerate it, and include both in the phase commit. Use the ontology's exact names in the behaviours.
-5. Show the behaviours, take the user's steering, and regenerate them until they accept them. Tick the exit criteria as they are met.
+5. Show the behaviours, then review them with the user as a hunt for what is missing, not a request for sign-off. Assume the draft is incomplete: it was written from the vision alone, and the user knows things the vision does not say.
+   - Open by naming the two or three weakest points: the analyst's calls most likely to be wrong, the outcomes with the thinnest behaviours, and the edge cases you found least evidence for. Then ask one open question that only the user can answer, such as what a user would do that no scenario covers, or what has gone wrong before in this area.
+   - Do not offer accepting as an option, and do not ask whether the behaviours look right, are complete, or are ready to approve. Never present a choice between accepting and steering.
+   - After each round of steering, regenerate, say in one line what changed, and probe the next weakest point.
+   - Finish only when the user says, unprompted, that the behaviours are complete, or after they have answered a probe with nothing to add. Tick the exit criteria as they are met.
 
 ## Checkpoint
 
