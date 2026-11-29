@@ -91,6 +91,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [81](#entry-docs-feature-define-workspace-api-working-set-behaviours) | 2026-11-28 | docs(feature): define workspace API working-set behaviours | product | Qualify the API at 20,000 nodes and 100,000 assertions with an 800 MiB peak per deployed instance. Compare impact results and exact semantic search with pinned baselines. |
 | [82](#entry-docs-feature-define-workspace-api-working-set-architecture) | 2026-11-29 | docs(feature): define workspace API working-set architecture | product | - Derive a versioned and indexed impact projection from verified bundles, with generation-pinned reads and byte-accounted caching. |
 | [83](#entry-docs-feature-bound-contribution-responses-by-bytes) | 2026-11-29 | docs(feature): bound contribution responses by bytes | product | Keep 50 as the maximum entry count and qualify against a 5 MiB buffered response envelope. Graph attachments share the available bytes and provide independent continuations, including when a first page has space for zero entries. |
+| [84](#entry-docs-feature-design-byte-budgeted-contribution-reads) | 2026-11-29 | docs(feature): design byte-budgeted contribution reads | product | - Share one serialized response budget across graph attachments and issue a start cursor for a collection with a zero-entry prefix. |
 
 ---
 
@@ -2280,3 +2281,27 @@ Keep 50 as the maximum entry count and qualify against a 5 MiB buffered response
 The architect must update the paging and qualification decisions before planning resumes. Acceptance now covers fixed-size fixture parity, large entries, repeated and distinct graph owners, empty prefixes with continuations, and reconstruction of an oversized record with its original provenance.
 
 AI-Fingerprint: sha256:0c7096201ce6
+
+---
+
+<a id="entry-docs-feature-design-byte-budgeted-contribution-reads"></a>
+
+## Entry 84 — 2026-11-29 — docs(feature): design byte-budgeted contribution reads
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The [merged analyst amendment](https://github.com/jamiemitchellconsultants/division-ontology/pull/258) introduced a 5 MiB buffered response envelope, independent continuation when traversal attachment space runs out, and in-workspace reads of oversized contribution revisions. The initial architecture sized collections by entry count and had no resumable record read.
+
+## Decision
+
+- Share one serialized response budget across graph attachments and issue a start cursor for a collection with a zero-entry prefix. [ADR 0042, superseding ADR 0039](https://github.com/jamiemitchellconsultants/division-ontology/blob/5bbaa281b40c0b1233342920032ab5151aece6e8/docs/adr/0042-budget-contribution-pages-by-serialized-response-bytes.md)
+- Derive revision-pinned 256 KiB record parts in PostgreSQL and serve them through workspace-authorised continuations. [ADR 0043](https://github.com/jamiemitchellconsultants/division-ontology/blob/5bbaa281b40c0b1233342920032ab5151aece6e8/docs/adr/0043-read-oversized-contribution-revisions-in-parts.md)
+- Qualify the actual serialized Lambda envelope alongside deployed API peak memory and the separate PostgreSQL budget. [ADR 0044, superseding ADR 0041](https://github.com/jamiemitchellconsultants/division-ontology/blob/5bbaa281b40c0b1233342920032ab5151aece6e8/docs/adr/0044-measure-serialized-envelopes-with-deployed-working-sets.md)
+
+## Consequences
+
+Backfill the contribution metadata and record parts before the API and Web cutover. Clients can continue each collection independently and resume an oversized record from the next unread part of the same revision. The release fixtures measure the whole response envelope and verify parity without logging contribution bodies.
+
+AI-Fingerprint: sha256:56cb0b7d8192
