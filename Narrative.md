@@ -90,6 +90,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [80](#entry-docs-feature-define-workspace-api-working-set-vision) | 2026-11-28 | docs(feature): define workspace API working-set vision | product | Treat predictable resource use as a workspace outcome across those four workloads. Measure peak memory in the deployed API and measure the database cost of semantic search separately. |
 | [81](#entry-docs-feature-define-workspace-api-working-set-behaviours) | 2026-11-28 | docs(feature): define workspace API working-set behaviours | product | Qualify the API at 20,000 nodes and 100,000 assertions with an 800 MiB peak per deployed instance. Compare impact results and exact semantic search with pinned baselines. |
 | [82](#entry-docs-feature-define-workspace-api-working-set-architecture) | 2026-11-29 | docs(feature): define workspace API working-set architecture | product | - Derive a versioned and indexed impact projection from verified bundles, with generation-pinned reads and byte-accounted caching. |
+| [83](#entry-docs-feature-bound-contribution-responses-by-bytes) | 2026-11-29 | docs(feature): bound contribution responses by bytes | product | Keep 50 as the maximum entry count and qualify against a 5 MiB buffered response envelope. Graph attachments share the available bytes and provide independent continuations, including when a first page has space for zero entries. |
 
 ---
 
@@ -2257,3 +2258,25 @@ The analyst phase set a peak API ceiling of 800 MiB and a release workload of 20
 Publisher readiness and replay verification precede API cutover. The compatibility package supports rollback during the transition. The graph API contract and Web client roll out together, and acceptance covers both result parity and deployed resource measurements.
 
 AI-Fingerprint: sha256:55163fc722b2
+
+---
+
+<a id="entry-docs-feature-bound-contribution-responses-by-bytes"></a>
+
+## Entry 83 — 2026-11-29 — docs(feature): bound contribution responses by bytes
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Developer planning showed that fixed 50-entry pages can exceed the buffered Lambda limit for valid stored annotations. A traversal can also exceed the limit by combining individually valid pages from different contribution owners. [Analyst pushback](https://github.com/jamiemitchellconsultants/division-ontology/issues/246#issuecomment-7252443722)
+
+## Decision
+
+Keep 50 as the maximum entry count and qualify against a 5 MiB buffered response envelope. Graph attachments share the available bytes and provide independent continuations, including when a first page has space for zero entries. An authorised reader can open an oversized contribution in the workspace and resume reading the same revision in bounded responses.
+
+## Consequences
+
+The architect must update the paging and qualification decisions before planning resumes. Acceptance now covers fixed-size fixture parity, large entries, repeated and distinct graph owners, empty prefixes with continuations, and reconstruction of an oversized record with its original provenance.
+
+AI-Fingerprint: sha256:0c7096201ce6
