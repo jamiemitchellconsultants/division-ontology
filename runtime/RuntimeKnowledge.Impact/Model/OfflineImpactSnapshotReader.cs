@@ -153,7 +153,8 @@ internal sealed class OfflineImpactSnapshotReader(ImpactModel model) : IImpactSn
         foreach (var link in model.ReviewedLinks)
             yield return Row("link", Get(link, "source"), Get(link, "local"), link, Get(link, "local"), Get(link, "shared"));
         foreach (var mapping in model.Registry.Mappings)
-            yield return Row("mapping", Get(mapping, "sourceId"), Get(mapping, "nodeIri"), mapping);
+            yield return Row("mapping", Get(mapping, "sourceId"), Get(mapping, "nodeIri"), mapping,
+                (string?)mapping["parent"]?["nodeIri"], (string?)mapping["parent"]?["sourceId"]);
         foreach (var binding in model.Registry.Bindings)
             yield return Row("binding", Get(binding, "fromSourceId"), Get(binding, "externalNodeIri"), binding,
                 Get(binding, "externalNodeIri"), Get(binding, "targetNodeIri"));

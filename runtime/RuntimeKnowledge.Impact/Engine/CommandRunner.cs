@@ -100,11 +100,15 @@ public static class CommandRunner
                         var views = viewInputs.Select(vi =>
                             JsonNode.Parse(ReadText(vi))!.AsObject()).ToList();
 
-                        var cited = Assessments.CitablePaths(model, record);
-                        var frozen = Assessments.Freeze(record, model, cited, views);
-                        var markdown = record["schemaVersion"]?.GetValue<int>() == 2
-                            ? AssessmentMarkdown.Render(frozen)
-                            : AssessmentMarkdownV1.Render(record, model, cited, views);
+                        string markdown;
+                        if ((int?)record["schemaVersion"] == 2)
+                            markdown = AssessmentMarkdown.Render(FreezeAsync(model, record, views).GetAwaiter().GetResult());
+                        else
+                        {
+                            var cited = Assessments.CitablePaths(model, record);
+                            Assessments.Freeze(record, model, cited, views);
+                            markdown = AssessmentMarkdownV1.Render(record, model, cited, views);
+                        }
                         files.Add(("assessment.md", markdown));
                     }
                     break;
@@ -122,7 +126,9 @@ public static class CommandRunner
                         var record = JsonNode.Parse(ReadText(assessmentFile))!.AsObject();
                         var views = GetMultiFlag(args, "--view-input")
                             .Select(vi => JsonNode.Parse(ReadText(vi))!.AsObject()).ToList();
-                        var digest = Assessments.Validate(record, model, Assessments.CitablePaths(model, record), views);
+                        var digest = (int?)record["schemaVersion"] == 2
+                            ? (string)FreezeAsync(model, record, views).GetAwaiter().GetResult()["digest"]!
+                            : Assessments.Validate(record, model, Assessments.CitablePaths(model, record), views);
                         var assessment = new JsonObject
                         {
                             ["requestId"] = record["requestId"]?.GetValue<string>() ?? "unknown",
@@ -150,7 +156,6 @@ public static class CommandRunner
         }
     }
 
-    // Decodes as Node's readFileSync(path, 'utf8') does: a leading byte order mark is kept, not stripped.
     private static async Task<JsonObject> TraceAsync(ImpactModel model,
         IReadOnlyList<(string SourceId, string NodeIri)> starts, int depth)
     {
@@ -164,6 +169,13 @@ public static class CommandRunner
         return await Candidates.FindAllAsync(reader, query, exactIri, CancellationToken.None);
     }
 
+    private static async Task<JsonObject> FreezeAsync(ImpactModel model, JsonObject record, IReadOnlyList<JsonObject> views)
+    {
+        await using var reader = model.OpenReader();
+        return await Assessments.FreezeAsync(record, reader, views, CancellationToken.None);
+    }
+
+    // Decodes as Node's readFileSync(path, 'utf8') does: a leading byte order mark is kept, not stripped.
     private static string ReadText(string path) => System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(path));
 
     private static string? GetFlag(string[] args, string name)

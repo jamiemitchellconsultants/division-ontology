@@ -2,14 +2,23 @@ using System.Text.Json.Nodes;
 using RuntimeKnowledge.Impact;
 using RuntimeKnowledge.Impact.Engine;
 using RuntimeKnowledge.Impact.Json;
+using RuntimeKnowledge.Impact.Model;
 using ImpactModel = RuntimeKnowledge.Impact.Model.ImpactModel;
 
 namespace RuntimeKnowledge.Impact.Engine;
 
+public sealed record ImpactCitations(JsonArray Paths, IReadOnlyList<IReadOnlyList<string>> TraceMembership,
+    IReadOnlyList<JsonObject> TraceGaps);
+
 /// <summary>Port of newAssessment, validateAssessment and viewDigest from the Node C4 pilot.</summary>
 public static class Assessments
 {
-    public static JsonObject New(ImpactModel model, string requestId, string description)
+    public static JsonObject New(ImpactModel model, string requestId, string description) => New(Pins(model), requestId, description);
+
+    public static async Task<JsonObject> NewAsync(IImpactSnapshotReader reader, string requestId, string description,
+        CancellationToken token) => New(await PinsAsync(reader, token), requestId, description);
+
+    private static JsonObject New(JsonObject pins, string requestId, string description)
     {
         if (!Text(requestId) || !Text(description))
             throw new ImpactException("request ID and description are required");
@@ -20,7 +29,7 @@ public static class Assessments
             ["requestId"] = requestId,
             ["description"] = description,
             ["assessor"] = "",
-            ["pins"] = Pins(model),
+            ["pins"] = pins,
             ["confirmedLeads"] = new JsonArray(),
             ["rejectedLeads"] = new JsonArray(),
             ["likelyImpacts"] = new JsonArray(),
@@ -43,6 +52,68 @@ public static class Assessments
             }
         }
     };
+
+    public static async Task<JsonObject> PinsAsync(IImpactSnapshotReader reader, CancellationToken token)
+    {
+        var snapshot = await reader.FindAsync("snapshot", null, null, token);
+        var master = await reader.FindAsync("master", null, null, token);
+        var registry = await ReadRegistryAsync(reader, token);
+        return new JsonObject
+        {
+            ["snapshotId"] = snapshot,
+            ["masterList"] = master ?? new JsonObject { ["status"] = "none" },
+            ["registry"] = registry.Commit.Length == 0 ? null : new JsonObject
+            {
+                ["commit"] = registry.Commit,
+                ["digests"] = new JsonObject { ["mappings"] = registry.MappingSha256, ["bindings"] = registry.BindingSha256 }
+            }
+        };
+    }
+
+    internal static async Task<(string Commit, string MappingSha256, string BindingSha256)> ReadRegistryAsync(
+        IImpactSnapshotReader reader, CancellationToken token)
+    {
+        var registry = await reader.FindAsync("registry", null, null, token);
+        return ((string?)registry?["commit"] ?? "", (string?)registry?["mappingSha256"] ?? "", (string?)registry?["bindingSha256"] ?? "");
+    }
+
+    public static async Task<ImpactCitations> ReadCitationsAsync(IImpactSnapshotReader reader, JsonObject record,
+        CancellationToken token)
+    {
+        using var spill = new ImpactSpillBudget();
+        var traces = Traces(record);
+        var requested = (record["likelyImpacts"] as JsonArray ?? [])
+            .SelectMany(impact => impact?["pathIds"] as JsonArray ?? [])
+            .Select(id => (string)id!).ToHashSet(StringComparer.Ordinal);
+        var paths = new JsonArray();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var membership = new List<IReadOnlyList<string>>();
+        var gaps = new List<JsonObject>();
+        var gapKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (starts, depth) in traces)
+        {
+            if (requested.Count == 0)
+            {
+                membership.Add([]);
+                continue;
+            }
+            var trace = await Paths.TraceAsync(reader, starts, depth, token, spill, requested.Contains);
+            var selected = trace["paths"]!.AsArray();
+            membership.Add(selected.Select(path => (string)path!["id"]!).ToArray());
+            if (selected.Count == 0) continue;
+            foreach (var path in selected)
+                if (seen.Add((string)path!["id"]!)) paths.Add(path.DeepClone());
+            foreach (var gap in trace["gaps"]!.AsArray())
+                AddGap(gap!.AsObject());
+        }
+        await foreach (var gap in Paths.ModelGapsAsync(reader, token)) AddGap(gap);
+        return new(paths, membership, gaps);
+
+        void AddGap(JsonObject gap)
+        {
+            if (gapKeys.Add(EcmaJson.Stringify(gap))) gaps.Add(gap);
+        }
+    }
 
     /// <summary>B39: the reviewed-link crossing step of a path that arrives at the given node, if there is one.</summary>
     public static JsonObject? CrossingSupport(JsonObject path, JsonNode key) =>
@@ -107,18 +178,43 @@ public static class Assessments
         switch (schema)
         {
             case 1: CheckSchema1Pins(record, model); break;
-            case 2: CheckSchema2Pins(record, model); break;
+            case 2: CheckSchema2Pins(record, Pins(model)); break;
             default: throw new ImpactException("invalid assessment");
         }
 
         if (schema == 2) Traces(record);
-        CheckContent(record, model, paths, views);
+        CheckContentAsync(record, paths, views, key =>
+        {
+            var sourceId = (string?)key["sourceId"];
+            var nodeIri = (string?)key["nodeIri"];
+            return Task.FromResult(!string.IsNullOrEmpty(sourceId) && !string.IsNullOrEmpty(nodeIri)
+                && model.Source(sourceId)?.Node(nodeIri) is not null);
+        }, (key, level, supplement) => Task.FromResult(Views.Project(model, key, level, supplement))).GetAwaiter().GetResult();
 
         // B31 applies to both schemas; schema 1 records carrying no such field render as the pilot did (B37).
         if (ClaimsApproval(record))
             throw new ImpactException("approval is not supported");
 
         return Freezing.Freeze(record, model, paths, views);
+    }
+
+    public static async Task<JsonObject> FreezeAsync(JsonObject record, IImpactSnapshotReader reader,
+        IReadOnlyList<JsonObject> views, CancellationToken token)
+    {
+        if ((int?)record["schemaVersion"] != 2 || !Text((string?)record["requestId"]) || !Text((string?)record["description"]))
+            throw new ImpactException("invalid assessment");
+        CheckSchema2Pins(record, await PinsAsync(reader, token));
+        var citations = await ReadCitationsAsync(reader, record, token);
+        await CheckContentAsync(record, citations.Paths, views, async key =>
+        {
+            var source = (string?)key["sourceId"];
+            var iri = (string?)key["nodeIri"];
+            return !string.IsNullOrEmpty(source) && !string.IsNullOrEmpty(iri)
+                && (await reader.ReadWindowAsync(new("lead-node", source, iri), null, token)).Rows.Count > 0;
+        }, (key, level, supplement) => Views.ProjectAsync(reader, key, level, supplement, token));
+
+        if (ClaimsApproval(record)) throw new ImpactException("approval is not supported");
+        return await Freezing.FreezeAsync(record, reader, citations, token);
     }
 
     private static bool Same(JsonNode? a, JsonNode? b) =>
@@ -135,9 +231,8 @@ public static class Assessments
             throw new ImpactException("registry mismatch");
     }
 
-    private static void CheckSchema2Pins(JsonObject record, ImpactModel model)
+    private static void CheckSchema2Pins(JsonObject record, JsonObject expected)
     {
-        var expected = Pins(model);
         var pins = record["pins"] as JsonObject;
         if (pins == null || !Same(pins["snapshotId"], expected["snapshotId"]))
             throw new ImpactException("snapshot mismatch");
@@ -160,7 +255,9 @@ public static class Assessments
         _ => false
     };
 
-    private static void CheckContent(JsonObject record, ImpactModel model, JsonArray paths, IReadOnlyList<JsonObject> views)
+    private static async Task CheckContentAsync(JsonObject record, JsonArray paths, IReadOnlyList<JsonObject> views,
+        Func<JsonObject, Task<bool>> nodeExists,
+        Func<(string SourceId, string NodeIri), string, JsonObject, Task<JsonObject>> projectView)
     {
 
         foreach (var field in new[] { "confirmedLeads", "rejectedLeads", "likelyImpacts", "unresolved" })
@@ -169,25 +266,16 @@ public static class Assessments
                 throw new ImpactException($"invalid {field}");
         }
 
-        var nodeExists = (JsonObject key) =>
-        {
-            var sourceId = key["sourceId"]?.GetValue<string>();
-            var nodeIri = key["nodeIri"]?.GetValue<string>();
-            if (string.IsNullOrEmpty(sourceId) || string.IsNullOrEmpty(nodeIri)) return false;
-            var source = model.Source(sourceId);
-            return source != null && source.Nodes.Any(n => n["iri"]!.GetValue<string>() == nodeIri);
-        };
-
         foreach (var lead in record["confirmedLeads"]!.AsArray())
         {
-            if (!nodeExists(lead!.AsObject()))
+            if (!await nodeExists(lead!.AsObject()))
                 throw new ImpactException("invalid confirmed lead");
         }
 
         foreach (var lead in record["rejectedLeads"]!.AsArray())
         {
             var key = lead!["key"]!.AsObject();
-            if (!nodeExists(key) || !Text(lead["reason"]?.GetValue<string>()))
+            if (!await nodeExists(key) || !Text(lead["reason"]?.GetValue<string>()))
                 throw new ImpactException("invalid rejected lead");
         }
 
@@ -215,7 +303,7 @@ public static class Assessments
 
             if (pathIds.Count > 0)
             {
-                if (!nodeExists(imp["key"]!.AsObject()))
+                if (!await nodeExists(imp["key"]!.AsObject()))
                     throw new ImpactException("invalid path impact");
 
                 var selected = new List<JsonObject?>();
@@ -288,7 +376,7 @@ public static class Assessments
                                              i["basis"]?.GetValue<string>() == "architect-inspected");
                     if (inspected == null) continue;
                     var supplement = inspected["evidence"]!.AsArray()[0]!.DeepClone()!.AsObject();
-                    var reconstructed = Views.Project(model,
+                    var reconstructed = await projectView(
                         (view["focus"]!.AsObject()["sourceId"]!.GetValue<string>(),
                          view["focus"]!.AsObject()["nodeIri"]!.GetValue<string>()),
                         view["level"]!.GetValue<string>(), supplement);

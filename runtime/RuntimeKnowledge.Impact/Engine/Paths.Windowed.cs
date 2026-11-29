@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using RuntimeKnowledge.Impact.Json;
 using RuntimeKnowledge.Impact.Model;
@@ -20,6 +22,19 @@ public static partial class Paths
         int maxDepth, CancellationToken token, ImpactSpillBudget spill, Func<string, bool>? retain = null,
         bool includeOrdinaryLines = false) =>
         new SnapshotWalk(reader, maxDepth, spill, retain, includeOrdinaryLines, token).RunAsync(starts);
+
+    internal static async IAsyncEnumerable<JsonObject> ModelGapsAsync(IImpactSnapshotReader reader,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        await foreach (var row in reader.RowsAsync(new("registry-gap"), token))
+            yield return (await reader.BodyAsync(row, token))!.AsObject();
+        if (await reader.FindAsync("master", null, null, token) is null)
+            yield return new JsonObject
+            {
+                ["code"] = "no-relationship-master-list",
+                ["reason"] = "Impact direction is assumed from subject to object; no relationship master list is defined"
+            };
+    }
 
     private sealed record ReadEdge(NodeKey Target, string TargetOrder, string AssertionIri, string Type,
         string Direction, JsonObject Value, long Ordinal)
@@ -83,7 +98,7 @@ public static partial class Paths
                 }
 
                 if (_truncated) break;
-                await VisitAsync(start, [], [start], facts);
+                await VisitAsync(start, [], [], [start], facts);
             }
 
             var notFollowed = Reduce(facts, gaps);
@@ -125,7 +140,7 @@ public static partial class Paths
             return result;
         }
 
-        private async Task VisitAsync(NodeKey current, List<JsonObject> steps, HashSet<NodeKey> visited,
+        private async Task VisitAsync(NodeKey current, List<JsonObject> steps, List<byte[]> encodedSteps, HashSet<NodeKey> visited,
             ImpactDiagnosticReducer diagnostics)
         {
             if (_truncated) return;
@@ -173,14 +188,32 @@ public static partial class Paths
                     : edge.Value;
                 steps.Add(step);
                 _pathCount++;
-                var pathSteps = new JsonArray(steps.Select(item => item.DeepClone()).ToArray());
-                var id = EcmaJson.Sha256Hex(EcmaJson.Stringify(pathSteps));
-                if (retain?.Invoke(id) != false) _paths.Add(new JsonObject { ["id"] = id, ["steps"] = pathSteps });
-                await VisitAsync(edge.Target, steps, visited, diagnostics);
+                encodedSteps.Add(Encoding.UTF8.GetBytes(EcmaJson.Stringify(step)));
+                var id = PathId(encodedSteps);
+                if (retain?.Invoke(id) != false)
+                    _paths.Add(new JsonObject
+                    {
+                        ["id"] = id, ["steps"] = new JsonArray(steps.Select(item => item.DeepClone()).ToArray())
+                    });
+                await VisitAsync(edge.Target, steps, encodedSteps, visited, diagnostics);
+                encodedSteps.RemoveAt(encodedSteps.Count - 1);
                 steps.RemoveAt(steps.Count - 1);
                 visited.Remove(edge.Target);
                 if (_truncated) return;
             }
+        }
+
+        private static string PathId(List<byte[]> steps)
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            hash.AppendData("["u8);
+            for (var index = 0; index < steps.Count; index++)
+            {
+                if (index > 0) hash.AppendData(","u8);
+                hash.AppendData(steps[index]);
+            }
+            hash.AppendData("]"u8);
+            return Convert.ToHexStringLower(hash.GetHashAndReset());
         }
 
         private async Task CountDiagnosticsAsync(NodeKey current, bool atLimit, ImpactDiagnosticReducer diagnostics)

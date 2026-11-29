@@ -240,7 +240,12 @@ internal sealed class ImpactProjectionWriter(IBundleObjects objects)
                 switch (member)
                 {
                     case "mappings":
-                        reader.Array(item => Append(new("mapping", Required(item, "sourceId"), Required(item, "nodeIri"), item.GetRawText())));
+                        reader.Array(item =>
+                        {
+                            var parent = item.TryGetProperty("parent", out var value) && value.ValueKind == JsonValueKind.Object;
+                            Append(new("mapping", Required(item, "sourceId"), Required(item, "nodeIri"), item.GetRawText(),
+                                parent ? Required(value, "nodeIri") : null, parent ? Required(value, "sourceId") : null));
+                        });
                         break;
                     case "bindings":
                         reader.Array(item => Append(new("binding", Required(item, "fromSourceId"), Required(item, "externalNodeIri"),

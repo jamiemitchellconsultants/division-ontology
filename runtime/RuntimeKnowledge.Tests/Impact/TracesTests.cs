@@ -1,6 +1,8 @@
 using System.Text.Json.Nodes;
 using RuntimeKnowledge.Impact;
 using RuntimeKnowledge.Impact.Engine;
+using RuntimeKnowledge.Impact.Json;
+using RuntimeKnowledge.Impact.Render;
 using RuntimeKnowledge.Impact.Model;
 using Xunit;
 
@@ -51,6 +53,35 @@ public sealed class TracesTests
     private static JsonObject PathTo(ImpactModel model, string start, int depth, string end) =>
         Paths.Read(model, [("fixture/Alpha", A + start)], depth)["paths"]!.AsArray()
             .Select(p => p!.AsObject()).First(p => p["steps"]!.AsArray()[^1]!["object"]?["nodeIri"]?.GetValue<string>() == A + end);
+
+    [Fact]
+    public async Task MaximumTraceListFreezesOnlyCitedPathsWithIdenticalBytes()
+    {
+        var model = Deep();
+        var cited = PathTo(model, "container", 6, "x2");
+        var traces = new JsonArray(Enumerable.Range(0, 5).Select(i => new JsonObject
+        {
+            ["starts"] = new JsonArray(Enumerable.Range(0, 20).Select(j =>
+                Key(j == 19 ? (i == 4 ? "container" : "system") : $"unknown{j}")).ToArray()),
+            ["maxDepth"] = 6
+        }).ToArray());
+        var record = Record(model, "x2", cited, traces);
+        var expected = Assessments.Freeze(record, model, Assessments.CitablePaths(model, record), []);
+        await using var reader = model.OpenReader();
+        var selection = await Assessments.ReadCitationsAsync(reader, record, CancellationToken.None);
+        Assert.Single(selection.Paths);
+        Assert.Equal((string?)cited["id"], (string?)selection.Paths[0]?["id"]);
+        Assert.Equal(5, selection.TraceMembership.Count);
+        Assert.All(selection.TraceMembership.Take(4), ids => Assert.Empty(ids));
+        Assert.Single(selection.TraceMembership[4]);
+
+        var actual = await Assessments.FreezeAsync(record, reader, [], CancellationToken.None);
+        Assert.Equal(EcmaJson.File(expected), EcmaJson.File(actual));
+        Assert.Equal(AssessmentMarkdown.Render(expected), AssessmentMarkdown.Render(actual));
+        record["likelyImpacts"]![0]!["evidenceIris"] = new JsonArray(A + "off-path");
+        var error = await Assert.ThrowsAsync<ImpactException>(() => Assessments.FreezeAsync(record, reader, [], CancellationToken.None));
+        Assert.Equal("unresolved evidence", error.Message);
+    }
 
     [Fact]
     public void A_path_from_a_depth_5_trace_validates_when_the_record_lists_that_trace()

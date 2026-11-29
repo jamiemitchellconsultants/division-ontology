@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using RuntimeKnowledge.Impact.Json;
+using RuntimeKnowledge.Impact.Model;
 
 namespace RuntimeKnowledge.Impact.Engine;
 
@@ -35,6 +36,30 @@ public static class Coverage
             }
         records.StableSort((a, b) => string.CompareOrdinal(EcmaJson.Stringify(a), EcmaJson.Stringify(b)));
         return records;
+    }
+
+    internal static async Task<(JsonArray Inventory, List<JsonObject> Gaps)> ReadAsync(
+        IImpactSnapshotReader reader, CancellationToken token)
+    {
+        List<JsonObject> records = [];
+        List<JsonObject> gaps = [];
+        await foreach (var row in reader.RowsAsync(new("source"), token))
+        {
+            var source = (await reader.BodyAsync(row, token))!.AsObject();
+            var available = (string?)source["status"] == "available";
+            if (!available) gaps.Add(Unavailable(row.SourceId, (string?)source["reason"]));
+            await foreach (var entryRow in reader.RowsAsync(new("coverage", row.SourceId), token))
+            {
+                var entry = (await reader.BodyAsync(entryRow, token))!.AsObject();
+                records.Add(Record(row.SourceId, entry));
+                if (available && RecordGap(row.SourceId, entry) is { } gap) gaps.Add(gap);
+            }
+        }
+        records.StableSort(Compare);
+        gaps.StableSort(Compare);
+        return (new JsonArray(records.ToArray()), gaps);
+
+        static int Compare(JsonObject a, JsonObject b) => string.CompareOrdinal(EcmaJson.Stringify(a), EcmaJson.Stringify(b));
     }
 
     internal static JsonObject Unavailable(string sourceId, string? reason) => new()
