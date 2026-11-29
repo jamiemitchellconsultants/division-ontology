@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { runSmoke, validateRun } from '../deploy/workspace/verify-working-set.mjs';
 
 test('pins the observed release before checking the protected workspace boundary', async () => {
@@ -55,6 +63,65 @@ test('rejects a static site fallback at the health URL', async () => {
     readRelease: async () => 'release-a',
     fetchImpl: async () => new Response('<html>app shell</html>')
   }), /health.*readiness/i);
+});
+
+test('rejects a malformed token before creating a request or printing its value', async () => {
+  let requested = false;
+  await assert.rejects(runSmoke({
+    baseUrl: 'https://workspace.test',
+    token: 'sentinel-first\nsentinel-second',
+    expectedRelease: 'release-a',
+    readRelease: async () => 'release-a',
+    fetchImpl: async () => {
+      requested = true;
+      throw new Error('sensitive sentinel-first sentinel-second');
+    }
+  }), error => {
+    assert.match(error.message, /token.*format/i);
+    assert.doesNotMatch(error.message, /sentinel/);
+    return true;
+  });
+  assert.equal(requested, false);
+});
+
+test('the workspace verifier exposes the working-set smoke command', async () => {
+  const server = createServer((request, response) => {
+    if (request.url === '/health') {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ status: 'ready' }));
+      return;
+    }
+    assert.equal(request.url, '/api/session');
+    response.statusCode = request.headers.authorization === 'Bearer fixture-token' ? 200 : 401;
+    response.end();
+  });
+  const directory = await mkdtemp(join(tmpdir(), 'workspace-smoke-test-'));
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const metadata = join(directory, 'release.json');
+    await writeFile(metadata, JSON.stringify({ release: 'fixture-release', origin }));
+    const { stdout } = await promisify(execFile)('bash', [
+      fileURLToPath(new URL('../deploy/workspace/verify.sh', import.meta.url)), 'working-set-smoke'
+    ], {
+      env: {
+        ...process.env,
+        WORKSPACE_VERIFY_ORIGIN: origin,
+        WORKSPACE_VERIFY_HEALTH_ORIGIN: origin,
+        WORKSPACE_VERIFY_ACCESS_TOKEN: 'fixture-token',
+        WORKSPACE_VERIFY_APP_VERSION: 'fixture-release',
+        WORKSPACE_VERIFY_RELEASE_FILE: metadata
+      },
+      timeout: 5_000
+    });
+    assert.deepEqual(JSON.parse(stdout), {
+      release: 'fixture-release', healthStatus: 200, readerStatus: 200, anonymousStatus: 401
+    });
+  } finally {
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 const baseline = {
@@ -115,4 +182,16 @@ test('requires comparable workloads and keeps local or simulated results out of 
   assert.throws(() => validateRun({
     ...candidate, workloads: [{ ...sample, concurrency: 4 }]
   }, baseline), /workload/i);
+});
+
+test('rejects sample provenance that contradicts its run', () => {
+  const sample = candidate.workloads[0];
+  for (const [field, value, error] of [
+    ['environment', 'local', /environment/i], ['release', 'baseline', /release/i],
+    ['fixtureDigest', 'd'.repeat(64), /fixture digest/i], ['simulated', true, /simulat/i]
+  ]) {
+    assert.throws(() => validateRun({
+      ...candidate, workloads: [{ ...sample, [field]: value }]
+    }, baseline), error);
+  }
 });

@@ -13,17 +13,24 @@ function workspaceOrigin(value) {
 export async function runSmoke({ baseUrl, healthBaseUrl = baseUrl, token, expectedRelease, readRelease, fetchImpl = fetch }) {
   if (!expectedRelease?.trim()) throw new Error('Supply the expected workspace release.');
   if (!token?.trim()) throw new Error('Supply a workspace reader access token.');
+  if (!/^[A-Za-z0-9._~+/-]+=*$/.test(token)) {
+    throw new Error('Workspace reader access token has an invalid format.');
+  }
 
   const release = await readRelease();
   if (release !== expectedRelease) throw new Error('Observed workspace release differs from the expected release.');
 
   async function request(url, headers = {}) {
-    return fetchImpl(url, {
-      headers,
-      credentials: 'omit',
-      redirect: 'error',
-      signal: AbortSignal.timeout(30_000)
-    });
+    try {
+      return await fetchImpl(url, {
+        headers,
+        credentials: 'omit',
+        redirect: 'error',
+        signal: AbortSignal.timeout(30_000)
+      });
+    } catch {
+      throw new Error(`Workspace request failed for ${url.pathname}.`);
+    }
   }
 
   function assertStatus(response, label, expected) {
@@ -56,6 +63,23 @@ const digestFields = {
   vectorDigest: 'vector'
 };
 const hasText = value => typeof value === 'string' && value.trim().length > 0;
+
+function checkSampleProvenance(run, sample) {
+  const expected = {
+    release: run.release,
+    environment: run.environment,
+    fixtureDigest: sample.parameters?.fixtureDigest ?? run.fixtureDigest,
+    profileDigest: run.profileDigest,
+    vectorDigest: run.vectorDigest,
+    simulated: run.simulated ?? false
+  };
+  for (const [key, value] of Object.entries(expected)) {
+    if (Object.hasOwn(sample, key) && sample[key] !== value) {
+      const label = digestFields[key] ? `${digestFields[key]} digest` : key;
+      throw new Error(`Workload sample ${label} differs from the run.`);
+    }
+  }
+}
 
 function workloadKey(sample) {
   const parameters = sample.parameters ?? {};
@@ -105,6 +129,7 @@ function summarizeWorkloads(run) {
     if (!Number.isFinite(elapsedMs) || elapsedMs < 0) {
       throw new Error('Workload elapsed time must be a non-negative number.');
     }
+    checkSampleProvenance(run, sample);
     hasSemantic ||= sample.case.startsWith('semantic-');
     const key = workloadKey(sample);
     counts.set(key, (counts.get(key) ?? 0) + 1);

@@ -2,6 +2,10 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 case "${1:-}" in
+    working-set-smoke)
+        if [[ "$#" -ne 1 ]]; then exit 2; fi
+        exec node "$root/deploy/workspace/verify-working-set.mjs" smoke
+        ;;
     mac|home-lab)
         if [[ "$#" -gt 2 || ( "$#" == 2 && "$2" != --check-persistence ) ]]; then exit 2; fi
         exec node "$root/deploy/workspace/verify-browser.mjs" "$@"
@@ -17,7 +21,7 @@ case "${1:-}" in
             --filter 'FullyQualifiedName~AwsSimulationTests|FullyQualifiedName~WorkspaceScenarioTests'
         ;;
     *)
-        printf 'Usage: %s mac|home-lab|aws-sim [--check-persistence]\n' "$0" >&2
+        printf 'Usage: %s mac|home-lab|aws-sim [--check-persistence]\n       %s working-set-smoke\n' "$0" "$0" >&2
         exit 2
         ;;
 esac

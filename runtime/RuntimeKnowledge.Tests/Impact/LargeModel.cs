@@ -114,6 +114,7 @@ public sealed class LargeModelBaselineTests(ITestOutputHelper output)
 
         var bundle = JsonSerializer.Deserialize<BundleManifest>(manifest, WorkspaceJson.Options)!;
         var input = Assert.Single(bundle.Files, file => file.Role == "impactInput");
+        var evidenceBytes = bundle.Files.Where(file => file.Role == "graphEvidence").Sum(file => file.Bytes);
         using (var parsed = JsonDocument.Parse(blobs[input.Sha256]))
         {
             var graph = parsed.RootElement.GetProperty("sources")[0].GetProperty("graph");
@@ -122,6 +123,8 @@ public sealed class LargeModelBaselineTests(ITestOutputHelper output)
         }
 
         var snapshot = Digest(manifest);
+        var execution = Guid.NewGuid().ToString("N");
+        var parameters = new BaselineParameters(nodes, assertions, evidenceBytes, snapshot);
         var cancellation = CancellationToken.None;
         await using var api = await ApiFixture.OpenAsync("Keycloak", async scenario =>
         {
@@ -159,8 +162,10 @@ public sealed class LargeModelBaselineTests(ITestOutputHelper output)
         {
             environment = "local",
             fixtureDigest = snapshot,
+            execution,
             nodes,
             assertions,
+            evidenceBytes,
             workloads = new[] { firstSample, secondSample, traceSample, previewSample },
             gapsDigest = Digest(JsonSerializer.SerializeToUtf8Bytes(trace.Gaps, WorkspaceJson.Options)),
             markdownDigest = Digest(Encoding.UTF8.GetBytes(preview.Markdown))
@@ -174,13 +179,15 @@ public sealed class LargeModelBaselineTests(ITestOutputHelper output)
             watch.Stop();
             response.EnsureSuccessStatusCode();
             return (JsonSerializer.Deserialize<T>(body, WorkspaceJson.Options)!,
-                new BaselineSample($"{snapshot}-{name}", name, 1, (int)response.StatusCode,
-                    watch.Elapsed.TotalMilliseconds, Digest(body)));
+                new BaselineSample($"{execution}-{name}", name, 1, (int)response.StatusCode,
+                    watch.Elapsed.TotalMilliseconds, Digest(body), snapshot, parameters));
         }
     }
 
     private static string Digest(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     private sealed record BaselineSample(string RequestId, string Case, int Concurrency, int Status,
-        double ElapsedMs, string ResultDigest);
+        double ElapsedMs, string ResultDigest, string FixtureDigest, BaselineParameters Parameters);
+
+    private sealed record BaselineParameters(int Nodes, int Assertions, long EvidenceBytes, string FixtureDigest);
 }
