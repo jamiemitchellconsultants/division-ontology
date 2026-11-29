@@ -47,7 +47,7 @@ public static class CommandRunner
                             .Select(pair)
                             .ToList();
                         var maxDepth = GetDepthFlag(args, "--max-depth", 4);
-                        var result = Paths.Read(model, starts, maxDepth);
+                        var result = TraceAsync(model, starts, maxDepth).GetAwaiter().GetResult();
                         files.Add(("paths.json", EcmaJson.File(result)));
                     }
                     break;
@@ -151,6 +151,13 @@ public static class CommandRunner
     }
 
     // Decodes as Node's readFileSync(path, 'utf8') does: a leading byte order mark is kept, not stripped.
+    private static async Task<JsonObject> TraceAsync(ImpactModel model,
+        IReadOnlyList<(string SourceId, string NodeIri)> starts, int depth)
+    {
+        await using var reader = model.OpenReader();
+        return await Paths.TraceAsync(reader, starts, depth, CancellationToken.None);
+    }
+
     private static async Task<JsonObject> SearchAsync(ImpactModel model, string query, string? exactIri)
     {
         await using var reader = model.OpenReader();

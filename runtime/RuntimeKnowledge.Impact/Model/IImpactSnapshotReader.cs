@@ -14,7 +14,7 @@ public enum ImpactRowOrder { Original, Key, Forward, Reverse }
 
 public sealed record ImpactRowQuery(string Kind, string? SourceId = null, string? ItemKey = null,
     string? From = null, string? To = null, ImpactRowOrder Order = ImpactRowOrder.Original,
-    string[]? ItemKeys = null, bool PageCitationsOnly = false);
+    string[]? ItemKeys = null, bool PageCitationsOnly = false, int WindowBytes = ImpactReaderLimits.WindowBytes);
 
 public sealed record ImpactRowCursor(long Ordinal, byte[] KeyOrder, byte[] EndpointOrder);
 

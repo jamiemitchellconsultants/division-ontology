@@ -18,6 +18,8 @@ internal sealed class OfflineImpactSnapshotReader(ImpactModel model) : IImpactSn
 
     public Task<ImpactRowWindow> ReadWindowAsync(ImpactRowQuery query, ImpactRowCursor? after, CancellationToken token)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(query.WindowBytes);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(query.WindowBytes, ImpactReaderLimits.WindowBytes);
         var matches = _rows.Value[query.Kind]
             .Where(item => (query.SourceId is null || item.Descriptor.Source == query.SourceId)
                 && (query.ItemKey is null || item.Descriptor.Key == query.ItemKey)
@@ -47,14 +49,14 @@ internal sealed class OfflineImpactSnapshotReader(ImpactModel model) : IImpactSn
             var metadata = 128 + 2 * (Utf8(descriptor.Source) + Utf8(descriptor.Key) + Utf8(descriptor.From) + Utf8(descriptor.To))
                 + cursor.KeyOrder.Length + cursor.EndpointOrder.Length;
             var charged = metadata + 2L * Utf8(body);
-            if (charged > ImpactReaderLimits.WindowBytes - bytes)
+            if (charged > query.WindowBytes - bytes)
             {
                 if (rows.Count != 0)
                 {
                     more = true;
                     break;
                 }
-                if (metadata > ImpactReaderLimits.WindowBytes) throw new ImpactException("An impact key exceeds the reader window.");
+                if (metadata > query.WindowBytes) throw new ImpactException("An impact key exceeds the reader window.");
                 body = null;
                 charged = metadata;
             }
@@ -129,6 +131,12 @@ internal sealed class OfflineImpactSnapshotReader(ImpactModel model) : IImpactSn
                 var from = Get(assertion, "subject");
                 var to = Get(assertion, "object");
                 yield return Row("assertion", id, Get(assertion, "iri"), assertion, from, to);
+                yield return new("edge", id, Get(assertion, "iri"), () => new JsonObject
+                {
+                    ["iri"] = assertion["iri"]?.DeepClone(), ["subject"] = from, ["object"] = to,
+                    ["relationship"] = assertion["relationship"]?.DeepClone(), ["basis"] = assertion["basis"]?.DeepClone(),
+                    ["evidenceIris"] = assertion["evidenceIris"]?.DeepClone()
+                }.ToJsonString(), from, to);
                 foreach (var citation in Cite(id, assertion, from, to == from ? null : to)) yield return citation;
             }
             foreach (var evidence in source.Evidence)

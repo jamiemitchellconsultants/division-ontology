@@ -44,6 +44,8 @@ public sealed class ImpactSnapshotReaderTests
         await using var offline = fixture.OpenReader();
         var search = await Candidates.FindPageAsync(older, "expense", null, null, 100, None);
         Assert.Equal(EcmaJson.File(Candidates.Find(fixture, "expense")), EcmaJson.File(search.Result));
+        var starts = new[] { ("fixture/policies", "https://example.test/policies/graph#expense-policy") };
+        Assert.Equal(EcmaJson.File(Paths.Read(fixture, starts)), EcmaJson.File(await Paths.TraceAsync(older, starts, 4, None)));
         foreach (var query in new[]
         {
             new ImpactRowQuery("source"), new ImpactRowQuery("node", Order: ImpactRowOrder.Key),

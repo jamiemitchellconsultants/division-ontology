@@ -57,8 +57,13 @@ public sealed class ImpactSnapshotReader(Db db, IImpactBlockLeaseProvider? block
 
         public async Task<ImpactRowWindow> ReadWindowAsync(ImpactRowQuery query, ImpactRowCursor? after, CancellationToken token)
         {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(query.WindowBytes);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(query.WindowBytes, ImpactReaderLimits.WindowBytes);
+            var indexedEdge = query.Kind is "assertion" or "edge";
             var endpoint = query.Order switch
             {
+                ImpactRowOrder.Forward when indexedEdge => "to_order",
+                ImpactRowOrder.Reverse when indexedEdge => "from_order",
                 ImpactRowOrder.Forward => "coalesce(to_order, ''::bytea)",
                 ImpactRowOrder.Reverse => "coalesce(from_order, ''::bytea)",
                 _ => "''::bytea"
@@ -134,15 +139,15 @@ public sealed class ImpactSnapshotReader(Db db, IImpactBlockLeaseProvider? block
                 )
                 SELECT page.ordinal, page.source_id, page.item_key, page.from_key, page.to_key,
                     page.key_order, page.endpoint_order,
-                    CASE WHEN page.used <= {ImpactReaderLimits.WindowBytes} THEN payload_row.body END,
-                    CASE WHEN page.used <= {ImpactReaderLimits.WindowBytes} THEN page.descriptor + page.payload ELSE page.descriptor END,
+                    CASE WHEN page.used <= {query.WindowBytes} THEN payload_row.body END,
+                    CASE WHEN page.used <= {query.WindowBytes} THEN page.descriptor + page.payload ELSE page.descriptor END,
                     page.position < (SELECT count(*) FROM candidates)
                 FROM ranked AS page
                 JOIN {RowsTable} AS payload_row
                     ON payload_row.generation = $1 AND payload_row.snapshot_id = $2 AND payload_row.format = $3
                     AND payload_row.ordinal = page.ordinal
                 WHERE page.position <= {ImpactReaderLimits.WindowRows} AND
-                    (page.used <= {ImpactReaderLimits.WindowBytes} OR page.position = 1)
+                    (page.used <= {query.WindowBytes} OR page.position = 1)
                 ORDER BY {outputOrder}
                 """, values.ToArray());
             await using var result = await command.ExecuteReaderAsync(CommandBehavior.SequentialAccess, token);
@@ -160,7 +165,7 @@ public sealed class ImpactSnapshotReader(Db db, IImpactBlockLeaseProvider? block
                 var endpointOrder = result.GetFieldValue<byte[]>(6);
                 var body = await result.IsDBNullAsync(7, token) ? null : await result.GetFieldValueAsync<string>(7, token);
                 decoded += checked((int)result.GetInt64(8));
-                if (decoded > ImpactReaderLimits.WindowBytes)
+                if (decoded > query.WindowBytes)
                     throw new WorkspaceException("impactTooLarge", "An impact key exceeds the reader window.");
                 rows.Add(new(ordinal, source, key, from, to, body));
                 next = result.GetBoolean(9) ? new(ordinal, keyOrder, endpointOrder) : null;

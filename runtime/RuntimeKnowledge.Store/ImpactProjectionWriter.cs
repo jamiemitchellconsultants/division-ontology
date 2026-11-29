@@ -269,7 +269,13 @@ internal sealed class ImpactProjectionWriter(IBundleObjects objects)
     {
         var subject = Required(item, "subject");
         var target = Required(item, "object");
-        Write(rows, new("assertion", "", Required(item, "iri"), item.GetRawText(), subject, target));
+        var iri = Required(item, "iri");
+        Write(rows, new("assertion", "", iri, item.GetRawText(), subject, target));
+        Write(rows, new("edge", "", iri, Json(new
+        {
+            iri, subject, @object = target, relationship = Required(item, "relationship"), basis = Required(item, "basis"),
+            evidenceIris = item.GetProperty("evidenceIris")
+        }), subject, target));
         Citations(rows, item, subject, target == subject ? null : target);
     }
 
