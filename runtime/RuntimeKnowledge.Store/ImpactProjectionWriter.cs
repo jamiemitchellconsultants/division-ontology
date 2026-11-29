@@ -32,7 +32,7 @@ internal sealed class PreparedImpactProjection(string snapshotId, BundleManifest
 internal sealed class ImpactProjectionWriter(IBundleObjects objects)
 {
     internal const short Format = 2;
-    internal const int BlockBytes = 256 * 1024;
+    internal const int BlockBytes = ImpactReaderLimits.BlockBytes;
     private readonly BundleReader _reader = new(objects);
 
     internal async Task<PreparedImpactProjection?> PrepareAsync(string manifestId, CancellationToken token)
