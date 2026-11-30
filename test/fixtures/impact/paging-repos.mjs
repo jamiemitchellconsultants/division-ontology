@@ -20,14 +20,16 @@ function commit(root, message) { git(root, 'add', '.'); git(root, 'commit', '-qm
 
 export const PAGING_NODES = 250;
 
-export async function withPagingFixture(run) {
+export async function withPagingFixture(run, { pageEvidence = false, traceBoundaries = false, assessmentTail = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'paging-fixture-'));
   try {
     const divisionRoot = join(root, 'division'), claims = join(root, 'claims');
     init(claims, 'https://github.com/fixture/paging.git');
     const text = 'Each claim leads to the next claim.\n';
     put(claims, 'src/claims.txt', text);
-    put(claims, 'ontology.config.json', JSON.stringify({ sourceGraph: { enabled: true, root: 'graph', evidence: { implementation: ['src/**'] } } }));
+    const evidenceSelectors = { implementation: ['src/**'] };
+    if (pageEvidence) evidenceSelectors['selected-document'] = ['pages/**'];
+    put(claims, 'ontology.config.json', JSON.stringify({ sourceGraph: { enabled: true, root: 'graph', evidence: evidenceSelectors } }));
 
     const w = new Writer();
     const add = (s, p, o) => w.addQuad(quad(namedNode(G + s), namedNode(p), o));
@@ -40,23 +42,68 @@ export async function withPagingFixture(run) {
     add('evidence', K + 'endLine', literal('1'));
     add('evidence', K + 'blobId', literal(blobId(text)));
     add('evidence', K + 'role', namedNode(K + 'role-implementation'));
+    if (pageEvidence) {
+      const pages = [
+        ['first-page', 'First claim', 0],
+        ['late-page', 'Later claim', PAGING_NODES - 2]
+      ];
+      for (const [id, title, assertion] of pages) {
+        const path = `pages/${id}.md`;
+        const body = `---\ntitle: ${title}\nconfluence_url: https://example.test/pages/${assertion + 1}\n---\n${title} citation.\n`;
+        put(claims, path, body);
+        type(id, 'GraphEvidence');
+        add(id, K + 'path', literal(path));
+        add(id, K + 'startLine', literal('5'));
+        add(id, K + 'endLine', literal('5'));
+        add(id, K + 'blobId', literal(blobId(body)));
+        add(id, K + 'role', namedNode(K + 'role-selected-document'));
+        if (!traceBoundaries) add(`next-${String(assertion).padStart(3, '0')}`, K + 'evidence', namedNode(G + id));
+      }
+    }
     const name = i => `claim-${String(i).padStart(3, '0')}`;
-    for (let i = 0; i < PAGING_NODES; i++) {
-      type(name(i), 'GraphNode');
-      add(name(i), K + 'kind', namedNode('https://example.test/kinds#record'));
-      add(name(i), RDFS + 'label', literal(`Claim ${String(i).padStart(3, '0')}`));
-      const assertion = `next-${String(i).padStart(3, '0')}`;
+    function node(id, label) {
+      type(id, 'GraphNode');
+      add(id, K + 'kind', namedNode('https://example.test/kinds#record'));
+      add(id, RDFS + 'label', literal(label));
+    }
+    function edge(assertion, subject, object, evidence) {
       type(assertion, 'GraphAssertion');
-      add(assertion, K + 'subject', namedNode(G + name(i)));
-      add(assertion, K + 'object', namedNode(G + name((i + 1) % PAGING_NODES)));
+      add(assertion, K + 'subject', namedNode(G + subject));
+      add(assertion, K + 'object', namedNode(G + object));
       add(assertion, K + 'relationship', namedNode('https://example.test/rel#next'));
       add(assertion, K + 'basis', namedNode(K + 'direct'));
-      add(assertion, K + 'evidence', namedNode(G + 'evidence'));
+      add(assertion, K + 'evidence', namedNode(G + evidence));
+    }
+    for (let i = 0; i < (traceBoundaries ? 501 : PAGING_NODES); i++) {
+      node(name(i), `Claim ${String(i).padStart(3, '0')}`);
+      if (!traceBoundaries) edge(`next-${String(i).padStart(3, '0')}`, name(i), name((i + 1) % PAGING_NODES), 'evidence');
+    }
+    if (traceBoundaries) {
+      for (const count of [499, 500, 501]) {
+        const hub = `hub-${count}`;
+        node(hub, `Trace from ${count} edges`);
+        edge(`cycle-${count}`, hub, hub, 'first-page');
+        for (let i = 0; i < count; i++) {
+          const page = count === 501 && i === 498 ? 'late-page' : 'first-page';
+          edge(`fan-${count}-${i}`, hub, name(i), page);
+        }
+      }
+    }
+    if (assessmentTail) {
+      node('tail-start', 'Later assessment start');
+      node('tail-end', 'Later assessment impact');
+      edge('tail-path', 'tail-start', 'tail-end', 'evidence');
     }
     type('coverage', 'GraphCoverage');
     add('coverage', K + 'pathSelector', literal('src/**'));
     add('coverage', K + 'priority', literal('1'));
     add('coverage', K + 'status', namedNode(K + 'covered'));
+    if (pageEvidence) {
+      type('page-coverage', 'GraphCoverage');
+      add('page-coverage', K + 'pathSelector', literal('pages/**'));
+      add('page-coverage', K + 'priority', literal('1'));
+      add('page-coverage', K + 'status', namedNode(K + 'covered'));
+    }
     let graph;
     w.end((e, result) => { if (e) throw e; graph = result; });
     put(claims, 'graph/manifest.ttl', graph);
