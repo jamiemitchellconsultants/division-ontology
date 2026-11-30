@@ -7,7 +7,7 @@ public static class ImpactReaderLimits
     public const int BlockBytes = 256 * 1024;
     public const int WindowBytes = 1024 * 1024;
     public const int RequestBufferBytes = 16 * 1024 * 1024;
-    public const int WindowRows = 256;
+    public const int WindowRows = 1024;
 }
 
 public enum ImpactRowOrder { Original, Key, Forward, Reverse }

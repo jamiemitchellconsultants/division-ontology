@@ -1,4 +1,6 @@
 using System.Data;
+using System.Security.Cryptography;
+using System.Text;
 using Npgsql;
 using RuntimeKnowledge.Contracts;
 using RuntimeKnowledge.Impact.Model;
@@ -63,7 +65,7 @@ public sealed class ImpactSnapshotReader(Db db, IImpactBlockLeaseProvider? block
             var endpoint = query.Order switch
             {
                 ImpactRowOrder.Forward when indexedEdge => "to_order",
-                ImpactRowOrder.Reverse when indexedEdge => "from_order",
+                ImpactRowOrder.Reverse when indexedEdge || query.Kind == "citation" => "from_order",
                 ImpactRowOrder.Forward => "coalesce(to_order, ''::bytea)",
                 ImpactRowOrder.Reverse => "coalesce(from_order, ''::bytea)",
                 _ => "''::bytea"
@@ -85,9 +87,10 @@ public sealed class ImpactSnapshotReader(Db db, IImpactBlockLeaseProvider? block
             if (query.ItemKeys is { } itemKeys)
             {
                 values.Add(itemKeys);
-                var parameter = values.Count;
-                conditions.Add($"item_key = ANY(${parameter}::text[])");
-                conditions.Add($"md5(item_key) IN (SELECT md5(key) FROM unnest(${parameter}::text[]) AS keys(key))");
+                conditions.Add($"item_key = ANY(${values.Count}::text[])");
+                // Hashes bound the index tuple and are only used to select candidates. The full key is still compared.
+                values.Add(itemKeys.Select(key => Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(key)))).ToArray());
+                conditions.Add($"md5(item_key) = ANY(${values.Count}::text[])");
             }
             if (query.PageCitationsOnly)
                 conditions.Add("""
@@ -124,9 +127,10 @@ public sealed class ImpactSnapshotReader(Db db, IImpactBlockLeaseProvider? block
             var where = string.Join("", conditions.Select(condition => " AND " + condition));
             // Charge a conservative UTF-16 bound before returning text to Npgsql. Only the first row
             // can be represented by its descriptor alone, and the next key always advances past it.
+            // Carry the stored text through the candidate window to avoid a second table lookup per row.
             await using var command = Command(tx, $"""
                 WITH candidates AS MATERIALIZED (
-                    SELECT ordinal, source_id, item_key, from_key, to_key, key_order, {endpoint} AS endpoint_order,
+                    SELECT ordinal, source_id, item_key, from_key, to_key, key_order, body, {endpoint} AS endpoint_order,
                         128::bigint + 2::bigint * (octet_length(source_id) + octet_length(item_key)
                             + coalesce(octet_length(from_key), 0) + coalesce(octet_length(to_key), 0))
                             + octet_length(key_order) + octet_length({endpoint}) AS descriptor,
@@ -143,15 +147,10 @@ public sealed class ImpactSnapshotReader(Db db, IImpactBlockLeaseProvider? block
                 )
                 SELECT page.ordinal, page.source_id, page.item_key, page.from_key, page.to_key,
                     page.key_order, page.endpoint_order,
-                    payload_row.body,
+                    CASE WHEN page.used <= {query.WindowBytes} THEN page.body END,
                     CASE WHEN page.used <= {query.WindowBytes} THEN page.descriptor + page.payload ELSE page.descriptor END,
                     page.position < (SELECT count(*) FROM candidates)
                 FROM ranked AS page
-                LEFT JOIN LATERAL (
-                    SELECT body FROM {RowsTable}
-                    WHERE {Scope} AND ordinal = page.ordinal AND page.used <= {query.WindowBytes}
-                    LIMIT 1
-                ) AS payload_row ON true
                 WHERE page.position <= {ImpactReaderLimits.WindowRows} AND
                     (page.used <= {query.WindowBytes} OR page.position = 1)
                 ORDER BY {outputOrder}

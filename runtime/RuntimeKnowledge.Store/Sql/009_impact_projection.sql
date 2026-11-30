@@ -51,6 +51,11 @@ CREATE TABLE workspace_projection.impact_projection_blocks (
         REFERENCES workspace_projection.impact_projection_ready ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
 );
 
+CREATE INDEX impact_rows_by_cited_evidence ON workspace_projection.impact_projection_rows
+    (generation, snapshot_id, format, md5(source_id), md5(item_key),
+     substring(from_order for 192), substring(key_order for 192), ordinal)
+    WHERE kind = 'citation';
+
 GRANT SELECT ON workspace_projection.impact_projection_ready, workspace_projection.impact_projection_rows,
     workspace_projection.impact_projection_blocks TO workspace_api, workspace_publisher;
 GRANT INSERT ON workspace_projection.impact_projection_ready, workspace_projection.impact_projection_rows,
