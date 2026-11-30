@@ -25,6 +25,8 @@ function sameState(a, b) {
 
 export async function verifyReplay(run, snapshot, record = () => {}) {
   await describeFixture(run, snapshot);
+  // Repair pauses itself while writes are paused, so legacy snapshots must be repaired before the pause.
+  await run('repair-models');
   let failure;
   try {
     await run('writes', 'pause');

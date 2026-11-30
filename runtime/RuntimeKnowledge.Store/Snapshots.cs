@@ -126,6 +126,7 @@ public sealed class SnapshotStore(Db db, IBundleObjects objects, TimeProvider? c
         var legacy = plan.Legacy ? ImpactModels.Prepare(await _reader.ReadAsync(plan.SnapshotId, token)) : null;
         await using var connection = await db.OpenAsync(token);
         await using var tx = await connection.BeginTransactionAsync(token);
+        await LockHeadAsync(tx, token);
         var state = await ReadStateAsync(tx, token);
         if (state.Generation != plan.Generation || state.WritesPaused) return false;
         var repaired = legacy is not null && await ImpactModels.StoreAsync(tx, state.Generation, plan.SnapshotId, legacy, token);

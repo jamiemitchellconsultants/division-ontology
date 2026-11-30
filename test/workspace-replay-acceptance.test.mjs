@@ -21,10 +21,10 @@ function fixture(candidate = rebuilt, active = live) {
   return { commands, run };
 }
 
-test('replay checks the fixture, switches an equivalent generation and resumes writes', async () => {
+test('replay checks the fixture, repairs legacy models before pausing, switches an equivalent generation and resumes writes', async () => {
   const { commands, run } = fixture();
   assert.deepEqual(await verifyReplay(run, live.snapshotId), { live, rebuilt, active: rebuilt });
-  assert.deepEqual(commands, ['describe-current', 'writes pause', 'describe-current', 'replay --through 5',
+  assert.deepEqual(commands, ['describe-current', 'repair-models', 'writes pause', 'describe-current', 'replay --through 5',
     `activate-replay --generation ${rebuilt.generation} --expect-position 5`, 'describe-current', 'writes resume']);
 });
 
@@ -38,7 +38,7 @@ for (const candidate of [{ ...rebuilt, stateDigest: 'c'.repeat(64) }, { ...rebui
   test(`replay resumes without cutting over after a mismatch (${candidate.throughPosition})`, async () => {
     const { commands, run } = fixture(candidate);
     await assert.rejects(verifyReplay(run, live.snapshotId), /replay comparison failed/i);
-    assert.deepEqual(commands, ['describe-current', 'writes pause', 'describe-current', 'replay --through 5', 'writes resume']);
+    assert.deepEqual(commands, ['describe-current', 'repair-models', 'writes pause', 'describe-current', 'replay --through 5', 'writes resume']);
   });
 }
 
