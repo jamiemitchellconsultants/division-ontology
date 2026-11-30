@@ -94,6 +94,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [84](#entry-docs-feature-design-byte-budgeted-contribution-reads) | 2026-11-29 | docs(feature): design byte-budgeted contribution reads | product | - Share one serialized response budget across graph attachments and issue a start cursor for a collection with a zero-entry prefix. |
 | [85](#entry-docs-feature-plan-workspace-api-working-set-increments) | 2026-11-29 | docs(feature): plan workspace API working-set increments | product | Plan four increments. Establish the authenticated and measured baseline first. Then deliver the narrow semantic query and byte-budgeted contribution delivery independently. |
 | [86](#entry-feat-workspace-bound-api-working-sets) | 2026-11-30 | feat(workspace): bound API working sets | product | Publish both impact formats through rollout, verify drain and replay evidence before switching the API and Web, and qualify the deployed working set with observed invocation memory and workload timing. |
+| [87](#entry-docs-workspace-record-local-working-set-acceptance) | 2026-11-30 | docs(workspace): record local working-set acceptance | product | Record local acceptance for review and defer AWS acceptance to #269. |
 
 ---
 
@@ -2351,3 +2352,25 @@ Publish both impact formats through rollout, verify drain and replay evidence be
 The API reads pinned indexed windows and retains compatibility packages for the previous reader. Local parity and simulation evidence supplement the separate named deployment qualification.
 
 AI-Fingerprint: sha256:9b785429eb2d
+
+---
+
+<a id="entry-docs-workspace-record-local-working-set-acceptance"></a>
+
+## Entry 87 — 2026-11-30 — docs(workspace): record local working-set acceptance
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Feature #244 has passing local walkthroughs and executable checks. The deployment-wide memory, envelope and database criteria depend on a named, isolated AWS workspace with comparable baseline and candidate releases.
+
+## Decision
+
+Record local acceptance for review and defer AWS acceptance to #269.
+
+## Consequences
+
+The accepted local evidence is available in the repository. The deployed criterion stays open in #250 until the AWS evidence is reviewed.
+
+AI-Fingerprint: sha256:649cf231bfbe
