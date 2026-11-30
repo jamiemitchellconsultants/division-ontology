@@ -116,14 +116,37 @@ public sealed class CandidatesTests
         Assert.Equal(204, results.Count);
     }
 
+    [Fact]
+    public async Task OversizedNonmatchingTextIsScannedInPartsWithoutHydratingTheLargeRow()
+    {
+        var model = TestModels.MakeModel(input =>
+        {
+            input["sources"]![0]!["graph"]!["nodes"]![0]!["label"] =
+                new string('q', 8190) + " ΑΣ İ seam mark " + new string('r', 1600 * 1024);
+        });
+        await using var reader = new ObservedReader(model.OpenReader());
+        var empty = await Candidates.FindPageAsync(reader, "needle absent", null, null, 100, CancellationToken.None);
+        Assert.Empty(Leads(empty.Result));
+        Assert.Equal(0, reader.LargeRowReads);
+
+        var phrase = await Candidates.FindPageAsync(reader, "ας i̇ seam mark", null, null, 100, CancellationToken.None);
+        var lead = Assert.Single(Leads(phrase.Result))!;
+        Assert.Equal("phrase", (string?)lead["matchKind"]);
+        Assert.Equal(1, reader.LargeRowReads);
+    }
+
     private sealed class ObservedReader(IImpactSnapshotReader inner) : IImpactSnapshotReader
     {
         public ImpactSnapshotIdentity Identity => inner.Identity;
         public int BlockReads { get; private set; }
+        public int LargeRowReads { get; private set; }
         public Task<ImpactRowWindow> ReadWindowAsync(ImpactRowQuery query, ImpactRowCursor? after, CancellationToken token) =>
             inner.ReadWindowAsync(query, after, token);
-        public Task<T> ReadLargeRowAsync<T>(long ordinal, Func<TextReader, CancellationToken, Task<T>> consume, CancellationToken token) =>
-            inner.ReadLargeRowAsync(ordinal, consume, token);
+        public Task<T> ReadLargeRowAsync<T>(long ordinal, Func<TextReader, CancellationToken, Task<T>> consume, CancellationToken token)
+        {
+            LargeRowReads++;
+            return inner.ReadLargeRowAsync(ordinal, consume, token);
+        }
         public ValueTask<IImpactBlockLease> ReadBlockAsync(string digest, long fileBytes, int ordinal, CancellationToken token)
         {
             BlockReads++;

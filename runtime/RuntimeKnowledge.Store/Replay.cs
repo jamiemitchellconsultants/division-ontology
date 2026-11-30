@@ -1,13 +1,14 @@
 using System.Data;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 using Npgsql;
 using RuntimeKnowledge.Contracts;
 using static RuntimeKnowledge.Store.WorkspaceSql;
 
 namespace RuntimeKnowledge.Store;
 
-public sealed record OldPublisherDrain(bool StartsDisabled, int InFlight);
+public sealed record OldPublisherDrain([property: JsonRequired] bool StartsDisabled, [property: JsonRequired] int InFlight);
 
 public sealed record ReplayImpactDigest(string SnapshotId, string? LegacyDigest, string? IndexedDigest);
 public sealed record RebuildReport(Guid Generation, long ThroughPosition, string SnapshotId, string StateDigest)

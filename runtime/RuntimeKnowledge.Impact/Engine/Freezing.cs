@@ -46,7 +46,7 @@ public static class Freezing
             var iri = (string)key["nodeIri"]!;
             var node = await reader.FindAsync("lead-node", sourceId, iri, token, last: true);
             var source = await reader.FindAsync("source", sourceId, sourceId, token);
-            foreach (var citing in await reader.CitingIrisAsync(sourceId, iri, token))
+            await foreach (var citing in reader.CitingIrisAsync(sourceId, iri, token))
             {
                 var item = await reader.FindAsync("evidence", sourceId, citing, token, last: true);
                 if ((string?)item?["role"] != EvidenceText.PageRole) continue;

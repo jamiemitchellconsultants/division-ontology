@@ -43,29 +43,63 @@ internal static class ImpactReadData
         return file?.Deserialize<ImpactEvidenceFile>(Json);
     }
 
-    public static async Task<SortedSet<string>> CitingIrisAsync(this IImpactSnapshotReader reader, string sourceId,
-        string nodeIri, CancellationToken token)
+    public static async IAsyncEnumerable<string> CitingIrisAsync(this IImpactSnapshotReader reader,
+        string sourceId, string nodeIri, [EnumeratorCancellation] CancellationToken token)
     {
-        var irises = new SortedSet<string>(StringComparer.Ordinal);
-        await foreach (var cite in reader.RowsAsync(new("citation", sourceId, nodeIri), token))
-            if (cite.From is { } iri) irises.Add(iri);
-        return irises;
+        string? previous = null;
+        var query = new ImpactRowQuery("citation", sourceId, nodeIri, Order: ImpactRowOrder.Reverse);
+        await foreach (var cite in reader.RowsAsync(query, token))
+        {
+            if (cite.From is not { } iri || iri == previous) continue;
+            previous = iri;
+            yield return iri;
+        }
     }
 
-    public static async Task<(bool Supported, string Reason)> SupportAsync(this IImpactSnapshotReader reader,
+    public static async Task<Dictionary<string, (bool Supported, string Reason)>> SupportsAsync(
+        this IImpactSnapshotReader reader, string sourceId, string[] keys, CancellationToken token)
+    {
+        var reviewed = new HashSet<string>(StringComparer.Ordinal);
+        await foreach (var row in reader.RowsAsync(new("mapping", sourceId, ItemKeys: keys), token))
+            reviewed.Add(row.ItemKey);
+
+        var roles = keys.ToDictionary(key => key, _ => new SortedSet<string>(StringComparer.Ordinal), StringComparer.Ordinal);
+        var remaining = keys.Where(key => !reviewed.Contains(key)).ToArray();
+        string? previous = null, role = null;
+        if (remaining.Length > 0)
+        {
+            var citations = new ImpactRowQuery("citation", sourceId, ItemKeys: remaining, Order: ImpactRowOrder.Reverse);
+            await foreach (var cite in reader.RowsAsync(citations, token))
+            {
+                if (cite.From is not { } iri) continue;
+                if (previous != iri)
+                {
+                    previous = iri;
+                    var evidence = await reader.FindAsync("evidence", sourceId, iri, token, last: true);
+                    role = (string?)evidence?["role"];
+                }
+                if (!string.IsNullOrEmpty(role)) roles[cite.ItemKey].Add(role);
+            }
+        }
+        return roles.ToDictionary(item => item.Key, item => reviewed.Contains(item.Key)
+            ? (true, "Reviewed mapping") : Reason(item.Value), StringComparer.Ordinal);
+    }
+
+    public static async Task<bool> IsSupportedAsync(this IImpactSnapshotReader reader,
         string sourceId, string nodeIri, CancellationToken token)
     {
-        if (await reader.FindAsync("mapping", sourceId, nodeIri, token) is not null) return (true, "Reviewed mapping");
-        var roles = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var iri in await reader.CitingIrisAsync(sourceId, nodeIri, token))
+        if (await reader.FindAsync("mapping", sourceId, nodeIri, token) is not null) return true;
+        await foreach (var iri in reader.CitingIrisAsync(sourceId, nodeIri, token))
         {
             var evidence = await reader.FindAsync("evidence", sourceId, iri, token, last: true);
-            if ((string?)evidence?["role"] is { Length: > 0 } role) roles.Add(role);
+            if ((string?)evidence?["role"] is { Length: > 0 }) return true;
         }
-        return roles.Count > 0
-            ? (true, "Verified evidence: " + string.Join(", ", roles))
-            : (false, "No verified evidence or supported mapping");
+        return false;
     }
+
+    private static (bool Supported, string Reason) Reason(SortedSet<string> roles) => roles.Count > 0
+        ? (true, "Verified evidence: " + string.Join(", ", roles))
+        : (false, "No verified evidence or supported mapping");
 }
 
 internal sealed record ImpactEvidenceFile(string Sha256, long Bytes, EvidenceFileDescription? Description);

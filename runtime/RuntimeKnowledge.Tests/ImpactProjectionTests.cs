@@ -52,6 +52,10 @@ public sealed class ImpactProjectionTests
             var state = await ReadStateAsync(tx, None);
             Assert.True(await writer.PublishAsync(tx, state.Generation, first, None));
             Assert.False(await writer.PublishAsync(tx, state.Generation, second, None));
+            Assert.True((long)(await ScalarAsync(tx, """
+                SELECT count(*) FROM workspace_projection.impact_projection_rows
+                WHERE generation = $1 AND snapshot_id = $2 AND kind = 'lead-node-text'
+                """, None, state.Generation, fixture.Snapshot))! > 1L);
             var ready = await ImpactProjectionWriter.ReadDigestAsync(tx, state.Generation, fixture.Snapshot, None);
             Assert.Equal(first.Digest, ready);
             Assert.Equal(514L, await ScalarAsync(tx, """
@@ -167,7 +171,12 @@ public sealed class ImpactProjectionTests
         var graph = input["sources"]![0]!["graph"]!;
         var nodes = graph["nodes"]!.AsArray();
         foreach (var suffix in new[] { "\uE000", "\U00010000" })
-            nodes.Add(new JsonObject { ["iri"] = LargeModel.Base + suffix, ["label"] = "Unicode fixture", ["kind"] = "concept" });
+            nodes.Add(new JsonObject
+            {
+                ["iri"] = LargeModel.Base + suffix,
+                ["label"] = suffix == "\uE000" ? new string('z', 1024 * 1024) : "Unicode fixture",
+                ["kind"] = "concept"
+            });
         const string term = "https://example.test/term#shared";
         foreach (var node in nodes) node!["denotes"] = term;
         input["reviewedLinks"]!.AsArray().Add(new JsonObject
@@ -176,6 +185,12 @@ public sealed class ImpactProjectionTests
         });
         var evidence = Encoding.UTF8.GetBytes(new string(corrupt ? 'b' : 'a', 512 * 1024) + "\n");
         graph["evidence"]![0]!["blobId"] = GitBlob.Sha1Hex(evidence);
+        var random = new Random(42);
+        var iriBytes = new byte[4 * 1024];
+        random.NextBytes(iriBytes);
+        var longEvidence = graph["evidence"]![0]!.DeepClone().AsObject();
+        longEvidence["iri"] = "https://example.test/evidence/" + Convert.ToHexStringLower(iriBytes);
+        graph["evidence"]!.AsArray().Add(longEvidence);
         Replace(evidenceIndex, evidence);
         Replace(inputIndex, JsonSerializer.SerializeToUtf8Bytes(input));
         if (corrupt) blobs[files[evidenceIndex].Sha256] = evidence[..^1];

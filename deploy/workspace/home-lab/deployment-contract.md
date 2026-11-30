@@ -15,6 +15,23 @@ Division Ontology supplies the versioned API, worker, web, PostgreSQL and MinIO 
 
 Create and supply the two external named volumes for PostgreSQL and MinIO. The PostgreSQL volume contains the contribution journal. MinIO retains the content-addressed bundles referenced by the journal. Keep both volumes across restarts, replay and release changes within a use case. On the home lab, assign the single workspace deployment to one use case at a time. Use the synthetic snapshot while it is assigned to acceptance. When the use case changes and its data can be discarded, reset both volumes together using the [runbook](../../../docs/features/runtime-knowledge-workspace/05-runbook.md). Import the next bundle through the publisher's `upload`, `stage` and `activate` commands after bootstrap. Wait for baseline indexing before activating.
 
+For an upgrade to indexed impact reads, apply the additive migration and start the dual-format
+publisher while the previous API and Web images still serve traffic. Stop new starts of the
+previous publisher and wait for its current invocations to finish. Record the deployment and
+candidate release, the previous publisher revision, the drain observation ID, `startsDisabled: true`
+and `inFlight: 0` in a JSON file. Before replacing API and Web, run:
+
+```sh
+node deploy/workspace/verify-replay.mjs impact-release DEPLOYMENT RELEASE SNAPSHOT DRAIN.json PROOF.json \
+  compose --env-file /path/to/workspace.env -f deploy/workspace/home-lab/compose.yml
+```
+
+Use the candidate worker image for this command. It repairs missing formats, rebuilds at the live
+journal head and verifies both impact digests. Keep the proof alongside the deployment release. If
+the journal moves during the check, rerun against its new head before switching traffic. A first
+installation with no active snapshot can migrate and start the dual-format publisher directly.
+Keep the previous API and Web image digests for rollback against the same compatibility packages.
+
 Run `verify-config.sh` with Docker Compose and jq for the local contract check. The live smoke uses the deployed host, controlled reader and manager identities, and a dedicated synthetic snapshot. Record the image revision, snapshot, indexing lag, exact search latency and results after restart. Acceptance checks that search works using the deployed embedding service.
 
 Before applying Compose, run `bash deploy/workspace/home-lab/verify-config.sh --env-file /path/to/workspace.env` with the same environment overrides you will deploy. Leave `WORKSPACE_EVIDENCE_REPOSITORIES` unset or supply a JSON object whose values are HTTPS GitHub repository roots such as `{"fixture/ecommerce":"https://github.com/fixture/ecommerce"}`. Compose inserts this value into the web settings JSON. Malformed settings can prevent the SPA from starting, and an incorrect `Identity` block can break sign-in. The preflight checks the rendered map and verifies that the web identity matches the API settings.

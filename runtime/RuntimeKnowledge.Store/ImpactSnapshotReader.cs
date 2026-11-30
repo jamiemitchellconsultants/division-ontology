@@ -72,7 +72,7 @@ public sealed class ImpactSnapshotReader(Db db, IImpactBlockLeaseProvider? block
             {
                 ImpactRowOrder.Original => ("ordinal", "ordinal", "page.ordinal"),
                 ImpactRowOrder.Key => ("key_order, ordinal", "key_order, ordinal", "page.key_order, page.ordinal"),
-                _ => ($"{endpoint}, key_order, ordinal", "endpoint_order, key_order, ordinal",
+                _ => ($"substring({endpoint} for 192), {endpoint}, substring(key_order for 192), key_order, ordinal", "endpoint_order, key_order, ordinal",
                     "page.endpoint_order, page.key_order, page.ordinal")
             };
 
@@ -85,7 +85,9 @@ public sealed class ImpactSnapshotReader(Db db, IImpactBlockLeaseProvider? block
             if (query.ItemKeys is { } itemKeys)
             {
                 values.Add(itemKeys);
-                conditions.Add($"item_key = ANY(${values.Count})");
+                var parameter = values.Count;
+                conditions.Add($"item_key = ANY(${parameter}::text[])");
+                conditions.Add($"md5(item_key) IN (SELECT md5(key) FROM unnest(${parameter}::text[]) AS keys(key))");
             }
             if (query.PageCitationsOnly)
                 conditions.Add("""
@@ -94,7 +96,9 @@ public sealed class ImpactSnapshotReader(Db db, IImpactBlockLeaseProvider? block
                         WHERE evidence.generation = $1 AND evidence.snapshot_id = $2 AND evidence.format = $3
                           AND evidence.kind = 'evidence' AND evidence.source_id = item.source_id
                           AND evidence.item_key = item.from_key
-                          AND evidence.body::json ->> 'role' = 'selected-document'
+                          AND md5(evidence.source_id) = md5(item.source_id)
+                          AND md5(evidence.item_key) = md5(item.from_key)
+                          AND evidence.from_key = 'selected-document'
                     )
                     """);
             if (after is not null)
@@ -139,13 +143,15 @@ public sealed class ImpactSnapshotReader(Db db, IImpactBlockLeaseProvider? block
                 )
                 SELECT page.ordinal, page.source_id, page.item_key, page.from_key, page.to_key,
                     page.key_order, page.endpoint_order,
-                    CASE WHEN page.used <= {query.WindowBytes} THEN payload_row.body END,
+                    payload_row.body,
                     CASE WHEN page.used <= {query.WindowBytes} THEN page.descriptor + page.payload ELSE page.descriptor END,
                     page.position < (SELECT count(*) FROM candidates)
                 FROM ranked AS page
-                JOIN {RowsTable} AS payload_row
-                    ON payload_row.generation = $1 AND payload_row.snapshot_id = $2 AND payload_row.format = $3
-                    AND payload_row.ordinal = page.ordinal
+                LEFT JOIN LATERAL (
+                    SELECT body FROM {RowsTable}
+                    WHERE {Scope} AND ordinal = page.ordinal AND page.used <= {query.WindowBytes}
+                    LIMIT 1
+                ) AS payload_row ON true
                 WHERE page.position <= {ImpactReaderLimits.WindowRows} AND
                     (page.used <= {query.WindowBytes} OR page.position = 1)
                 ORDER BY {outputOrder}
@@ -176,7 +182,7 @@ public sealed class ImpactSnapshotReader(Db db, IImpactBlockLeaseProvider? block
             {
                 if (value is null) return;
                 values.Add(value);
-                conditions.Add($"{column} = ${values.Count}");
+                conditions.Add($"{column} = ${values.Count} AND md5({column}) = md5(${values.Count})");
             }
         }
 

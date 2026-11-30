@@ -56,7 +56,14 @@ public static partial class Paths
         private readonly Dictionary<string, JsonObject> _sources = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string?> _directions = new(StringComparer.Ordinal);
         private readonly Dictionary<NodeKey, JsonObject?> _evidence = [];
+        private readonly Dictionary<(NodeKey Key, bool Reverse), ImpactRowWindow> _edgeWindows = [];
+        private int _edgeCacheBytes;
+        private readonly Dictionary<(string Source, string Iri, bool Lines), CitedText> _cited = [];
         private int _evidenceCacheBytes;
+        private int _citedCacheBytes;
+        private bool _hasTerms;
+        private bool _hasBindings;
+        private readonly HashSet<string> _pageSources = new(StringComparer.Ordinal);
         private JsonObject? _master;
         private JsonObject? _snapshot;
         private string _registry = "";
@@ -74,6 +81,11 @@ public static partial class Paths
             _registry = (string?)(await reader.FindAsync("registry", null, null, token))?["commit"] ?? "";
             await foreach (var row in reader.RowsAsync(new("source"), token))
                 _sources[row.SourceId] = (await reader.BodyAsync(row, token))!.AsObject();
+            _hasTerms = (await reader.ReadWindowAsync(new("term"), null, token)).Rows.Count > 0;
+            _hasBindings = (await reader.ReadWindowAsync(new("binding"), null, token)).Rows.Count > 0;
+            foreach (var source in _sources.Keys)
+                if ((await reader.ReadWindowAsync(new("evidence", source, From: EvidenceText.PageRole), null, token)).Rows.Count > 0)
+                    _pageSources.Add(source);
             var gaps = new JsonArray();
             await foreach (var row in reader.RowsAsync(new("registry-gap"), token))
                 gaps.Add(await reader.BodyAsync(row, token));
@@ -87,7 +99,7 @@ public static partial class Paths
             using var facts = new ImpactDiagnosticReducer(spill);
             foreach (var start in starts.OrderBy(Key, StringComparer.Ordinal))
             {
-                if (!(await reader.SupportAsync(start.SourceId, start.NodeIri, token)).Supported)
+                if (!await reader.IsSupportedAsync(start.SourceId, start.NodeIri, token))
                 {
                     _walkGaps.Add(new JsonObject
                     {
@@ -147,7 +159,7 @@ public static partial class Paths
             var atLimit = steps.Count >= depth;
             var available = _sources.TryGetValue(current.SourceId, out var source) && (string?)source["status"] == "available";
             using var crossings = new ImpactDiagnosticReducer(spill);
-            await PrepareCrossingsAsync(current, diagnostics, crossings, !atLimit && available);
+            if (_hasTerms) await PrepareCrossingsAsync(current, diagnostics, crossings, !atLimit && available);
             if (atLimit && (!available || _master is null)) return;
             if (!available)
             {
@@ -158,7 +170,7 @@ public static partial class Paths
             await CountDiagnosticsAsync(current, atLimit, diagnostics);
             if (atLimit) return;
 
-            var binding = await reader.FindAsync("binding", current.SourceId, current.NodeIri, token);
+            var binding = _hasBindings ? await reader.FindAsync("binding", current.SourceId, current.NodeIri, token) : null;
             var streams = new List<IAsyncEnumerable<ReadEdge>>
             {
                 AssertionsAsync(current, false, token), Crossings(crossings.Read(token), token)
@@ -218,12 +230,14 @@ public static partial class Paths
 
         private async Task CountDiagnosticsAsync(NodeKey current, bool atLimit, ImpactDiagnosticReducer diagnostics)
         {
+            var pageEvidence = !atLimit && _pageSources.Contains(current.SourceId);
+            if (_master is null && !pageEvidence) return;
             await ScanAsync(false);
             if (_master is not null) await ScanAsync(true);
 
             async Task ScanAsync(bool reverse)
             {
-                await foreach (var row in reader.RowsAsync(AssertionQuery(current, reverse, ImpactRowOrder.Original), token))
+                await foreach (var row in EdgesAsync(current, reverse, token))
                 {
                     if (reverse && row.From == current.NodeIri) continue;
                     var assertion = (await reader.BodyAsync(row, token))!.AsObject();
@@ -236,7 +250,7 @@ public static partial class Paths
                         if (direction is null) Fact(diagnostics, "unlisted-node", relationship, current.SourceId, current.NodeIri);
                     }
 
-                    if (atLimit || direction is null or "none") continue;
+                    if (!pageEvidence || direction is null or "none") continue;
                     var applicable = (row.From == current.NodeIri && direction is "outgoing" or "subject-to-object" or "both")
                         || (row.To == current.NodeIri && direction is "object-to-subject" or "both");
                     if (!applicable || assertion["evidenceIris"] is not JsonArray irises) continue;
@@ -244,7 +258,7 @@ public static partial class Paths
                     {
                         var evidence = await FindEvidenceAsync(current.SourceId, (string)item!);
                         if ((string?)evidence?["role"] != EvidenceText.PageRole) continue;
-                        var cited = await EvidenceText.ReadAsync(reader, current.SourceId, evidence!, false, token);
+                        var cited = await CiteAsync(current.SourceId, evidence!, false);
                         if (cited.Gap is { } gap) diagnostics.Add("evidence\t" + EcmaJson.Stringify(gap), token);
                     }
                 }
@@ -254,8 +268,7 @@ public static partial class Paths
         private async IAsyncEnumerable<ReadEdge> AssertionsAsync(NodeKey current, bool reverse,
             [EnumeratorCancellation] CancellationToken cancellation)
         {
-            var query = AssertionQuery(current, reverse, reverse ? ImpactRowOrder.Reverse : ImpactRowOrder.Forward);
-            await foreach (var row in reader.RowsAsync(query, cancellation))
+            await foreach (var row in EdgesAsync(current, reverse, cancellation))
             {
                 var assertion = (await reader.BodyAsync(row, cancellation))!.AsObject();
                 var direction = await DirectionAsync((string)assertion["relationship"]!);
@@ -264,6 +277,34 @@ public static partial class Paths
                 direction = _master is null ? "outgoing" : reverse ? "object-to-subject" : "subject-to-object";
                 NodeKey target = (current.SourceId, (reverse ? row.From : row.To)!);
                 yield return new ReadEdge(target, Key(target), row.ItemKey, "assertion", direction, assertion, row.Ordinal);
+            }
+        }
+
+        private async IAsyncEnumerable<ImpactRow> EdgesAsync(NodeKey current, bool reverse,
+            [EnumeratorCancellation] CancellationToken cancellation)
+        {
+            var query = AssertionQuery(current, reverse, reverse ? ImpactRowOrder.Reverse : ImpactRowOrder.Forward);
+            var key = (current, reverse);
+            if (!_edgeWindows.TryGetValue(key, out var window))
+            {
+                window = await reader.ReadWindowAsync(query, null, cancellation);
+                var cost = 192 + window.DecodedBytes + current.SourceId.Length * 2 + current.NodeIri.Length * 2;
+                if (window.Next is null && window.Rows.All(row => row.Body is not null)
+                    && cost <= 16 * 1024 && cost <= 512 * 1024 - _edgeCacheBytes)
+                {
+                    _edgeCacheBytes += cost;
+                    _edgeWindows[key] = window;
+                }
+            }
+            while (true)
+            {
+                foreach (var row in window.Rows)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    yield return row;
+                }
+                if (window.Next is null) yield break;
+                window = await reader.ReadWindowAsync(query, window.Next, cancellation);
             }
         }
 
@@ -290,12 +331,28 @@ public static partial class Paths
                 var evidence = cached.DeepClone().AsObject();
                 if ((string?)evidence["role"] == EvidenceText.PageRole)
                 {
-                    var cited = await EvidenceText.ReadAsync(reader, sourceId, evidence, true, token);
+                    var cited = await CiteAsync(sourceId, evidence, true);
                     if (cited.Page is not null) evidence["page"] = EvidenceText.StepPage(cited);
                 }
                 records.Add(evidence);
             }
             return AssertionStep(sourceId, commit, edge.Value, edge.Direction, records);
+        }
+
+        private async Task<CitedText> CiteAsync(string sourceId, JsonObject evidence, bool includeLines)
+        {
+            var key = (sourceId, (string)evidence["iri"]!, includeLines);
+            if (_cited.TryGetValue(key, out var known)) return known;
+            var cited = await EvidenceText.ReadAsync(reader, sourceId, evidence, includeLines, token);
+            var lineBytes = cited.Lines?.Sum(line => 32L + 2L * line.Length) ?? 0;
+            var metadataBytes = 256L + 2L * (sourceId.Length + key.Item2.Length + cited.Path.Length +
+                (cited.Page?.Title?.Length ?? 0) + (cited.Page?.ConfluenceUrl?.Length ?? 0));
+            if (lineBytes + metadataBytes <= 512 * 1024 - _citedCacheBytes)
+            {
+                _citedCacheBytes += (int)(lineBytes + metadataBytes);
+                _cited.Add(key, cited);
+            }
+            return cited;
         }
 
         private async Task<JsonObject?> FindEvidenceAsync(string sourceId, string iri)
@@ -443,9 +500,9 @@ public static partial class Paths
                 if (step!["evidence"] is not JsonArray records || (string?)step["subject"]?["sourceId"] is not { } sourceId) continue;
                 foreach (var record in records)
                 {
-                    var cited = await EvidenceText.ReadAsync(reader, sourceId, record!.AsObject(), true, token);
+                    var cited = await CiteAsync(sourceId, record!.AsObject(), true);
                     record["lines"] = cited.Lines is null ? null : new JsonArray(cited.Lines.Select(line => JsonValue.Create(line)).ToArray());
-                    if (cited.Lines is null && cited.Gap is not null && known.Add(StringKey(cited.Gap))) gaps.Add(cited.Gap);
+                    if (cited.Lines is null && cited.Gap is not null && known.Add(StringKey(cited.Gap))) gaps.Add(cited.Gap.DeepClone());
                 }
             }
         }

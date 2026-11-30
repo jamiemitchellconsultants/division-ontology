@@ -29,12 +29,14 @@ CREATE TABLE workspace_projection.impact_projection_rows (
 CREATE INDEX impact_rows_by_kind ON workspace_projection.impact_projection_rows
     (generation, snapshot_id, format, kind, ordinal);
 CREATE INDEX impact_rows_by_key ON workspace_projection.impact_projection_rows
-    (generation, snapshot_id, format, kind, source_id, item_key, ordinal);
+    (generation, snapshot_id, format, kind, md5(source_id), md5(item_key), ordinal);
 CREATE INDEX impact_rows_by_from ON workspace_projection.impact_projection_rows
-    (generation, snapshot_id, format, kind, source_id, from_key, to_order, key_order, ordinal)
+    (generation, snapshot_id, format, kind, md5(source_id), md5(from_key),
+     substring(to_order for 192), substring(key_order for 192), ordinal)
     WHERE from_key IS NOT NULL;
 CREATE INDEX impact_rows_by_to ON workspace_projection.impact_projection_rows
-    (generation, snapshot_id, format, kind, source_id, to_key, from_order, key_order, ordinal)
+    (generation, snapshot_id, format, kind, md5(source_id), md5(to_key),
+     substring(from_order for 192), substring(key_order for 192), ordinal)
     WHERE to_key IS NOT NULL;
 
 CREATE TABLE workspace_projection.impact_projection_blocks (

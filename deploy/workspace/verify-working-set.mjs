@@ -398,6 +398,186 @@ export function validateContributionRun(record) {
   }
 }
 
+const impactMiB = 1024 ** 2;
+const impactMemoryLimit = 800 * impactMiB;
+
+export const impactQualificationCases = Object.freeze([
+  ...['reference', 'doubled'].flatMap(fixture => [
+    ['cold-search', 'lead-first'], ['warm-search', 'lead-first'], ['later-page', 'lead-next'],
+    ['depth-four', 'trace-depth-four'], ['depth-six', 'trace-depth-six'], ['cited-preview', 'preview-cited'],
+    ['maximum-preview', 'preview-maximum']
+  ].map(([name, workload]) => ({
+    name: `${fixture}/${name}`, fixture, workload,
+    minimum: fixture === 'reference' && ['warm-search', 'later-page', 'depth-four'].includes(name) ? 100 : 1
+  }))),
+  ...[100, 1_000, 10_000].map(edges => ({
+    name: `fanout/${edges}`, fixture: `fanout-${edges}`, workload: 'trace-depth-six', minimum: 1, edges
+  })),
+  ...[1, 8, 32].map(total => ({
+    name: `evidence/${total}`, fixture: `evidence-${total}`, workload: 'preview-cited', minimum: 1,
+    evidenceBytes: total * impactMiB
+  })),
+  { name: 'turnover/before', fixture: 'doubled', workload: 'lead-first', minimum: 1 },
+  { name: 'turnover/after', fixture: 'replacement', workload: 'lead-first', minimum: 1 }
+]);
+
+export function validateImpactRun(record, baseline) {
+  const aws = record?.environment === 'aws';
+  if (!['aws', 'local', 'home-lab'].includes(record?.environment) ||
+      (aws && (record.simulated !== false || record.transport !== 'lambda'))) {
+    throw new Error('AWS impact qualification requires deployed Lambda evidence.');
+  }
+  const { deployment, relatedRuns } = record;
+  if (!hasText(record.id) || !hasText(record.release) || !hasText(deployment?.id) ||
+      deployment.release !== record.release || !Number.isSafeInteger(deployment.gatewayTimeoutMs) ||
+      deployment.gatewayTimeoutMs < 1) throw new Error('Pin the impact release, named deployment and request timeout.');
+  const runs = [record.id, relatedRuns?.semantic, relatedRuns?.contributions];
+  if (!runs.every(hasText) || new Set(runs).size !== 3)
+    throw new Error('Reference the independent database and contribution run IDs.');
+
+  if (!Array.isArray(baseline) || !Array.isArray(record.fixtures) || !Array.isArray(record.cases))
+    throw new Error('Supply pinned impact fixtures and the complete workload matrix.');
+  const fixtureById = new Map();
+  const fixtureDigests = new Set();
+  for (const fixture of record.fixtures) {
+    if (!hasText(fixture?.id) || !isDigest(fixture.digest) || fixtureById.has(fixture.id) || fixtureDigests.has(fixture.digest))
+      throw new Error('Each fixture needs a distinct identity and snapshot digest.');
+    fixtureById.set(fixture.id, fixture);
+    fixtureDigests.add(fixture.digest);
+  }
+
+  const pins = new Map();
+  for (const fixtureId of ['reference', 'doubled']) {
+    const fixture = fixtureById.get(fixtureId);
+    const original = baseline.find(item => item?.fixtureDigest === fixture?.digest);
+    const names = ['lead-first', 'lead-next', 'trace-depth-four', 'preview-cited'];
+    if (!Array.isArray(original?.workloads) || original.nodes !== fixture?.nodes || original.assertions !== fixture?.assertions ||
+        names.some(name => original.workloads.filter(item =>
+          (item.name ?? item.case) === name && item.status === 200 && isDigest(item.resultDigest)).length !== 1)) {
+      throw new Error(`Pin the ${fixtureId} fixture to its I1 workload digests.`);
+    }
+    pins.set(fixtureId, new Map(original.workloads.map(workload => [workload.name ?? workload.case, workload.resultDigest])));
+  }
+
+  const specs = new Map(impactQualificationCases.map(spec => [spec.name, spec]));
+  const requests = new Set(), invocations = new Set(), groups = new Set();
+  const summaries = [];
+  const observations = [];
+  let peakBytes = 0;
+  if (record.cases.length !== specs.size * 2) throw new Error('Supply the full impact workload matrix at one and four concurrent requests.');
+  for (const group of record.cases) {
+    const spec = specs.get(group?.name);
+    const groupKey = `${group?.name}/${group?.concurrency}`;
+    if (!spec || ![1, 4].includes(group.concurrency) || groups.has(groupKey) ||
+        group.fixture !== spec.fixture || group.workload !== spec.workload) throw new Error(`Invalid impact workload matrix case ${groupKey}.`);
+    groups.add(groupKey);
+
+    const fixture = fixtureById.get(spec.fixture);
+    const size = spec.fixture === 'reference' ? 1 : 2;
+    if (fixture?.nodes !== size * 10_000 || fixture.assertions !== size * 50_000 ||
+        (spec.edges !== undefined && fixture.eligibleEdges !== spec.edges) ||
+        (spec.evidenceBytes !== undefined && (fixture.evidenceBytes !== spec.evidenceBytes ||
+          !positiveInteger(fixture.citedBytes) || !positiveInteger(fixture.uncitedBytes) ||
+          fixture.citedBytes + fixture.uncitedBytes !== spec.evidenceBytes))) {
+      throw new Error(`Wrong fixture cardinality, fan-out or evidence for ${groupKey}.`);
+    }
+    if (!Array.isArray(group.samples) || group.samples.length < Math.max(spec.minimum, group.concurrency))
+      throw new Error(`Missing response samples in the impact matrix for ${groupKey}.`);
+    if (spec.workload === 'preview-maximum' &&
+        (group.parameters?.traceCount !== 5 || group.parameters?.startsPerTrace !== 20 ||
+         group.parameters?.maxDepth !== 6 || !positiveInteger(group.parameters?.citedPaths))) {
+      throw new Error(`The maximum preview must cite a path from five traces of twenty starts at depth six in ${groupKey}.`);
+    }
+    const elapsed = [];
+    const intervals = [];
+    let groupPeak = 0;
+    for (const sample of group.samples) {
+      if (!hasText(sample?.requestId) || !hasText(sample.invocationId) ||
+          requests.has(sample.requestId) || invocations.has(sample.invocationId))
+        throw new Error(`A request and invocation must be unique in ${groupKey}.`);
+      requests.add(sample.requestId);
+      invocations.add(sample.invocationId);
+      if (sample.environment !== record.environment || sample.release !== record.release ||
+          sample.deployment !== deployment.id || (aws && sample.simulated)) {
+        throw new Error(`Sample provenance differs from the deployment in ${groupKey}.`);
+      }
+      if (sample.fixtureDigest !== fixture.digest || sample.snapshotId !== fixture.digest)
+        throw new Error(`Snapshot and fixture digest differ in ${groupKey}.`);
+      if (sample.status !== 200 || sample.failed || !Number.isFinite(sample.elapsedMs) || sample.elapsedMs < 0)
+        throw new Error(`Every request in ${groupKey} must complete with a successful response.`);
+      const expected = pins.get(spec.fixture)?.get(spec.workload);
+      if (!isDigest(sample.resultDigest) || (expected && sample.resultDigest !== expected))
+        throw new Error(`Result differs from pinned parity in ${groupKey}.`);
+      const memory = sample.memory;
+      if (memory?.invocationId !== sample.invocationId || !hasText(memory.instanceId) ||
+          (aws && (memory.source !== 'lambda-report' || memory.simulated)) || !positiveInteger(memory.peakBytes)) {
+        throw new Error(`Missing memory report for the matched invocation in ${groupKey}.`);
+      }
+      if (memory.peakBytes > impactMemoryLimit) throw new Error(`API peak memory exceeds 800 MiB in ${groupKey}.`);
+      if (!positiveInteger(sample.responseBytes) || !withinBytes(sample.cacheBytes, 64 * impactMiB) ||
+          !withinBytes(sample.spillBytes, 128 * impactMiB)) throw new Error(`Invalid response, cache or spill measurement in ${groupKey}.`);
+      if (spec.workload.startsWith('preview-') && sample.elapsedMs > Math.min(30_000, deployment.gatewayTimeoutMs))
+        throw new Error(`Assessment preview exceeds the deployment timeout in ${groupKey}.`);
+      if (!positiveInteger(sample.startedAtMs) || !positiveInteger(sample.finishedAtMs) || sample.finishedAtMs <= sample.startedAtMs)
+        throw new Error(`Record the observed start and finish of each invocation in ${groupKey}.`);
+      if (spec.name.endsWith('/cold-search') &&
+          (!Number.isFinite(memory.initDurationMs) || memory.initDurationMs <= 0))
+        throw new Error(`Cold search requires a measured initialization in ${groupKey}.`);
+      const observation = { sample, spec, instance: memory.instanceId };
+      observations.push(observation);
+      intervals.push([sample.startedAtMs, 1], [sample.finishedAtMs, -1]);
+      elapsed.push(sample.elapsedMs);
+      groupPeak = Math.max(groupPeak, memory.peakBytes);
+    }
+    let parallel = 0, observedConcurrency = 0;
+    intervals.sort(([timeA, deltaA], [timeB, deltaB]) => timeA - timeB || deltaA - deltaB);
+    for (const [, delta] of intervals) {
+      parallel += delta;
+      observedConcurrency = Math.max(observedConcurrency, parallel);
+    }
+    if (observedConcurrency !== group.concurrency)
+      throw new Error(`Observed concurrency did not match ${groupKey}.`);
+    elapsed.sort((a, b) => a - b);
+    const p95Ms = elapsed[Math.ceil(elapsed.length * 0.95) - 1];
+    const isSearch = spec.workload.startsWith('lead-');
+    if (spec.fixture === 'reference' && spec.minimum >= 100 &&
+        p95Ms > (isSearch ? 2_000 : 5_000)) throw new Error(`Impact p95 exceeds the reference limit in ${groupKey}.`);
+    peakBytes = Math.max(peakBytes, groupPeak);
+    summaries.push({ name: group.name, concurrency: group.concurrency, fixtureDigest: fixture.digest,
+      samples: elapsed.length, p95Ms, maxMs: elapsed.at(-1), peakBytes: groupPeak });
+  }
+  const earliestFinishByInstance = new Map();
+  for (const { sample, instance } of observations) {
+    const key = `${sample.snapshotId}/${instance}`;
+    earliestFinishByInstance.set(key, Math.min(earliestFinishByInstance.get(key) ?? Infinity, sample.finishedAtMs));
+  }
+  for (const { sample, spec, instance } of observations) {
+    if (spec.name.endsWith('/warm-search') &&
+        (sample.memory.initDurationMs || earliestFinishByInstance.get(`${sample.snapshotId}/${instance}`) > sample.startedAtMs))
+      throw new Error(`Warm search requires a completed request on the same instance and snapshot for ${spec.name}.`);
+  }
+  const turnover = record.turnover;
+  if (!hasText(turnover?.activationId) || !positiveInteger(turnover.activatedAtMs) ||
+      turnover.deployment !== deployment.id || turnover.environment !== record.environment || turnover.release !== record.release ||
+      turnover.beforeSnapshot !== fixtureById.get('doubled')?.digest ||
+      turnover.afterSnapshot !== fixtureById.get('replacement')?.digest ||
+      observations.some(({ sample, spec }) =>
+        (spec.name === 'turnover/before' && sample.finishedAtMs > turnover.activatedAtMs) ||
+        (spec.name === 'turnover/after' && sample.startedAtMs < turnover.activatedAtMs))) {
+    throw new Error('Turnover samples must bracket an observed activation between the two pinned snapshots.');
+  }
+  return { environment: record.environment, release: record.release, deployment: deployment.id,
+    peakBytes, cases: summaries };
+
+  function positiveInteger(value) {
+    return Number.isSafeInteger(value) && value > 0;
+  }
+
+  function withinBytes(value, limit) {
+    return Number.isSafeInteger(value) && value >= 0 && value <= limit;
+  }
+}
+
 async function readEvidenceJson(path, label) {
   const contents = await readFile(path, 'utf8');
   try {
@@ -417,6 +597,12 @@ async function readDeploymentRelease(path) {
 }
 
 async function main(args, env) {
+  if (args[0] === 'qualify-impact' && args.length === 3) {
+    const record = await readEvidenceJson(args[1], 'Impact qualification record');
+    const baseline = await readEvidenceJson(args[2], 'Impact parity baseline');
+    console.log(JSON.stringify(validateImpactRun(record, baseline)));
+    return;
+  }
   if (args[0] === 'qualify-contributions' && args.length === 2) {
     const record = await readEvidenceJson(args[1], 'Contribution record');
     validateContributionRun(record);
@@ -450,7 +636,7 @@ async function main(args, env) {
     return;
   }
   if (args.length !== 1 || args[0] !== 'smoke') {
-    throw new Error('Use verify-working-set.mjs smoke, validate RUN.json [BASELINE.json], compare-semantic BASELINE.json CANDIDATE.json, or qualify-contributions RUN.json.');
+    throw new Error('Use verify-working-set.mjs smoke, validate RUN.json [BASELINE.json], compare-semantic BASELINE.json CANDIDATE.json, qualify-contributions RUN.json, or qualify-impact RUN.json BASELINE.json.');
   }
   const result = await runSmoke({
     baseUrl: env.WORKSPACE_VERIFY_ORIGIN,

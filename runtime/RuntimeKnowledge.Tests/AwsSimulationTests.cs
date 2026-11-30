@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Amazon;
 using Amazon.Lambda.APIGatewayEvents;
@@ -93,6 +94,37 @@ public sealed class AwsSimulationTests
         var paths = JsonSerializer.Deserialize<TraversalResult>(traversed.Body, WorkspaceJson.Options)!;
         Assert.Equal(manifest, paths.SnapshotId);
         Assert.Contains(paths.Paths.SelectMany(item => item.Steps), step => step.RuntimeId == relationship.Id);
+
+        var impactSnapshot = scenario.Bundles.AddCorpusBundle("confluence");
+        await scenario.Store.StageAsync(impactSnapshot, CancellationToken.None);
+        await scenario.Store.ActivateAsync(impactSnapshot, CancellationToken.None);
+        var measurement = Event("POST", "/api/impact/search", new ImpactSearchRequest("expense", null), reader);
+        const string sampleId = "0123456789abcdef0123456789abcdef";
+        measurement.Headers["x-workspace-measurement-id"] = sampleId;
+        var measured = new TestContext();
+        var impactResult = await api.FunctionHandlerAsync(measurement, measured);
+        Assert.Equal(200, impactResult.StatusCode);
+        var logs = ((TestLogger)measured.Logger).Lines.Select(line => JsonDocument.Parse(line)).ToArray();
+        try
+        {
+            Assert.Collection(logs, invocation =>
+            {
+                Assert.Equal("impactInvocation", invocation.RootElement.GetProperty("operation").GetString());
+                Assert.Equal(sampleId, invocation.RootElement.GetProperty("requestId").GetString());
+                Assert.Equal(measured.AwsRequestId, invocation.RootElement.GetProperty("invocationId").GetString());
+            }, response =>
+            {
+                Assert.Equal("impactResponse", response.RootElement.GetProperty("operation").GetString());
+                Assert.Equal(sampleId, response.RootElement.GetProperty("requestId").GetString());
+                Assert.Equal(measured.AwsRequestId, response.RootElement.GetProperty("invocationId").GetString());
+                Assert.Equal(Encoding.UTF8.GetByteCount(impactResult.Body), response.RootElement.GetProperty("responseBytes").GetInt32());
+                Assert.InRange(response.RootElement.GetProperty("cacheBytes").GetInt32(), 1, ImpactBlockCache.DefaultCapacityBytes);
+            });
+        }
+        finally
+        {
+            foreach (var log in logs) log.Dispose();
+        }
     }
 
     [Fact, Trait("Category", "OpenApi")]
@@ -276,7 +308,8 @@ public sealed class AwsSimulationTests
 
     private sealed class TestLogger : ILambdaLogger
     {
+        public List<string> Lines { get; } = [];
         public void Log(string message) { }
-        public void LogLine(string message) { }
+        public void LogLine(string message) => Lines.Add(message);
     }
 }

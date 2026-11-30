@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using RuntimeKnowledge.Impact;
 using RuntimeKnowledge.Impact.Json;
@@ -51,7 +52,7 @@ public static class Candidates
     private static async Task<ImpactLeadPage> FindAsync(IImpactSnapshotReader reader, string query,
         string? exactIri, ImpactLeadSortKey? after, int? pageSize, CancellationToken token)
     {
-        var match = Matcher(query, exactIri);
+        var match = exactIri is null ? new ImpactLeadMatcher(query) : null;
         var order = Comparer<RankedLead>.Create((left, right) =>
         {
             var comparison = left.Key.CompareTo(right.Key);
@@ -59,10 +60,15 @@ public static class Candidates
         });
         var selected = new PriorityQueue<RankedLead, RankedLead>(Comparer<RankedLead>.Create((a, b) => order.Compare(b, a)));
         var sources = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        var evidenceGaps = new SortedDictionary<string, JsonObject>(StringComparer.Ordinal);
+        var pageSources = new HashSet<string>(StringComparer.Ordinal);
+        using var spill = new ImpactSpillBudget();
+        using var evidenceGaps = new ImpactDiagnosticReducer(spill);
         var anyMatches = false;
         await foreach (var row in reader.RowsAsync(new("source"), token))
             sources[row.SourceId] = (await reader.BodyAsync(row, token))!.AsObject();
+        foreach (var source in sources.Keys)
+            if ((await reader.ReadWindowAsync(new("evidence", source, From: EvidenceText.PageRole), null, token)).Rows.Count > 0)
+                pageSources.Add(source);
 
         await ScanAsync("lead-node", "graph");
         await ScanAsync("lead-concept", "concept");
@@ -70,12 +76,16 @@ public static class Candidates
         var next = pageSize is { } size && sorted.Count > size ? sorted[size - 1].Key : null;
         var returned = sorted.Take(pageSize ?? sorted.Count).ToArray();
         var textByOrdinal = new Dictionary<long, string>();
+        var support = new Dictionary<(string Source, string Iri), (bool Supported, string Reason)>();
         foreach (var group in returned.GroupBy(lead => (lead.Key.SourceId, lead.Key.Kind)))
         {
             var kind = group.Key.Kind == "graph" ? "lead-node" : "lead-concept";
             var ordinals = group.Select(lead => lead.Ordinal).ToHashSet();
-            await foreach (var row in reader.RowsAsync(new(kind, group.Key.SourceId,
-                ItemKeys: group.Select(lead => lead.Key.NodeIri).Distinct(StringComparer.Ordinal).ToArray()), token))
+            var iris = group.Select(lead => lead.Key.NodeIri).Distinct(StringComparer.Ordinal).ToArray();
+            if (group.Key.Kind == "graph")
+                foreach (var (iri, result) in await reader.SupportsAsync(group.Key.SourceId, iris, token))
+                    support[(group.Key.SourceId, iri)] = result;
+            await foreach (var row in reader.RowsAsync(new(kind, group.Key.SourceId, ItemKeys: iris), token))
             {
                 if (ordinals.Contains(row.Ordinal))
                     textByOrdinal[row.Ordinal] = Text((await reader.BodyAsync(row, token))!.AsObject());
@@ -86,11 +96,11 @@ public static class Candidates
         {
             var key = lead.Key;
             var (supported, reason) = key.Kind == "graph"
-                ? await reader.SupportAsync(key.SourceId, key.NodeIri, token)
+                ? support[(key.SourceId, key.NodeIri)]
                 : (false, "Catalog concept is not a supported graph node");
             var result = Lead(key.SourceId, key.NodeIri, textByOrdinal[lead.Ordinal], MatchName(key.Rank),
                 (string?)sources[key.SourceId]["commit"], supported, reason, key.Kind);
-            if (key.Kind == "graph" && supported)
+            if (key.Kind == "graph" && supported && pageSources.Contains(key.SourceId))
             {
                 var citations = new SortedSet<string>(StringComparer.Ordinal);
                 await foreach (var row in reader.RowsAsync(new("citation", key.SourceId, key.NodeIri, PageCitationsOnly: true), token))
@@ -126,7 +136,7 @@ public static class Candidates
             }
         }
         foreach (var gap in coverageGaps.OrderBy(EcmaJsonKey, StringComparer.Ordinal)) gaps.Add(gap);
-        foreach (var gap in evidenceGaps.Values) gaps.Add(gap);
+        foreach (var gap in evidenceGaps.Read(token)) gaps.Add(JsonNode.Parse(gap));
         if (!anyMatches)
             gaps.Add(new JsonObject { ["code"] = "unknown-search", ["reason"] = "No matching lead; coverage does not prove no impact" });
         var registry = await reader.FindAsync("registry", null, null, token);
@@ -149,10 +159,12 @@ public static class Candidates
                 foreach (var row in window.Rows)
                 {
                     if (!sources.ContainsKey(row.SourceId)) continue;
-                    var descriptor = (await reader.BodyAsync(row, token))!.AsObject();
-                    if (match(row.ItemKey, Text(descriptor)) is not { } rank) continue;
+                    var rank = match is null ? 0 : row.From is not null
+                        ? await match.RankPartsAsync(TextPartsAsync(reader, rowKind, row, token), token)
+                        : match.Rank(Text((await reader.BodyAsync(row, token))!.AsObject()));
+                    if (rank is null) continue;
                     anyMatches = true;
-                    var key = new ImpactLeadSortKey(rank, row.SourceId, row.ItemKey, leadKind);
+                    var key = new ImpactLeadSortKey(rank.Value, row.SourceId, row.ItemKey, leadKind);
                     if (after is null || key.CompareTo(after) > 0)
                     {
                         var item = new RankedLead(key, row.Ordinal);
@@ -161,7 +173,7 @@ public static class Candidates
                         else
                             selected.EnqueueDequeue(item, item);
                     }
-                    if (leadKind == "graph")
+                    if (leadKind == "graph" && pageSources.Contains(row.SourceId))
                     {
                         if (!matched.TryGetValue(row.SourceId, out var keys)) matched[row.SourceId] = keys = new(StringComparer.Ordinal);
                         keys.Add(row.ItemKey);
@@ -170,15 +182,16 @@ public static class Candidates
                 foreach (var (sourceId, keys) in matched)
                 {
                     // A verified selected-document citation is itself a support role (B1).
-                    var citations = new HashSet<string>(StringComparer.Ordinal);
-                    await foreach (var cite in reader.RowsAsync(new("citation", sourceId,
+                    string? previous = null;
+                    await foreach (var cite in reader.RowsAsync(new("citation", sourceId, Order: ImpactRowOrder.Reverse,
                         ItemKeys: keys.ToArray(), PageCitationsOnly: true), token))
                     {
-                        if (cite.From is not { } iri || !citations.Add(iri)) continue;
+                        if (cite.From is not { } iri || iri == previous) continue;
+                        previous = iri;
                         var evidence = await reader.FindAsync("evidence", sourceId, iri, token, last: true);
                         if ((string?)evidence?["role"] != EvidenceText.PageRole) continue;
                         var described = await EvidenceText.ReadAsync(reader, sourceId, evidence!, false, token);
-                        if (described.Gap is { } gap) evidenceGaps.TryAdd(EcmaJsonKey(gap), gap);
+                        if (described.Gap is { } gap) evidenceGaps.Add(EcmaJsonKey(gap), token);
                     }
                 }
                 cursor = window.Next;
@@ -186,10 +199,17 @@ public static class Candidates
         }
     }
 
+    private static async IAsyncEnumerable<string> TextPartsAsync(IImpactSnapshotReader reader, string rowKind, ImpactRow row,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        await foreach (var part in reader.RowsAsync(new(rowKind + "-text", row.SourceId, row.ItemKey, From: row.From), token))
+            yield return (string)(await reader.BodyAsync(part, token))!;
+    }
+
     private static string Text(JsonObject descriptor)
     {
         var label = (string)descriptor["label"]!;
-        return (string?)descriptor["definition"] is { } definition ? label + " — " + definition : label;
+        return ImpactLeadText.Display(label, (string?)descriptor["definition"]);
     }
 
     private static string EcmaJsonKey(JsonObject item) => EcmaJson.Stringify(item);
@@ -198,15 +218,8 @@ public static class Candidates
     private static Func<string, string, int?> Matcher(string query, string? exactIri)
     {
         if (exactIri is not null) return (iri, _) => iri == exactIri ? 0 : null;
-        if (string.IsNullOrWhiteSpace(query)) throw new ImpactException("query or exact IRI is required");
-        var phrase = EcmaText.ToLower(query.Trim());
-        var tokens = EcmaText.Tokens(phrase).ToHashSet(StringComparer.Ordinal);
-        return (_, text) =>
-        {
-            var lower = EcmaText.ToLower(text);
-            if (lower.Contains(phrase, StringComparison.Ordinal)) return 1;
-            return EcmaText.Tokens(lower).Any(tokens.Contains) ? 2 : null;
-        };
+        var matcher = new ImpactLeadMatcher(query);
+        return (_, text) => matcher.Rank(text);
     }
 
     private static JsonObject Lead(string sourceId, string nodeIri, string text, string matchKind, string? commit,

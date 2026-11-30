@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Amazon.Lambda.APIGatewayEvents;
 using Amazon.Lambda.AspNetCoreServer;
@@ -26,9 +27,41 @@ public sealed class LambdaHosting : APIGatewayHttpApiV2ProxyFunction
         _configure?.Invoke(builder);
     }
 
+    protected override void PostMarshallRequestFeature(IHttpRequestFeature feature,
+        APIGatewayHttpApiV2ProxyRequest request, ILambdaContext context)
+    {
+        if (ImpactQualification.RequestId(feature.Path, feature.Headers) is not { } sampleId) return;
+        context.Logger.LogLine(JsonSerializer.Serialize(new
+        {
+            operation = "impactInvocation",
+            requestId = sampleId,
+            invocationId = context.AwsRequestId,
+            gatewayRequestId = request.RequestContext?.RequestId,
+            instanceId = context.LogStreamName,
+            functionVersion = context.FunctionVersion
+        }, WorkspaceJson.Options));
+    }
+
     protected override void PostMarshallResponseFeature(IHttpResponseFeature responseFeature,
         APIGatewayHttpApiV2ProxyResponse response, ILambdaContext context)
     {
+        if (responseFeature is IItemsFeature measured &&
+            measured.Items.TryGetValue(ImpactQualification.ResponseSample, out var sample) &&
+            sample is ImpactQualification.Sample impact)
+        {
+            context.Logger.LogLine(JsonSerializer.Serialize(new
+            {
+                operation = "impactResponse",
+                impact.RequestId,
+                invocationId = context.AwsRequestId,
+                status = response.StatusCode,
+                responseBytes = Encoding.UTF8.GetByteCount(response.Body ?? ""),
+                impact.Route,
+                impact.SpillBytes,
+                impact.CacheBytes
+            }, WorkspaceJson.Options));
+        }
+
         if (response.StatusCode is < 200 or >= 300 || responseFeature is not IItemsFeature items ||
             !items.Items.TryGetValue(ContributionResponseBudget.CoveredResponse, out var route))
             return;

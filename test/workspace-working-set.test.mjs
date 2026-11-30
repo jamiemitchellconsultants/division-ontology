@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { compareSemanticRuns, runSmoke, validateContributionRun, validateRun } from '../deploy/workspace/verify-working-set.mjs';
+import { compareSemanticRuns, runSmoke, validateContributionRun, validateImpactRun, validateRun } from '../deploy/workspace/verify-working-set.mjs';
 
 test('pins the observed release before checking the protected workspace boundary', async () => {
   const calls = [];
@@ -390,5 +390,122 @@ test('qualifies every contribution family with correlated Lambda envelopes at th
     const record = contributionQualification();
     change(record);
     assert.throws(() => validateContributionRun(record), error);
+  }
+});
+
+function impactQualification() {
+  const reference = 'a'.repeat(64), doubled = 'b'.repeat(64);
+  const result = 'c'.repeat(64);
+  const MiB = 1024 ** 2;
+  const cases = [];
+  const fixtures = new Map();
+  const add = (name, fixture, workload, count, parameters = {}) => {
+    const spec = {
+      id: fixture,
+      digest: fixture === 'reference' ? reference : fixture === 'doubled' ? doubled
+        : createHash('sha256').update(fixture).digest('hex'),
+      nodes: fixture === 'reference' ? 10_000 : 20_000,
+      assertions: fixture === 'reference' ? 50_000 : 100_000,
+      ...parameters
+    };
+    fixtures.set(fixture, spec);
+    for (const concurrency of [1, 4]) {
+      const start = 1_800_000_000_000 + cases.length * 1_000_000;
+      cases.push({
+        name, fixture, workload, concurrency,
+        parameters: workload === 'preview-maximum' ? { traceCount: 5, startsPerTrace: 20, maxDepth: 6, citedPaths: 1 } : undefined,
+        samples: Array.from({ length: count }, (_, index) => {
+          const id = `${name}-${concurrency}-${index}`;
+          const startedAtMs = start + Math.floor(index / concurrency) * 6_000;
+          return {
+            requestId: id, invocationId: id, snapshotId: spec.digest, fixtureDigest: spec.digest,
+            startedAtMs, finishedAtMs: startedAtMs + 5_000,
+            resultDigest: result, status: 200, elapsedMs: workload.startsWith('lead-') ? 2_000 : 5_000,
+            environment: 'aws', release: 'candidate', deployment: 'workspace-impact-qa',
+            memory: { source: 'lambda-report', invocationId: id, instanceId: `${fixture}-${concurrency}-${index % concurrency}`,
+              peakBytes: 800 * MiB, initDurationMs: name.endsWith('/cold-search') ? 100 : undefined },
+            responseBytes: 17, spillBytes: 0, cacheBytes: 0
+          };
+        })
+      });
+    }
+  };
+  for (const fixture of ['reference', 'doubled']) {
+    const count = fixture === 'reference' ? 100 : 4;
+    for (const [name, workload, samples] of [
+      ['cold-search', 'lead-first', 4], ['warm-search', 'lead-first', count], ['later-page', 'lead-next', count],
+      ['depth-four', 'trace-depth-four', count], ['depth-six', 'trace-depth-six', 4], ['cited-preview', 'preview-cited', 4],
+      ['maximum-preview', 'preview-maximum', 4]
+    ]) add(`${fixture}/${name}`, fixture, workload, samples);
+  }
+  for (const edges of [100, 1_000, 10_000])
+    add(`fanout/${edges}`, `fanout-${edges}`, 'trace-depth-six', 4, { eligibleEdges: edges });
+  for (const total of [1, 8, 32])
+    add(`evidence/${total}`, `evidence-${total}`, 'preview-cited', 4, {
+      evidenceBytes: total * MiB, citedBytes: 1024, uncitedBytes: total * MiB - 1024
+    });
+  add('turnover/before', 'doubled', 'lead-first', 4);
+  add('turnover/after', 'replacement', 'lead-first', 4);
+  const record = {
+    id: 'impact-run-1', environment: 'aws', release: 'candidate', transport: 'lambda', simulated: false,
+    deployment: { id: 'workspace-impact-qa', release: 'candidate', gatewayTimeoutMs: 30_000 },
+    relatedRuns: { semantic: 'db-run-1', contributions: 'contribution-run-1' },
+    fixtures: [...fixtures.values()], cases,
+    turnover: {
+      activationId: 'journal-event', activatedAtMs: cases.find(group => group.name === 'turnover/after').samples[0].startedAtMs - 1,
+      environment: 'aws', release: 'candidate', deployment: 'workspace-impact-qa',
+      beforeSnapshot: doubled, afterSnapshot: fixtures.get('replacement').digest
+    }
+  };
+  const baseline = [reference, doubled].map((fixtureDigest, index) => ({
+    fixtureDigest, nodes: index === 0 ? 10_000 : 20_000, assertions: index === 0 ? 50_000 : 100_000,
+    workloads: ['lead-first', 'lead-next', 'trace-depth-four', 'preview-cited'].map(name => ({ case: name, status: 200, resultDigest: result }))
+  }));
+  return { record, baseline };
+}
+
+test('qualifies impact workloads at 800 MiB with correlated cold, warm, and turnover samples', () => {
+  const { record, baseline } = impactQualification();
+  const qualification = validateImpactRun(record, baseline);
+  assert.equal(qualification.environment, 'aws');
+  assert.equal(qualification.peakBytes, 800 * 1024 ** 2);
+  assert.equal(qualification.cases.length, record.cases.length);
+});
+
+test('rejects incomplete, failed, mismatched, simulated, or over-budget impact measurements', async t => {
+  for (const concurrency of [1, 4]) {
+    const sample = record => record.cases.find(group => group.name === 'reference/warm-search' && group.concurrency === concurrency).samples[0];
+    for (const [label, change, error] of [
+      ['extra byte', r => sample(r).memory.peakBytes++, /800 MiB/],
+      ['wrong fixture', r => { sample(r).fixtureDigest = 'e'.repeat(64); }, /fixture/],
+      ['reused request', r => { r.cases[0].samples[1].requestId = r.cases[0].samples[0].requestId; }, /unique/],
+      ['missing fan-out', r => { r.cases = r.cases.filter(g => g.name !== 'fanout/10000'); }, /matrix/],
+      ['missing evidence', r => { r.cases = r.cases.filter(g => g.name !== 'evidence/32'); }, /matrix/],
+      ['failed response', r => { sample(r).status = 503; }, /successful/],
+      ['cold evidence missing', r => { r.cases[0].samples[0].memory.initDurationMs = 0; }, /initialization/],
+      ['warm instance mismatch', r => { sample(r).memory.instanceId = 'unused'; }, /Warm search/],
+      ['turnover missing', r => { delete r.turnover; }, /activation/],
+      ['maximum preview shape', r => { r.cases.find(g => g.name === 'reference/maximum-preview').parameters.traceCount = 1; }, /maximum preview/],
+      ['serial requests reported as four concurrent', r => {
+        r.cases.find(g => g.name === 'doubled/depth-six' && g.concurrency === 4).samples.forEach((s, index) => {
+          s.startedAtMs += index * 10_000;
+          s.finishedAtMs += index * 10_000;
+        });
+      }, /concurrency/],
+      ['simulated', r => { r.simulated = true; }, /deployed Lambda/],
+      ['deployment mismatch', r => { sample(r).deployment = 'another'; }, /deployment/],
+      ['search p95', r => r.cases.find(g => g.name === 'reference/warm-search' && g.concurrency === concurrency)
+        .samples.forEach(s => { s.elapsedMs = 2_001; }), /p95/],
+      ['trace p95', r => r.cases.find(g => g.name === 'reference/depth-four' && g.concurrency === concurrency)
+        .samples.forEach(s => { s.elapsedMs = 5_001; }), /p95/],
+      ['preview timeout', r => { r.cases.find(g => g.name === 'doubled/maximum-preview' && g.concurrency === concurrency)
+        .samples[0].elapsedMs = 30_001; }, /timeout/]
+    ]) {
+      await t.test(`${label} at concurrency ${concurrency}`, () => {
+        const { record, baseline } = impactQualification();
+        change(record);
+        assert.throws(() => validateImpactRun(record, baseline), error);
+      });
+    }
   }
 });

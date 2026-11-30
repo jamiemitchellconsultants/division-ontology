@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verifyReplay } from '../deploy/workspace/verify-replay.mjs';
+import { verifyImpactRelease, verifyReplay } from '../deploy/workspace/verify-replay.mjs';
 
 const live = {
   generation: 'eb3d64e6-b758-488c-80e7-ef988ec510a8',
@@ -14,6 +14,7 @@ function fixture(candidate = rebuilt, active = live) {
     commands.push(args.join(' '));
     if (args[0] === 'describe-current') return JSON.stringify(active);
     if (args[0] === 'replay') return JSON.stringify(candidate);
+    if (args[0] === 'verify-impact-release') return JSON.stringify(active);
     if (args[0] === 'activate-replay') active = candidate;
     return '';
   }
@@ -40,3 +41,27 @@ for (const candidate of [{ ...rebuilt, stateDigest: 'c'.repeat(64) }, { ...rebui
     assert.deepEqual(commands, ['describe-current', 'writes pause', 'describe-current', 'replay --through 5', 'writes resume']);
   });
 }
+
+
+test('impact release backfills and verifies both formats at one journal head before returning a deployment-bound proof', async () => {
+  const { commands, run } = fixture();
+  const options = {
+    deployment: 'fixture-staging', release: 'candidate-image', snapshot: live.snapshotId, drainPath: '/proof/drain.json',
+    drain: {
+      deployment: 'fixture-staging', release: 'candidate-image', previousPublisher: 'prior-image',
+      observationId: 'drain-1', startsDisabled: true, inFlight: 0
+    }
+  };
+  const proof = await verifyImpactRelease(run, options);
+  assert.equal(proof.release, options.release);
+  assert.equal(proof.deployment, options.deployment);
+  assert.equal(proof.replayGeneration, rebuilt.generation);
+  assert.deepEqual(commands, ['repair-models', 'describe-current', 'replay --through 5',
+    `verify-impact-release --generation ${rebuilt.generation} --expect-position 5 --publisher-drain /proof/drain.json`]);
+  for (const drain of [{ ...options.drain, inFlight: 1 }, { ...options.drain, inFlight: undefined },
+    { ...options.drain, deployment: 'different' }]) {
+    const attempt = fixture();
+    await assert.rejects(verifyImpactRelease(attempt.run, { ...options, drain }), /previous publisher/);
+    assert.deepEqual(attempt.commands, []);
+  }
+});

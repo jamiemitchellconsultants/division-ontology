@@ -12,9 +12,11 @@ public sealed class ImpactBlockCache(int capacityBytes = ImpactBlockCache.Defaul
     private readonly LinkedList<Entry> _unused = new();
     private TaskCompletionSource _changed = NewSignal();
     private int _bytes;
+    private int _peakBytes;
 
     public int CapacityBytes { get; } = capacityBytes > 0
         ? capacityBytes : throw new ArgumentOutOfRangeException(nameof(capacityBytes));
+    public int PeakBytes { get { lock (_gate) return _peakBytes; } }
     public int LiveLeaseAndFillBytes { get { lock (_gate) return _bytes; } }
 
     public async ValueTask<IImpactBlockLease> AcquireAsync(ImpactBlockKey key, int expectedBytes,
@@ -22,73 +24,84 @@ public sealed class ImpactBlockCache(int capacityBytes = ImpactBlockCache.Defaul
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(expectedBytes);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(expectedBytes, Math.Min(CapacityBytes, ImpactReaderLimits.BlockBytes));
-        Entry? entry = null;
-        var owner = false;
-        while (entry is null)
+        while (true)
+        {
+            var (entry, owner) = await ReserveAsync(key, expectedBytes, token);
+            try
+            {
+                // The fill borrows the owning request's pinned connection until it exits.
+                if (owner) await FillAsync(entry, fill, token);
+                await entry.Ready.Task.WaitAsync(owner ? CancellationToken.None : token);
+                return new Lease(this, entry);
+            }
+            catch (OperationCanceledException) when (!owner && !token.IsCancellationRequested)
+            {
+                // A surviving waiter can fill from its own pinned connection.
+                Release(entry);
+            }
+            catch
+            {
+                Release(entry);
+                throw;
+            }
+        }
+    }
+
+    private async ValueTask<(Entry Entry, bool Owner)> ReserveAsync(ImpactBlockKey key, int bytes, CancellationToken token)
+    {
+        while (true)
         {
             token.ThrowIfCancellationRequested();
             Task wait;
             lock (_gate)
             {
-                if (_entries.TryGetValue(key, out entry))
+                if (_entries.TryGetValue(key, out var entry))
                 {
-                    if (entry.Bytes != expectedBytes) throw new InvalidDataException("Impact block length changed.");
+                    if (entry.Bytes != bytes) throw new InvalidDataException("Impact block length changed.");
                     if (entry.Unused is { } unused)
                     {
                         _unused.Remove(unused);
                         entry.Unused = null;
                     }
                     entry.Users++;
-                    break;
+                    return (entry, false);
                 }
-                while (expectedBytes > CapacityBytes - _bytes && _unused.First is { } evicted)
+                while (bytes > CapacityBytes - _bytes && _unused.First is { } evicted)
                     Retire(evicted.Value);
-                if (expectedBytes <= CapacityBytes - _bytes)
+                if (bytes <= CapacityBytes - _bytes)
                 {
-                    entry = new Entry(key, expectedBytes);
+                    entry = new Entry(key, bytes);
                     _entries.Add(key, entry);
-                    _bytes += expectedBytes;
-                    owner = true;
-                    break;
+                    _bytes += bytes;
+                    _peakBytes = Math.Max(_bytes, _peakBytes);
+                    return (entry, true);
                 }
                 wait = _changed.Task;
             }
             await wait.WaitAsync(token);
         }
+    }
 
+    private async Task FillAsync(Entry entry, Func<CancellationToken, ValueTask<byte[]>> fill, CancellationToken token)
+    {
         try
         {
-            // The owner awaits the fill even on cancellation because the fill uses its pinned connection.
-            // Joining requests can cancel their own waits without closing that connection.
-            if (owner)
-            {
-                try
-                {
-                    var bytes = await fill(token);
-                    token.ThrowIfCancellationRequested();
-                    if (bytes.Length != expectedBytes) throw new InvalidDataException("Impact block length differs from its descriptor.");
-                    entry.Ready.SetResult(bytes);
-                }
-                catch (Exception error)
-                {
-                    lock (_gate)
-                    {
-                        Retire(entry);
-                        ReleaseBytes(entry);
-                        if (error is OperationCanceledException cancelled)
-                            entry.Ready.SetCanceled(cancelled.CancellationToken);
-                        else
-                            entry.Ready.SetException(error);
-                    }
-                }
-            }
-            await entry.Ready.Task.WaitAsync(owner ? CancellationToken.None : token);
-            return new Lease(this, entry);
+            var bytes = await fill(token);
+            token.ThrowIfCancellationRequested();
+            if (bytes.Length != entry.Bytes) throw new InvalidDataException("Impact block length differs from its descriptor.");
+            entry.Ready.SetResult(bytes);
         }
-        catch
+        catch (Exception error)
         {
-            Release(entry);
-            throw;
+            lock (_gate)
+            {
+                Retire(entry);
+                ReleaseBytes(entry);
+                if (error is OperationCanceledException cancelled)
+                    entry.Ready.SetCanceled(cancelled.CancellationToken);
+                else
+                    entry.Ready.SetException(error);
+            }
         }
     }
 

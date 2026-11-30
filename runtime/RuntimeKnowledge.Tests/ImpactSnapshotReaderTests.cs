@@ -173,6 +173,28 @@ public sealed class ImpactSnapshotReaderTests
     }
 
     [Fact]
+    public async Task AWaitingReaderSurvivesCancellationOfTheRequestThatOwnedTheFill()
+    {
+        var cache = new ImpactBlockCache(1);
+        var key = new ImpactBlockKey(new ImpactSnapshotIdentity(Guid.NewGuid(), "snapshot", 2), "object", 0);
+        using var cancelOwner = new CancellationTokenSource();
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = cache.AcquireAsync(key, 1, async token =>
+        {
+            ready.SetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            return [1];
+        }, cancelOwner.Token).AsTask();
+        await ready.Task;
+        var waiting = cache.AcquireAsync(key, 1, _ => ValueTask.FromResult<byte[]>([2]), None).AsTask();
+        cancelOwner.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        using var block = await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(new byte[] { 2 }, block.Content.ToArray());
+        Assert.Equal(1, cache.LiveLeaseAndFillBytes);
+    }
+
+    [Fact]
     public async Task CancelledLoaderReleasesReservationAndAllowsRetry()
     {
         var cache = new ImpactBlockCache(1);

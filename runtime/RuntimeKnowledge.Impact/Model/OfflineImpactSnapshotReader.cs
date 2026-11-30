@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -117,11 +118,13 @@ internal sealed class OfflineImpactSnapshotReader(ImpactModel model) : IImpactSn
             {
                 source.Commit, source.Status, source.Reason, source.SchemaVersion, source.EvidenceSelectors
             }, Json));
+            long nodeSequence = 0;
             foreach (var node in source.Nodes)
             {
                 var iri = Get(node, "iri");
                 yield return Row("node", id, iri, node);
-                yield return new("lead-node", id, iri, () => JsonSerializer.Serialize(new { label = (string?)node["label"] }, Json));
+                foreach (var lead in LeadRows("lead-node", id, iri, (string)node["label"]!, null, nodeSequence++))
+                    yield return lead;
                 if (node["denotes"]?.GetValue<string>() is { } term)
                     yield return new("term", id, iri, () => "null", term, iri);
                 foreach (var citation in Cite(id, node, iri)) yield return citation;
@@ -140,15 +143,17 @@ internal sealed class OfflineImpactSnapshotReader(ImpactModel model) : IImpactSn
                 foreach (var citation in Cite(id, assertion, from, to == from ? null : to)) yield return citation;
             }
             foreach (var evidence in source.Evidence)
-                yield return Row("evidence", id, Get(evidence, "iri"), evidence);
+                yield return Row("evidence", id, Get(evidence, "iri"), evidence, (string?)evidence["role"]);
             foreach (var coverage in source.Coverage)
                 yield return Row("coverage", id, "", coverage);
         }
+        long conceptSequence = 0;
         foreach (var concept in model.Concepts)
         {
             yield return Row("concept", Get(concept, "source"), Get(concept, "iri"), concept);
-            yield return new("lead-concept", Get(concept, "source"), Get(concept, "iri"), () =>
-                JsonSerializer.Serialize(new { label = (string?)concept["label"], definition = (string?)concept["definition"] }, Json));
+            foreach (var lead in LeadRows("lead-concept", Get(concept, "source"), Get(concept, "iri"), (string)concept["label"]!,
+                (string?)concept["definition"], conceptSequence++))
+                yield return lead;
         }
         foreach (var link in model.ReviewedLinks)
             yield return Row("link", Get(link, "source"), Get(link, "local"), link, Get(link, "local"), Get(link, "shared"));
@@ -186,6 +191,16 @@ internal sealed class OfflineImpactSnapshotReader(ImpactModel model) : IImpactSn
                 return JsonSerializer.Serialize(new { file.Sha256, file.Bytes, description }, Json);
             });
         }
+    }
+
+    private static IEnumerable<Descriptor> LeadRows(string kind, string source, string iri, string label, string? definition, long sequence)
+    {
+        var body = JsonSerializer.Serialize(new { label, definition }, Json);
+        var parts = ImpactLeadText.NeedsParts(body) ? sequence.ToString(CultureInfo.InvariantCulture) : null;
+        yield return new(kind, source, iri, () => body, parts);
+        if (parts is null) yield break;
+        foreach (var part in ImpactLeadText.Parts(label, definition))
+            yield return new(kind + "-text", source, iri, () => JsonSerializer.Serialize(part, Json), parts);
     }
 
     private static IEnumerable<Descriptor> Cite(string id, JsonObject item, string owner, string? other = null)

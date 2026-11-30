@@ -17,6 +17,7 @@ internal sealed class ImpactSpillBudget(long limit = 128L * 1024 * 1024, int buf
         _directory ??= Directory.CreateTempSubdirectory("workspace-impact-read-");
         _bytes += bytes;
         PeakBytes = Math.Max(_bytes, PeakBytes);
+        ImpactReadMeasurement.ObserveSpill(_bytes);
         return Path.Combine(_directory.FullName, Path.GetRandomFileName());
     }
 

@@ -59,6 +59,7 @@ public partial class ApiProgram
         app.UseRouting();
         app.UseAuthentication();
         app.UseAuthorization();
+        app.MeasureImpact();
         app.UseEndpoints(endpoints =>
         {
             endpoints.MapGet("/health", async (Db db, HttpContext context, CancellationToken token) =>

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -107,6 +108,7 @@ internal sealed class ImpactProjectionWriter(IBundleObjects objects)
         int? version = null;
         JsonElement snapshot = default;
         JsonElement master = default;
+        long conceptSequence = 0;
         using var input = File.OpenRead(Path.Combine(spool, inputDigest));
         var reader = new ImpactInputStream(input, token);
         reader.Object(member =>
@@ -130,7 +132,8 @@ internal sealed class ImpactProjectionWriter(IBundleObjects objects)
                             var iri = Required(item, "iri");
                             Append(new("concept", source, iri, item.GetRawText()));
                             var definition = item.TryGetProperty("definition", out var value) ? value.GetString() : null;
-                            Append(new("lead-concept", source, iri, Json(new { label = Required(item, "label"), definition })));
+                            foreach (var lead in LeadRows("lead-concept", source, iri, Required(item, "label"), definition, conceptSequence++))
+                                Append(lead);
                         });
                         else reader.Skip();
                     });
@@ -187,6 +190,7 @@ internal sealed class ImpactProjectionWriter(IBundleObjects objects)
             string? id = null, commit = null;
             var metadata = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
             var sourceRows = Path.Combine(spool, "source-rows.jsonl");
+            long nodeSequence = 0;
             using (var source = new StreamWriter(sourceRows, false, new UTF8Encoding(false)) { NewLine = "\n" })
                 reader.Object(member =>
                 {
@@ -201,10 +205,11 @@ internal sealed class ImpactProjectionWriter(IBundleObjects objects)
                                 switch (name)
                                 {
                                     case "status" or "reason" or "schemaVersion": metadata[name] = reader.Value(); break;
-                                    case "nodes": reader.Array(item => NodeRows(source, item)); break;
+                                    case "nodes": reader.Array(item => NodeRows(source, item, nodeSequence++)); break;
                                     case "assertions": reader.Array(item => AssertionRows(source, item)); break;
                                     case "evidence":
-                                        reader.Array(item => Write(source, new("evidence", "", Required(item, "iri"), item.GetRawText())));
+                                        reader.Array(item => Write(source, new("evidence", "", Required(item, "iri"), item.GetRawText(),
+                                            item.TryGetProperty("role", out var role) ? role.GetString() : null)));
                                         break;
                                     case "coverage":
                                         reader.Array(item => Write(source, new("coverage", "", "", item.GetRawText())));
@@ -260,14 +265,26 @@ internal sealed class ImpactProjectionWriter(IBundleObjects objects)
         }
     }
 
-    private static void NodeRows(StreamWriter rows, JsonElement item)
+    private static void NodeRows(StreamWriter rows, JsonElement item, long sequence)
     {
         var iri = Required(item, "iri");
         Write(rows, new("node", "", iri, item.GetRawText()));
-        Write(rows, new("lead-node", "", iri, Json(new { label = Required(item, "label") })));
+        foreach (var lead in LeadRows("lead-node", "", iri, Required(item, "label"), null, sequence))
+            Write(rows, lead);
         if (item.TryGetProperty("denotes", out var term) && term.GetString() is { } denoted)
             Write(rows, new("term", "", iri, "null", denoted, iri));
         Citations(rows, item, iri, null);
+    }
+
+    private static IEnumerable<ProjectionRow> LeadRows(string kind, string source, string iri, string label, string? definition,
+        long sequence)
+    {
+        var body = Json(new { label, definition });
+        var parts = ImpactLeadText.NeedsParts(body) ? sequence.ToString(CultureInfo.InvariantCulture) : null;
+        yield return new(kind, source, iri, body, parts);
+        if (parts is null) yield break;
+        foreach (var part in ImpactLeadText.Parts(label, definition))
+            yield return new(kind + "-text", source, iri, Json(part), parts);
     }
 
     private static void AssertionRows(StreamWriter rows, JsonElement item)
