@@ -39,6 +39,34 @@ function workspaceBundle(fixture, catalogCommit = fixture.catalogCommit) {
   return packaged(bundle, { ...bundle.manifest, files });
 }
 
+export async function preparePagingImpactFixture(directory, options = {}) {
+  pinGitEnvironment();
+  let prepared;
+  await withPagingFixture(fixture => {
+    let bundle = workspaceBundle(fixture);
+    if (options.pageEvidence) {
+      const files = bundle.manifest.files.filter(file =>
+        file.role !== 'graphEvidence' || file.path !== 'pages/late-page.md');
+      assert.equal(files.length, bundle.manifest.files.length - 1, 'Omit exactly the later page body.');
+      bundle = packaged(bundle, { ...bundle.manifest, files });
+    }
+    writeBundle(bundle, directory);
+    prepared = { directory, id: bundle.id, manifest: bundle.manifest };
+  }, options);
+  return prepared;
+}
+
+export async function prepareCrossingImpactFixture(directory, specialized) {
+  pinGitEnvironment();
+  let prepared;
+  await withMeaningFixture(fixture => {
+    const bundle = workspaceBundle(fixture, specialized ? fixture.specializedCommit : fixture.catalogCommit);
+    writeBundle(bundle, directory);
+    prepared = { directory, id: bundle.id, manifest: bundle.manifest };
+  });
+  return prepared;
+}
+
 export async function prepareImpactFixtures(output, referenceDirectory) {
   pinGitEnvironment();
   const fixtures = {};
@@ -60,7 +88,7 @@ export async function prepareImpactFixtures(output, referenceDirectory) {
     save('unlinked', workspaceBundle(fixture, fixture.unlinkedCommit));
     save('specialized', workspaceBundle(fixture, fixture.specializedCommit));
   });
-  await withPagingFixture(fixture => save('paging', workspaceBundle(fixture)));
+  fixtures.paging = await preparePagingImpactFixture(join(output, 'paging'));
   await withPilotFixture(fixture => save('pilot', workspaceBundle(fixture)));
 
   const manifests = readdirSync(join(referenceDirectory, 'manifests'));
