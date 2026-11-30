@@ -195,6 +195,46 @@ public sealed class ImpactSnapshotReaderTests
     }
 
     [Fact]
+    public async Task AWaitingReaderRetriesAfterTheOwnerFillFailsButSurfacesALengthMismatch()
+    {
+        var cache = new ImpactBlockCache(1);
+        var key = new ImpactBlockKey(new ImpactSnapshotIdentity(Guid.NewGuid(), "snapshot", 2), "object", 0);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fail = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = cache.AcquireAsync(key, 1, async _ =>
+        {
+            ready.SetResult();
+            await fail.Task;
+            throw new IOException("Connection reset.");
+        }, None).AsTask();
+        await ready.Task;
+        var waiting = cache.AcquireAsync(key, 1, _ => ValueTask.FromResult<byte[]>([2]), None).AsTask();
+        fail.SetResult();
+        await Assert.ThrowsAsync<IOException>(() => first);
+        using (var block = await waiting.WaitAsync(TimeSpan.FromSeconds(5)))
+            Assert.Equal(new byte[] { 2 }, block.Content.ToArray());
+        cache.Clear();
+
+        var other = new ImpactBlockKey(key.Identity, "object", 1);
+        ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fail = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wrongLength = cache.AcquireAsync(other, 1, async _ =>
+        {
+            ready.SetResult();
+            await fail.Task;
+            return [1, 2];
+        }, None).AsTask();
+        await ready.Task;
+        var retried = false;
+        var joined = cache.AcquireAsync(other, 1, _ => { retried = true; return ValueTask.FromResult<byte[]>([3]); }, None).AsTask();
+        fail.SetResult();
+        await Assert.ThrowsAsync<InvalidDataException>(() => wrongLength);
+        await Assert.ThrowsAsync<InvalidDataException>(() => joined.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False(retried);
+        Assert.Equal(0, cache.LiveLeaseAndFillBytes);
+    }
+
+    [Fact]
     public async Task CancelledLoaderReleasesReservationAndAllowsRetry()
     {
         var cache = new ImpactBlockCache(1);

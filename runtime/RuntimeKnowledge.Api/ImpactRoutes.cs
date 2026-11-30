@@ -76,14 +76,15 @@ internal static class ImpactRoutes
         };
     }
 
+    private const int CursorVersion = 2;
     private sealed record SearchCursor(string Snapshot, ImpactLeadSortKey Key);
 
     private static string EncodeCursor(string snapshotId, string queryDigest, ImpactLeadSortKey key)
     {
         var body = EcmaJson.Stringify(new JsonObject
         {
-            ["v"] = 1, ["s"] = snapshotId, ["q"] = queryDigest,
-            ["k"] = new JsonArray(key.Rank, key.SourceId, key.NodeIri, key.Kind)
+            ["v"] = CursorVersion, ["s"] = snapshotId, ["q"] = queryDigest,
+            ["k"] = new JsonArray(key.Rank, key.SourceId, key.NodeIri, key.Kind, key.Ordinal)
         });
         return Convert.ToBase64String(Encoding.UTF8.GetBytes(body)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
@@ -97,10 +98,10 @@ internal static class ImpactRoutes
             base64 = base64.PadRight(base64.Length + (4 - base64.Length % 4) % 4, '=');
             var body = JsonNode.Parse(Convert.FromBase64String(base64))!.AsObject();
             var k = body["k"]!.AsArray();
-            if (body["v"]!.GetValue<int>() != 1 || body["q"]!.GetValue<string>() != queryDigest || k.Count != 4)
+            if (body["v"]!.GetValue<int>() != CursorVersion || body["q"]!.GetValue<string>() != queryDigest || k.Count != 5)
                 throw new FormatException();
             return new SearchCursor(body["s"]!.GetValue<string>(), new ImpactLeadSortKey(k[0]!.GetValue<int>(),
-                k[1]!.GetValue<string>(), k[2]!.GetValue<string>(), k[3]!.GetValue<string>()));
+                k[1]!.GetValue<string>(), k[2]!.GetValue<string>(), k[3]!.GetValue<string>(), k[4]!.GetValue<long>()));
         }
         catch (Exception ex) when (ex is FormatException or JsonException or InvalidOperationException or NullReferenceException or ArgumentException)
         {

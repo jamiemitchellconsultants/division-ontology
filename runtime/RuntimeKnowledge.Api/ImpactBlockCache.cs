@@ -34,9 +34,9 @@ public sealed class ImpactBlockCache(int capacityBytes = ImpactBlockCache.Defaul
                 await entry.Ready.Task.WaitAsync(owner ? CancellationToken.None : token);
                 return new Lease(this, entry);
             }
-            catch (OperationCanceledException) when (!owner && !token.IsCancellationRequested)
+            catch (Exception error) when (!owner && !token.IsCancellationRequested && error is not InvalidDataException)
             {
-                // A surviving waiter can fill from its own pinned connection.
+                // A surviving waiter can fill from its own pinned connection; a length mismatch is deterministic.
                 Release(entry);
             }
             catch

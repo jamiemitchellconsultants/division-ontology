@@ -7,7 +7,8 @@ using ImpactModel = RuntimeKnowledge.Impact.Model.ImpactModel;
 
 namespace RuntimeKnowledge.Impact.Engine;
 
-public sealed record ImpactLeadSortKey(int Rank, string SourceId, string NodeIri, string Kind) : IComparable<ImpactLeadSortKey>
+public sealed record ImpactLeadSortKey(int Rank, string SourceId, string NodeIri, string Kind, long Ordinal)
+    : IComparable<ImpactLeadSortKey>
 {
     public int CompareTo(ImpactLeadSortKey? other)
     {
@@ -16,6 +17,7 @@ public sealed record ImpactLeadSortKey(int Rank, string SourceId, string NodeIri
         if (comparison == 0) comparison = string.CompareOrdinal(SourceId, other.SourceId);
         if (comparison == 0) comparison = string.CompareOrdinal(NodeIri, other.NodeIri);
         if (comparison == 0) comparison = string.CompareOrdinal(Kind, other.Kind);
+        if (comparison == 0) comparison = Ordinal.CompareTo(other.Ordinal);
         return comparison;
     }
 }
@@ -25,6 +27,9 @@ public sealed record ImpactLeadPage(JsonObject Result, ImpactLeadSortKey? NextKe
 /// <summary>Port of findCandidates from the Node C4 pilot.</summary>
 public static class Candidates
 {
+    /// <summary>Retained lead bytes per page; a page ends early rather than hold more (B3 allows at most 100).</summary>
+    public const int PageLeadBytes = 4 * 1024 * 1024;
+
     private static IEnumerable<CitedText> PageEvidence(ImpactModel model, SourceModel source, string nodeIri) =>
         source.CitingEvidence(nodeIri)
             .Where(e => e["role"]?.GetValue<string>() == EvidenceText.PageRole)
@@ -53,11 +58,7 @@ public static class Candidates
         string? exactIri, ImpactLeadSortKey? after, int? pageSize, CancellationToken token)
     {
         var match = exactIri is null ? new ImpactLeadMatcher(query) : null;
-        var order = Comparer<RankedLead>.Create((left, right) =>
-        {
-            var comparison = left.Key.CompareTo(right.Key);
-            return comparison == 0 ? left.Ordinal.CompareTo(right.Ordinal) : comparison;
-        });
+        var order = Comparer<RankedLead>.Create((left, right) => left.Key.CompareTo(right.Key));
         var selected = new PriorityQueue<RankedLead, RankedLead>(Comparer<RankedLead>.Create((a, b) => order.Compare(b, a)));
         var sources = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         var pageSources = new HashSet<string>(StringComparer.Ordinal);
@@ -75,7 +76,10 @@ public static class Candidates
         var sorted = selected.UnorderedItems.Select(item => item.Element).Order(order).ToList();
         var next = pageSize is { } size && sorted.Count > size ? sorted[size - 1].Key : null;
         var returned = sorted.Take(pageSize ?? sorted.Count).ToArray();
+        var budget = pageSize is null ? long.MaxValue : PageLeadBytes;
         var textByOrdinal = new Dictionary<long, string>();
+        var textBytes = new Dictionary<long, long>();
+        long retained = 0;
         var support = new Dictionary<(string Source, string Iri), (bool Supported, string Reason)>();
         foreach (var group in returned.GroupBy(lead => (lead.Key.SourceId, lead.Key.Kind)))
         {
@@ -87,18 +91,28 @@ public static class Candidates
                     support[(group.Key.SourceId, iri)] = result;
             await foreach (var row in reader.RowsAsync(new(kind, group.Key.SourceId, ItemKeys: iris), token))
             {
-                if (ordinals.Contains(row.Ordinal))
-                    textByOrdinal[row.Ordinal] = Text((await reader.BodyAsync(row, token))!.AsObject());
+                if (!ordinals.Contains(row.Ordinal)) continue;
+                var text = Text((await reader.BodyAsync(row, token))!.AsObject());
+                var textSize = TextBytes(text);
+                textBytes[row.Ordinal] = textSize;
+                if (retained + textSize > budget) continue;
+                textByOrdinal[row.Ordinal] = text;
+                retained += textSize;
             }
         }
         var leads = new JsonArray();
+        long used = 0;
+        var taken = 0;
         foreach (var lead in returned)
         {
+            if (taken > 0 && used + textBytes[lead.Ordinal] > budget) break;
             var key = lead.Key;
+            if (!textByOrdinal.Remove(lead.Ordinal, out var text))
+                text = await ReadTextAsync(reader, key, lead.Ordinal, token);
             var (supported, reason) = key.Kind == "graph"
                 ? support[(key.SourceId, key.NodeIri)]
                 : (false, "Catalog concept is not a supported graph node");
-            var result = Lead(key.SourceId, key.NodeIri, textByOrdinal[lead.Ordinal], MatchName(key.Rank),
+            var result = Lead(key.SourceId, key.NodeIri, text, MatchName(key.Rank),
                 (string?)sources[key.SourceId]["commit"], supported, reason, key.Kind);
             if (key.Kind == "graph" && supported && pageSources.Contains(key.SourceId))
             {
@@ -115,8 +129,14 @@ public static class Candidates
                 }
                 if (pages.Count > 0) result["pageEvidence"] = pages;
             }
+            var bytes = TextBytes(result.ToJsonString());
+            if (taken > 0 && used + bytes > budget) break;
             leads.Add(result);
+            used += bytes;
+            taken++;
         }
+        textByOrdinal.Clear();
+        if (taken < returned.Length) next = returned[taken - 1].Key;
 
         var gaps = new JsonArray();
         await foreach (var row in reader.RowsAsync(new("registry-gap"), token))
@@ -164,7 +184,7 @@ public static class Candidates
                         : match.Rank(Text((await reader.BodyAsync(row, token))!.AsObject()));
                     if (rank is null) continue;
                     anyMatches = true;
-                    var key = new ImpactLeadSortKey(rank.Value, row.SourceId, row.ItemKey, leadKind);
+                    var key = new ImpactLeadSortKey(rank.Value, row.SourceId, row.ItemKey, leadKind, row.Ordinal);
                     if (after is null || key.CompareTo(after) > 0)
                     {
                         var item = new RankedLead(key, row.Ordinal);
@@ -198,6 +218,18 @@ public static class Candidates
             } while (cursor is not null);
         }
     }
+
+    private static async Task<string> ReadTextAsync(IImpactSnapshotReader reader, ImpactLeadSortKey key, long ordinal,
+        CancellationToken token)
+    {
+        var kind = key.Kind == "graph" ? "lead-node" : "lead-concept";
+        await foreach (var row in reader.RowsAsync(new(kind, key.SourceId, ItemKeys: [key.NodeIri]), token))
+            if (row.Ordinal == ordinal)
+                return Text((await reader.BodyAsync(row, token))!.AsObject());
+        throw new InvalidDataException("A selected impact lead disappeared from its snapshot.");
+    }
+
+    private static long TextBytes(string text) => System.Text.Encoding.UTF8.GetByteCount(text);
 
     private static async IAsyncEnumerable<string> TextPartsAsync(IImpactSnapshotReader reader, string rowKind, ImpactRow row,
         [EnumeratorCancellation] CancellationToken token)

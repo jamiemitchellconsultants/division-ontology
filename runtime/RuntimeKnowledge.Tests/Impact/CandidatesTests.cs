@@ -117,6 +117,61 @@ public sealed class CandidatesTests
     }
 
     [Fact]
+    public async Task LeadsWithEqualKeysStraddlingAPageBoundaryAreEachReturnedOnce()
+    {
+        const string prefix = "https://alpha.example/#tie";
+        var model = TestModels.MakeModel(input =>
+        {
+            var nodes = input["sources"]![0]!["graph"]!["nodes"]!.AsArray();
+            foreach (var suffix in Enumerable.Range(0, 100).Select(i => $"{i:000}").Append("099"))
+                nodes.Add(new JsonObject { ["iri"] = prefix + suffix, ["label"] = "Tied lead label", ["kind"] = "fixture" });
+        });
+        var baseline = Leads(Candidates.Find(model, "tied lead label"));
+        Assert.Equal(101, baseline.Count);
+
+        await using var reader = model.OpenReader();
+        var first = await Candidates.FindPageAsync(reader, "tied lead label", null, null, 100, CancellationToken.None);
+        Assert.Equal(100, Leads(first.Result).Count);
+        Assert.Equal(prefix + "099", first.NextKey!.NodeIri);
+        var second = await Candidates.FindPageAsync(reader, "tied lead label", null, first.NextKey, 100, CancellationToken.None);
+        Assert.Null(second.NextKey);
+        var paged = new JsonArray(Leads(first.Result).Concat(Leads(second.Result)).Select(lead => lead?.DeepClone()).ToArray());
+        Assert.Equal(EcmaJson.Stringify(baseline), EcmaJson.Stringify(paged));
+    }
+
+    [Fact]
+    public async Task APageOfLargeLeadsEndsEarlyAtItsByteBudgetAndResumesInOrder()
+    {
+        const string prefix = "https://alpha.example/#large";
+        var label = "Large lead label " + new string('w', 900 * 1024);
+        var model = TestModels.MakeModel(input =>
+        {
+            var nodes = input["sources"]![0]!["graph"]!["nodes"]!.AsArray();
+            foreach (var suffix in Enumerable.Range(0, 12).Select(i => $"{i:00}"))
+                nodes.Add(new JsonObject { ["iri"] = prefix + suffix, ["label"] = label, ["kind"] = "fixture" });
+        });
+        var baseline = Leads(Candidates.Find(model, "large lead label"));
+        Assert.Equal(12, baseline.Count);
+
+        await using var reader = model.OpenReader();
+        List<JsonNode?> results = [];
+        ImpactLeadSortKey? next = null;
+        var pages = 0;
+        do
+        {
+            var page = await Candidates.FindPageAsync(reader, "large lead label", null, next, 100, CancellationToken.None);
+            var leads = Leads(page.Result);
+            Assert.InRange(leads.Count, 1, 100);
+            Assert.InRange(Encoding.UTF8.GetByteCount(leads.ToJsonString()), 1, Candidates.PageLeadBytes + leads.Count);
+            results.AddRange(leads.Select(lead => lead?.DeepClone()));
+            next = page.NextKey;
+            pages++;
+        } while (next is not null);
+        Assert.True(pages > 1);
+        Assert.Equal(EcmaJson.Stringify(baseline), EcmaJson.Stringify(new JsonArray(results.ToArray())));
+    }
+
+    [Fact]
     public async Task OversizedNonmatchingTextIsScannedInPartsWithoutHydratingTheLargeRow()
     {
         var model = TestModels.MakeModel(input =>
