@@ -34,7 +34,9 @@ public partial class ApiProgram
         services.AddSingleton<Db>();
         services.AddSingleton<GraphQueries>();
         services.AddSingleton<ContributionStore>();
-        services.AddSingleton<ImpactModelCache>();
+        services.AddSingleton<ImpactBlockCache>();
+        services.AddSingleton<IImpactBlockLeaseProvider>(provider => provider.GetRequiredService<ImpactBlockCache>());
+        services.AddSingleton<ImpactSnapshotReader>();
         services.AddSingleton<AssessmentStore>(provider => new AssessmentStore(provider.GetRequiredService<Db>()));
         services.AddSingleton<IEmbeddingProvider>(provider =>
         {
@@ -57,6 +59,7 @@ public partial class ApiProgram
         app.UseRouting();
         app.UseAuthentication();
         app.UseAuthorization();
+        app.MeasureImpact();
         app.UseEndpoints(endpoints =>
         {
             endpoints.MapGet("/health", async (Db db, HttpContext context, CancellationToken token) =>

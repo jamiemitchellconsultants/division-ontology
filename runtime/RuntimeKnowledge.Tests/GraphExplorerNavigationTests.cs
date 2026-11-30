@@ -341,7 +341,7 @@ public sealed class GraphExplorerNavigationTests
             label is null ? [TraversalEntityFor(focus)] : [TraversalEntityFor(Ecommerce), TraversalEntityFor(Warehouse)], cursor);
     }
 
-    private static TraversalEntity TraversalEntityFor(PublishedKey key) => new(key, "Order", ProvenanceFor(key), true, []);
+    private static TraversalEntity TraversalEntityFor(PublishedKey key) => new(key, "Order", ProvenanceFor(key), true, ContributionPage.Empty);
     private static PublishedEntity EntityFor(PublishedKey key) => new(key, "Order", null, [], ProvenanceFor(key));
     private static Provenance ProvenanceFor(PublishedKey key) => new(key, "commit", "snapshot", null, []);
     internal static HttpResponseMessage Json(object result, HttpStatusCode status = HttpStatusCode.OK) =>
@@ -370,7 +370,7 @@ public sealed class GraphExplorerNavigationTests
                     ], false));
                 case "/api/entities/detail":
                     var entity = (await request.Content!.ReadFromJsonAsync<EntityDetailRequest>(WorkspaceJson.Options, token))!.Key;
-                    return Json(new EntityDetail(DetailSnapshot, EntityFor(entity), EntityAvailable || entity.Kind == "relationshipType", []));
+                    return Json(new EntityDetail(DetailSnapshot, EntityFor(entity), EntityAvailable || entity.Kind == "relationshipType", ContributionPage.Empty));
                 case "/api/relationships/detail":
                     var relation = (await request.Content!.ReadFromJsonAsync<RelationshipDetailRequest>(WorkspaceJson.Options, token))!;
                     return Json(new RelationshipDetail("snapshot", new TraversalStep(relation.Key, relation.RuntimeId,

@@ -15,6 +15,18 @@ public sealed class ViewsTests
     private static readonly (string, string) AlphaContainer = ("fixture/Alpha", "https://alpha.example/#container");
     private static readonly (string, string) AlphaComponent = ("fixture/Alpha", "https://alpha.example/#component");
 
+    [Theory]
+    [InlineData("https://alpha.example/#system")]
+    [InlineData("https://alpha.example/#no-mapping")]
+    public async Task ReaderProjectionMatchesCompatibilityView(string iri)
+    {
+        var model = TestModels.MakeModel();
+        await using var reader = model.OpenReader();
+        var focus = ("fixture/Alpha", iri);
+        var current = await Views.ProjectAsync(reader, focus, "context", null, CancellationToken.None);
+        Assert.True(JsonNode.DeepEquals(Views.Project(model, focus, "context"), current));
+    }
+
     [Fact]
     public void An_unmapped_focus_is_refused_with_no_c4_mapping()          // B5
     {

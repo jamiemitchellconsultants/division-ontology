@@ -298,10 +298,10 @@ public sealed class GraphExplorerContributionTests
                     return Json(new TraversalResult("snapshot",
                         EdgeRemoved || EdgeOffFirstPage || (HideEdgeAfterWrite && Writes.Any(write => write.Body is CreateRelationship))
                             ? [] : [new([EdgeStep])], [], false,
-                        [new(Commerce, "Order", Origin(Commerce), true, []), new(Warehouse, "Order", Origin(Warehouse), true, [])]));
+                        [new(Commerce, "Order", Origin(Commerce), true, ContributionPage.Empty), new(Warehouse, "Order", Origin(Warehouse), true, ContributionPage.Empty)]));
                 case "/api/entities/detail":
                     var key = (await Read<EntityDetailRequest>()).Key;
-                    return Json(new EntityDetail("snapshot", EntityFor(key), true, key == Commerce ? [note] : []));
+                    return Json(new EntityDetail("snapshot", EntityFor(key), true, ContributionPage.FromRecords(key == Commerce ? [note] : [])));
                 case "/api/relationships/detail":
                     var relationship = await Read<RelationshipDetailRequest>();
                     RelationshipReads.Enqueue(relationship);

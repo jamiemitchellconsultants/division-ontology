@@ -7,7 +7,7 @@ using ImpactModel = RuntimeKnowledge.Impact.Model.ImpactModel;
 namespace RuntimeKnowledge.Impact.Engine;
 
 /// <summary>Port of readImpactPaths from the Node C4 pilot, extended with the relationship master list (B6–B10).</summary>
-public static class Paths
+public static partial class Paths
 {
     private sealed class Walk
     {
@@ -373,18 +373,21 @@ public static class Paths
             }
 
         var target = new JsonObject { ["sourceId"] = source.Id, ["nodeIri"] = targetIri };
-        return (target, new JsonObject
+        return (target, AssertionStep(source.Id, source.Commit, assertion, direction, evidenceNodes));
+    }
+
+    private static JsonObject AssertionStep(string sourceId, string commit, JsonObject assertion, string direction,
+        JsonArray evidenceNodes) => new()
         {
             ["type"] = "assertion",
-            ["subject"] = new JsonObject { ["sourceId"] = source.Id, ["nodeIri"] = assertion["subject"]!.GetValue<string>() },
-            ["object"] = new JsonObject { ["sourceId"] = source.Id, ["nodeIri"] = assertion["object"]!.GetValue<string>() },
+            ["subject"] = new JsonObject { ["sourceId"] = sourceId, ["nodeIri"] = assertion["subject"]!.GetValue<string>() },
+            ["object"] = new JsonObject { ["sourceId"] = sourceId, ["nodeIri"] = assertion["object"]!.GetValue<string>() },
             ["direction"] = direction,
             ["assertionIri"] = assertion["iri"]!.GetValue<string>(),
             ["relationship"] = assertion["relationship"]!.GetValue<string>(),
             ["basis"] = assertion["basis"]!.GetValue<string>(),
             ["evidenceIris"] = new JsonArray(assertion["evidenceIris"]!.AsArray().Select(e => e!.DeepClone()!).ToArray()),
             ["evidence"] = evidenceNodes,
-            ["commit"] = source.Commit
-        });
-    }
+            ["commit"] = commit
+        };
 }

@@ -1,17 +1,30 @@
 using System.Data;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 using Npgsql;
 using RuntimeKnowledge.Contracts;
 using static RuntimeKnowledge.Store.WorkspaceSql;
 
 namespace RuntimeKnowledge.Store;
 
-public sealed record RebuildReport(Guid Generation, long ThroughPosition, string SnapshotId, string StateDigest);
+public sealed record OldPublisherDrain([property: JsonRequired] bool StartsDisabled, [property: JsonRequired] int InFlight,
+    [property: JsonRequired] DateTimeOffset ObservedAt)
+{
+    public static readonly TimeSpan MaximumAge = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(1);
+}
+
+public sealed record ReplayImpactDigest(string SnapshotId, string? LegacyDigest, string? IndexedDigest);
+public sealed record RebuildReport(Guid Generation, long ThroughPosition, string SnapshotId, string StateDigest)
+{
+    public IReadOnlyList<ReplayImpactDigest> ImpactDigests { get; init; } = Array.Empty<ReplayImpactDigest>();
+}
 
 public sealed class ReplayStore(Db db, IBundleObjects objects)
 {
     private readonly BundleReader _reader = new(objects);
+    private readonly ImpactProjectionWriter _impact = new(objects);
 
     public async Task<RebuildReport> DescribeCurrentAsync(CancellationToken token)
     {
@@ -21,7 +34,69 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
         var head = (long)(await ScalarAsync(tx, "SELECT position FROM workspace_journal.head WHERE singleton", token)
             ?? throw new InvalidOperationException("Journal head is missing."));
         return new RebuildReport(state.Generation, head, state.RequireSnapshot(),
-            await DigestAsync(tx, state, head, token));
+            await DigestAsync(tx, state, head, token))
+        {
+            ImpactDigests = await ReadImpactDigestsAsync(tx, state.Generation, head, token)
+        };
+    }
+
+    /// <summary>Checks the snapshot formats after the deployment stops and drains the old publisher revision.</summary>
+    public async Task<RebuildReport> VerifyImpactReleaseAsync(Guid replayGeneration, long expectedHead,
+        OldPublisherDrain drain, CancellationToken token, TimeProvider? clock = null)
+    {
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
+        if (!drain.StartsDisabled || drain.InFlight != 0)
+            throw new WorkspaceException("impactPublisherNotDrained", "Disable new starts and drain the previous publisher version.");
+        if (drain.ObservedAt > now + OldPublisherDrain.ClockSkew || now - drain.ObservedAt > OldPublisherDrain.MaximumAge)
+            throw new WorkspaceException("impactPublisherNotDrained", "Observe the publisher drain again; the observation is not current.");
+
+        await using var connection = await db.OpenAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        var live = await ReadStateAsync(tx, token);
+        var head = (long)(await ScalarAsync(tx, "SELECT position FROM workspace_journal.head WHERE singleton", token)
+            ?? throw new InvalidOperationException("Journal head is missing."));
+        if (head != expectedHead)
+            throw new WorkspaceException("rebuildStale", "The journal advanced. Rebuild through the current position.");
+        // A session we cannot inspect has a null state and counts as active.
+        if ((long)(await ScalarAsync(tx, """
+            SELECT count(*) FROM pg_stat_activity a JOIN pg_roles r ON r.oid = a.usesysid
+            WHERE a.pid <> pg_backend_pid() AND a.datname = current_database() AND NOT r.rolsuper
+              AND pg_has_role(a.usesysid, 'workspace_publisher', 'MEMBER') AND a.state IS DISTINCT FROM 'idle'
+            """, token))! > 0)
+            throw new WorkspaceException("impactPublisherNotDrained", "A publisher database session is still active; drain it and verify again.");
+
+        var missing = (string?)await ScalarAsync(tx, """
+            SELECT s.snapshot_id
+            FROM workspace_projection.snapshots s
+            LEFT JOIN workspace_projection.impact_models m USING (generation, snapshot_id)
+            LEFT JOIN workspace_projection.impact_projection_ready p
+              ON p.generation = s.generation AND p.snapshot_id = s.snapshot_id AND p.format = $4
+            WHERE s.generation = $1
+              AND EXISTS (SELECT FROM jsonb_array_elements(s.manifest->'files') f WHERE f->>'role' = 'impactInput')
+              AND (s.index_requested OR s.snapshot_id = $2 OR EXISTS (
+                  SELECT FROM workspace_journal.events e
+                  WHERE e.event_type = 'snapshotActivated' AND e.snapshot_id = s.snapshot_id AND e.position <= $3))
+              AND (m.package_sha256 IS NULL OR p.projection_digest IS NULL)
+            ORDER BY s.snapshot_id LIMIT 1
+            """, token, live.Generation, live.RequireSnapshot(), head, ImpactProjectionWriter.Format);
+        if (missing is not null)
+            throw new WorkspaceException("impactReleaseNotReady", $"Publish both impact formats for snapshot {missing}.");
+
+        var expectedDigest = (string?)await ScalarAsync(tx, """
+            SELECT state_digest FROM workspace_projection.rebuilds
+            WHERE generation = $1 AND through_position = $2 AND snapshot_id = $3
+            """, token, replayGeneration, head, live.RequireSnapshot());
+        if (expectedDigest is null || replayGeneration == live.Generation)
+            throw new WorkspaceException("rebuildStale", "Verify against an independent rebuild at the same journal position.");
+
+        var actualDigest = await DigestAsync(tx, live, head, token);
+        var liveImpact = await ReadImpactDigestsAsync(tx, live.Generation, head, token);
+        var rebuiltImpact = await ReadImpactDigestsAsync(tx, replayGeneration, head, token);
+        if (actualDigest != expectedDigest || !liveImpact.SequenceEqual(rebuiltImpact) ||
+            rebuiltImpact.Any(item => item.LegacyDigest is null || item.IndexedDigest is null))
+            throw new WorkspaceException("rebuildMismatch", "The impact formats and projection digest must match the same journal position.");
+
+        return new RebuildReport(live.Generation, head, live.RequireSnapshot(), actualDigest) { ImpactDigests = liveImpact };
     }
 
     public async Task<RebuildReport> RebuildAsync(long throughPosition, CancellationToken token)
@@ -50,6 +125,12 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
                 {
                     var bundle = await _reader.ReadAsync(entry.SnapshotId, token);
                     await SnapshotStore.StageProjectionAsync(tx, candidate, bundle, token);
+                    if (ImpactModels.HasImpactInput(bundle))
+                    {
+                        await using var indexed = await _impact.PrepareAsync(entry.SnapshotId, token);
+                        await _impact.PublishAsync(tx, candidate.Generation,
+                            indexed ?? throw InvalidJournal("Impact input disappeared from a verified bundle."), token);
+                    }
                 }
                 candidate = candidate with { SnapshotId = entry.SnapshotId, ActivationPosition = entry.Position };
                 continue;
@@ -86,8 +167,12 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
                 (generation, graph_name, through_position, snapshot_id, activation_position, state_digest)
             VALUES ($1, $2, $3, $4, $5, $6)
             """, token, generation, graphName, throughPosition, snapshot, candidate.ActivationPosition, digest);
+        var report = new RebuildReport(generation, throughPosition, snapshot, digest)
+        {
+            ImpactDigests = await ReadImpactDigestsAsync(tx, generation, throughPosition, token)
+        };
         await tx.CommitAsync(token);
-        return new RebuildReport(generation, throughPosition, snapshot, digest);
+        return report;
     }
 
     public async Task SetWritesPausedAsync(bool paused, CancellationToken token)
@@ -127,6 +212,13 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
         if (await DigestAsync(tx, rebuilt, head, token) != expectedDigest ||
             await DigestAsync(tx, live, head, token) != expectedDigest)
             throw new WorkspaceException("rebuildMismatch", "The rebuilt and live projection checksums differ.");
+        if (!await ContributionReadStore.IsReadyAsync(tx, rebuilt.Generation, token))
+            throw new WorkspaceException("rebuildMismatch", "The rebuilt contribution read projections do not match their revisions.");
+        var liveImpact = await ReadImpactDigestsAsync(tx, live.Generation, head, token);
+        var rebuiltImpact = await ReadImpactDigestsAsync(tx, rebuilt.Generation, head, token);
+        if (!liveImpact.SequenceEqual(rebuiltImpact) ||
+            rebuiltImpact.Any(digest => digest.LegacyDigest is null || digest.IndexedDigest is null))
+            throw new WorkspaceException("rebuildMismatch", "Both impact formats must match for every activated snapshot.");
 
         await ExecuteAsync(tx, """
             UPDATE workspace_projection.state
@@ -134,6 +226,29 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
              WHERE singleton
             """, token, generation, rebuilt.GraphName, rebuilt.SnapshotId, rebuilt.ActivationPosition);
         await tx.CommitAsync(token);
+    }
+
+    private static async Task<IReadOnlyList<ReplayImpactDigest>> ReadImpactDigestsAsync(NpgsqlTransaction tx,
+        Guid generation, long head, CancellationToken token)
+    {
+        await using var command = Command(tx, """
+            SELECT s.snapshot_id, m.package_sha256, p.projection_digest
+            FROM workspace_projection.snapshots s
+            LEFT JOIN workspace_projection.impact_models m USING (generation, snapshot_id)
+            LEFT JOIN workspace_projection.impact_projection_ready p
+              ON p.generation = s.generation AND p.snapshot_id = s.snapshot_id AND p.format = $3
+            WHERE s.generation = $1
+              AND EXISTS (SELECT FROM jsonb_array_elements(s.manifest->'files') f WHERE f->>'role' = 'impactInput')
+              AND EXISTS (SELECT FROM workspace_journal.events e
+                          WHERE e.event_type = 'snapshotActivated' AND e.snapshot_id = s.snapshot_id AND e.position <= $2)
+            ORDER BY s.snapshot_id
+            """, generation, head, ImpactProjectionWriter.Format);
+        await using var rows = await command.ExecuteReaderAsync(token);
+        var digests = new List<ReplayImpactDigest>();
+        while (await rows.ReadAsync(token))
+            digests.Add(new ReplayImpactDigest(rows.GetString(0),
+                rows.IsDBNull(1) ? null : rows.GetString(1), rows.IsDBNull(2) ? null : rows.GetString(2)));
+        return digests.Count == 0 ? Array.Empty<ReplayImpactDigest>() : digests;
     }
 
     private static async Task<IReadOnlyList<ReplayEntry>> ReadPrefixAsync(NpgsqlTransaction tx, long through,
@@ -224,6 +339,14 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
                 SELECT FROM workspace_journal.events e
                  WHERE e.event_type = 'snapshotActivated' AND e.snapshot_id = m.snapshot_id AND e.position <= $2)
               ORDER BY m.snapshot_id
+            """, state.Generation, position);
+        await AddRowsAsync("""
+            SELECT concat_ws(' ', p.snapshot_id, p.format, p.projection_digest)
+            FROM workspace_projection.impact_projection_ready p
+            WHERE p.generation = $1 AND EXISTS (
+              SELECT FROM workspace_journal.events e
+              WHERE e.event_type = 'snapshotActivated' AND e.snapshot_id = p.snapshot_id AND e.position <= $2)
+            ORDER BY p.snapshot_id, p.format
             """, state.Generation, position);
         await AddRowsAsync("""
             SELECT concat_ws(' ', assessment_id, version, snapshot_id,

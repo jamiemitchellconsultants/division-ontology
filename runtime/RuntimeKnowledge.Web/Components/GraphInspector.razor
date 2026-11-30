@@ -31,19 +31,18 @@
             <button type="button" @onclick="() => OnFollow.InvokeAsync(item.Entity.Key)">Follow</button>
         }
         <h4>Annotations</h4>
-        @foreach (var note in item.Annotations)
-        {
+        <ContributionCollectionView Target="item.Entity.Key" Kind="annotations" Page="item.AnnotationPage"
+            EmptyText="No workspace annotations." Context="note">
             <article @key="note.Id">
                 <ContributionRecord Record="note" />
                 <a href="@($"history/{note.Id:D}")">Annotation history</a>
                 @if (CanEditFocus && !note.Removed)
                 {
-                    <button type="button" data-graph-editor="edit-note" @onclick='() => BeginEditor(new("edit-note", note.Id))'>Edit note</button>
-                    <button type="button" data-graph-editor="remove-note" @onclick='() => BeginEditor(new("remove-note", note.Id))'>Remove note</button>
+                    <button type="button" data-graph-editor="edit-note" @onclick='() => BeginEditor(new("edit-note", note.Id), note)'>Edit note</button>
+                    <button type="button" data-graph-editor="remove-note" @onclick='() => BeginEditor(new("remove-note", note.Id), note)'>Remove note</button>
                 }
             </article>
-        }
-        @if (item.Annotations.Count == 0) { <p>No workspace annotations.</p> }
+        </ContributionCollectionView>
         @if (CanEditFocus)
         {
             <div class="actions">
@@ -83,12 +82,14 @@
                 </div>
             }
         }
-        @foreach (var record in step.CodifyingContributions ?? [])
+        @if (step.Key is { } owner && step.CodificationPage is { } page)
         {
-            <article @key="record.Id">
-                <ContributionRecord Record="record" />
-                <a href="@($"history/{record.Id:D}")">Relationship history</a>
-            </article>
+            <ContributionCollectionView Target="owner" Kind="codifications" Page="page" Context="codifyingRecord">
+                <article @key="codifyingRecord.Id">
+                    <ContributionRecord Record="codifyingRecord" />
+                    <a href="@($"history/{codifyingRecord.Id:D}")">Relationship history</a>
+                </article>
+            </ContributionCollectionView>
         }
     }
     @if (CanManage && editor is { } activeEditor)
@@ -241,9 +242,12 @@
         return record is not null;
     }
 
-    private async Task BeginEditor(GraphEditorRequest action)
+    private async Task BeginEditor(GraphEditorRequest action, RuntimeContribution? selectedNote = null)
     {
-        if (!CanOpenEditor(action, out var record)) return;
+        var record = selectedNote;
+        if (record is null && !CanOpenEditor(action, out record)) return;
+        if (selectedNote is not null && (!CanEditFocus || selectedNote.Removed ||
+            selectedNote.Id != action.ContributionId || selectedNote.Annotation?.Target != entity?.Entity.Key)) return;
         CloseEditor();
         var revision = editorRevision;
         editor = action;

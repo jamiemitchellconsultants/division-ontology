@@ -108,6 +108,42 @@ public sealed class ImpactModelStorageTests
     }
 
     [Fact]
+    public async Task A_repair_waits_for_the_journal_head_and_skips_a_generation_paused_while_it_waited()
+    {
+        await using var scenario = await Scenario.OpenAsync();
+        var id = scenario.Bundles.AddCorpusBundle("confluence");
+        await scenario.Store.StageAsync(id, CancellationToken.None);
+        await scenario.Store.ActivateAsync(id, CancellationToken.None);
+        await DropModelAsync(scenario, id);
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var holder = await scenario.Db.OpenAsync(deadline.Token);
+        await using (var pause = await holder.BeginTransactionAsync(deadline.Token))
+        {
+            await LockHeadAsync(pause, deadline.Token);
+            await ExecuteAsync(pause, "UPDATE workspace_projection.state SET writes_paused = true WHERE singleton", deadline.Token);
+            var repair = scenario.Store.RepairModelsAsync(deadline.Token);
+            await using var check = await scenario.Db.OpenAsync(deadline.Token);
+            await using var waiting = new Npgsql.NpgsqlCommand("""
+                SELECT EXISTS (SELECT FROM pg_stat_activity
+                               WHERE datname = current_database() AND wait_event_type = 'Lock')
+                """, check);
+            while (await waiting.ExecuteScalarAsync(deadline.Token) is not true)
+            {
+                Assert.False(repair.IsCompleted, "The repair published without waiting for the journal head.");
+                await Task.Delay(10, deadline.Token);
+            }
+            await pause.CommitAsync(deadline.Token);
+            Assert.Equal(0, await repair);
+        }
+        Assert.Null(await ModelDigestAsync(scenario, id));
+
+        await new ReplayStore(scenario.Db, scenario.Bundles).SetWritesPausedAsync(false, CancellationToken.None);
+        Assert.Equal(1, await scenario.Store.RepairModelsAsync(CancellationToken.None));
+        Assert.NotNull(await ModelDigestAsync(scenario, id));
+    }
+
+    [Fact]
     public async Task A_bundle_without_impact_input_stores_no_model()
     {
         await using var scenario = await Scenario.OpenAsync();

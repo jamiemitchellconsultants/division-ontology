@@ -229,7 +229,7 @@ public sealed class TraversalPaginationAcceptanceTests
     }
 
     [Fact, Trait("Behaviour", "B5")]
-    public async Task B05_FirstPageKeepsTodaysShapeAndAddsOnlyNextCursor()
+    public async Task B05_FirstPageKeepsPathOrderAndGraphCursorWithContributionPages()
     {
         await using (var busy = await Harness.OpenAsync("busy"))
         {
@@ -238,7 +238,7 @@ public sealed class TraversalPaginationAcceptanceTests
             Assert.Equal(PublishedEdges(100), page.Body!.Paths.Select(Signature));
             Assert.True(page.Body.Truncated);
             Assert.False(string.IsNullOrWhiteSpace(page.Body.NextCursor));
-            Assert.Equal(["entities", "gaps", "nextCursor", "paths", "snapshotId", "truncated"],
+            Assert.Equal(["codifications", "entities", "gaps", "nextCursor", "paths", "snapshotId", "truncated"],
                 page.Raw.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         }
 
@@ -258,7 +258,7 @@ public sealed class TraversalPaginationAcceptanceTests
             var page = await small.PostAsync(new TraversalRequest(small.Scenario.Hub, MaxDepth: 1));
             Assert.Equal(99, page.Body!.Paths.Count);
             Assert.False(page.Body.Truncated);
-            Assert.Equal(["entities", "gaps", "paths", "snapshotId", "truncated"],
+            Assert.Equal(["codifications", "entities", "gaps", "paths", "snapshotId", "truncated"],
                 page.Raw.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         }
     }

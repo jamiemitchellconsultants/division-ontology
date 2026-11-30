@@ -20,12 +20,14 @@
 {
     <ContributionRecord Record="contribution" />
 }
-@foreach (var runtime in Step.CodifyingContributions ?? [])
+@if (Step.Key is { } owner && Step.CodificationPage is { } page)
 {
-    <section aria-label="Associated runtime contribution">
-        <a href="@($"relationship/runtime/{runtime.Id:D}")">Open associated runtime relationship</a>
-        <ContributionRecord Record="runtime" />
-    </section>
+    <ContributionCollectionView Target="owner" Kind="codifications" Page="page" Context="runtime">
+        <section aria-label="Associated runtime contribution">
+            <a href="@($"relationship/runtime/{runtime.Id:D}")">Open associated runtime relationship</a>
+            <ContributionRecord Record="runtime" />
+        </section>
+    </ContributionCollectionView>
 }
 
 @code {

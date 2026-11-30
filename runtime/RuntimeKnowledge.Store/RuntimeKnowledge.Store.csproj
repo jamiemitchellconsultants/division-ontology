@@ -13,5 +13,6 @@
     <ProjectReference Include="../RuntimeKnowledge.Contracts/RuntimeKnowledge.Contracts.csproj" />
     <ProjectReference Include="../RuntimeKnowledge.Impact/RuntimeKnowledge.Impact.csproj" />
     <InternalsVisibleTo Include="RuntimeKnowledge.Tests" />
+    <InternalsVisibleTo Include="RuntimeKnowledge.Api" />
   </ItemGroup>
 </Project>

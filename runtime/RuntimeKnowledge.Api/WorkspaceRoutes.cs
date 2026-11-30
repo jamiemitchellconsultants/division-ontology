@@ -28,22 +28,24 @@ internal static class WorkspaceRoutes
             })
             .WithSummary("List published entities, relationship types and relationships").WithTags(Reading)
             .ProducesWorkspaceErrors("invalidLimit", "invalidCursor", "staleCursor", "snapshotUnavailable");
-        api.MapPost("/entities/detail", async (EntityDetailRequest request, GraphQueries graph, HttpContext context, CancellationToken token) =>
-            {
-                var detail = await graph.EntityDetailAsync(request.Key, token);
-                WorkspaceLinks.Append(context, WorkspaceLinks.EntityDetail);
-                return detail;
-            })
-            .WithSummary("Get one published entity with its annotations").WithTags(Reading)
-            .ProducesWorkspaceErrors("entityNotFound", "snapshotUnavailable");
-        api.MapPost("/relationships/detail", async (RelationshipDetailRequest request, GraphQueries graph, HttpContext context, CancellationToken token) =>
-            {
-                var detail = await graph.RelationshipDetailAsync(request, token);
-                WorkspaceLinks.Append(context, WorkspaceLinks.RelationshipDetail);
-                return detail;
-            })
+        api.MapPost("/entities/detail", ContributionReadRoutes.EntityAsync)
+            .WithSummary("Get one published entity and the first page of its annotations").WithTags(Reading)
+            .Produces<EntityDetail>()
+            .ProducesWorkspaceErrors("entityNotFound", "snapshotUnavailable", "responseBudgetExceeded");
+        api.MapPost("/relationships/detail", ContributionReadRoutes.RelationshipAsync)
             .WithSummary("Get one published or runtime relationship").WithTags(Reading)
-            .ProducesWorkspaceErrors("invalidRelationship", "relationshipNotFound", "snapshotUnavailable");
+            .Produces<RelationshipDetail>()
+            .ProducesWorkspaceErrors("invalidRelationship", "relationshipNotFound", "snapshotUnavailable", "responseBudgetExceeded");
+        api.MapPost("/contributions/read/collection", ContributionReadRoutes.CollectionAsync)
+            .WithSummary("Continue an annotation or codification collection").WithTags(Reading)
+            .Produces<ContributionPage>()
+            .ProducesWorkspaceErrors("invalidCursor", "staleCursor", "snapshotUnavailable", "responseBudgetExceeded")
+            .WithMetadata(new RequestExample(OpenApiExamples.ContributionCollection));
+        api.MapPost("/contributions/read/record", ContributionReadRoutes.RecordAsync)
+            .WithSummary("Open or resume one protected contribution revision").WithTags(Reading)
+            .Produces<ContributionRecordPart>()
+            .ProducesWorkspaceErrors("invalidCursor", "staleCursor", "snapshotUnavailable", "responseBudgetExceeded")
+            .WithMetadata(new RequestExamples([("open", OpenApiExamples.ContributionRecordOpen), ("resume", OpenApiExamples.ContributionRecordResume)]));
         api.MapPost("/search", async (SearchRequest request, SearchStore search, HttpContext context, CancellationToken token) =>
             {
                 var result = await search.SearchAsync(request.Query, request.Limit, token);
@@ -53,15 +55,10 @@ internal static class WorkspaceRoutes
             .WithSummary("Search published entities and annotations by meaning").WithTags(Reading)
             .ProducesWorkspaceErrors("invalidSearch", "searchUnavailable", "snapshotUnavailable")
             .WithMetadata(new RequestExample(OpenApiExamples.Search));
-        api.MapPost("/traverse", async (TraversalRequest request, GraphQueries graph, HttpContext context, CancellationToken token) =>
-            {
-                var result = await graph.TraverseAsync(request, token);
-                WorkspaceLinks.Append(context, WorkspaceLinks.Traverse);
-                if (result.NextCursor is not null) WorkspaceLinks.Append(context, WorkspaceLinks.TraverseNext);
-                return result;
-            })
+        api.MapPost("/traverse", ContributionReadRoutes.TraverseAsync)
             .WithSummary("Traverse relationships from a published entity").WithTags(Reading)
-            .ProducesWorkspaceErrors("invalidTraversal", "entityNotFound", "snapshotUnavailable", "invalidCursor", "staleCursor")
+            .Produces<TraversalResult>()
+            .ProducesWorkspaceErrors("invalidTraversal", "entityNotFound", "snapshotUnavailable", "invalidCursor", "staleCursor", "responseBudgetExceeded")
             .WithMetadata(new RequestExamples([("firstPage", OpenApiExamples.Traversal), ("nextPage", OpenApiExamples.TraversalNextPage)]));
         api.MapGet("/history", async (Guid? contributionId, string? cursor, int? limit, ContributionStore store, HttpContext context, CancellationToken token) =>
             {

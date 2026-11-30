@@ -1,0 +1,155 @@
+@using System.Security.Cryptography
+@using System.Text.Json
+@implements IDisposable
+@inject WorkspaceClient Api
+
+<section aria-label="Contribution record">
+    <ApiError Error="error" />
+    @if (stale)
+    {
+        <p role="status">This record's workspace view changed. Reopen the record from a fresh collection page.</p>
+        @if (OnReopen.HasDelegate)
+        {
+            <button type="button" @onclick="OnReopen">Refresh collection</button>
+        }
+    }
+    else if (record is { } complete)
+    {
+        @if (ChildContent is null)
+        {
+            <ContributionRecord Record="complete" />
+        }
+        else
+        {
+            @ChildContent(complete)
+        }
+        <button type="button" @onclick="Reset">Close record</button>
+    }
+    else if (reading)
+    {
+        <p role="status">Reading contribution record…</p>
+    }
+    else
+    {
+        <button type="button" @onclick="Read">
+            @(next is not null && ordinal > 0 ? "Resume record" : "Open contribution record")
+        </button>
+        @if (ordinal > 0)
+        {
+            <button type="button" @onclick="Reset">Close record</button>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public PublishedKey Target { get; set; } = default!;
+    [Parameter, EditorRequired] public string Kind { get; set; } = "";
+    [Parameter, EditorRequired] public ContributionEntry Entry { get; set; } = default!;
+    [Parameter] public EventCallback OnReopen { get; set; }
+    [Parameter] public RenderFragment<RuntimeContribution>? ChildContent { get; set; }
+
+    private const int PartSize = 256 * 1024;
+    private MemoryStream? buffer;
+    private RuntimeContribution? record;
+    private WorkspaceApiException? error;
+    private CancellationTokenSource? request;
+    private string? next, digest;
+    private int ordinal;
+    private long expectedBytes;
+    private bool reading, stale;
+
+    private async Task Read()
+    {
+        if (reading || stale || record is not null || Entry.OpenToken is null) return;
+        reading = true;
+        error = null;
+        using var cancellation = new CancellationTokenSource();
+        request = cancellation;
+        next ??= Entry.OpenToken;
+        buffer ??= new MemoryStream();
+        try
+        {
+            while (next is { } token)
+            {
+                var part = await Api.ContributionPart(new ContributionRecordRequest(Kind, Target, Entry.Id,
+                    Entry.Revision, token), cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
+                Accept(part, token);
+                if (next is null) Complete();
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (WorkspaceApiException problem)
+        {
+            if (problem.Code == "staleCursor")
+            {
+                Reset();
+                stale = true;
+            }
+            else error = problem;
+        }
+        catch (Exception problem) when (problem is InvalidDataException or JsonException)
+        {
+            Reset();
+            error = new WorkspaceApiException(System.Net.HttpStatusCode.BadGateway,
+                detail: "The contribution parts did not match the open record. Reopen the record to start again.");
+        }
+        finally
+        {
+            if (request == cancellation)
+            {
+                request = null;
+                reading = false;
+            }
+        }
+    }
+
+    private void Accept(ContributionRecordPart part, string token)
+    {
+        if (ordinal == 0)
+        {
+            expectedBytes = part.TotalBytes;
+            digest = part.Sha256;
+        }
+        if (part.Ordinal != ordinal || expectedBytes is <= 0 or > int.MaxValue || part.TotalBytes != expectedBytes ||
+            digest is not { Length: 64 } || part.Sha256 != digest || part.Base64 is not { Length: > 0 and <= PartSize } ||
+            buffer!.Length + part.Base64.Length > expectedBytes || token == part.NextToken ||
+            (part.NextToken is null) != (buffer.Length + part.Base64.Length == expectedBytes))
+            throw new InvalidDataException("Invalid contribution part metadata.");
+
+        buffer.Write(part.Base64);
+        ordinal++;
+        next = part.NextToken;
+    }
+
+    private void Complete()
+    {
+        var bytes = buffer!.GetBuffer().AsSpan(0, (int)buffer.Length);
+        if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != digest)
+            throw new InvalidDataException("The contribution digest does not match.");
+        // Parse only the complete UTF-8 sequence. A code point can straddle two parts.
+        var recovered = JsonSerializer.Deserialize<RuntimeContribution>(bytes, WorkspaceJson.Options);
+        if (recovered is null || recovered.Id != Entry.Id || recovered.Version != Entry.Revision ||
+            recovered.Kind != Entry.Kind || recovered.Removed)
+            throw new InvalidDataException("The reconstructed contribution is not the open revision.");
+        record = recovered;
+        buffer.Dispose();
+        buffer = null;
+    }
+
+    private void Reset()
+    {
+        request?.Cancel();
+        request = null;
+        buffer?.Dispose();
+        buffer = null;
+        record = null;
+        error = null;
+        next = digest = null;
+        ordinal = 0;
+        expectedBytes = 0;
+        reading = stale = false;
+    }
+
+    public void Dispose() => Reset();
+}

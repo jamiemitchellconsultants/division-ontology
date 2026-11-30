@@ -31,6 +31,8 @@ public sealed class ImpactModel
         foreach (var s in sources) _byId[s.Id] = s;
     }
 
+    public IImpactSnapshotReader OpenReader() => new OfflineImpactSnapshotReader(this);
+
     public SourceModel? Source(string id) => _byId.TryGetValue(id, out var s) ? s : null;
 
     // B1, B2: a reviewed mapping wins; otherwise evidence cited by the node or its assertions supports it.

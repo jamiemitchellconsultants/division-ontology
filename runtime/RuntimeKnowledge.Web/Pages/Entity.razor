@@ -21,8 +21,7 @@
     }
     <section aria-label="Annotations">
         <h2>Annotations</h2>
-        @foreach (var note in record.Annotations)
-        {
+        <ContributionCollectionView Target="record.Entity.Key" Kind="annotations" Page="record.AnnotationPage" Context="note">
             <article @key="note.Id">
                 <ContributionRecord Record="note" />
                 <a href="@($"history/{note.Id:D}")">Annotation history</a>
@@ -35,7 +34,7 @@
                     </details>
                 }
             </article>
-        }
+        </ContributionCollectionView>
         @if (canManage && record.Available && record.Entity.Key.Kind != "relationshipType")
         {
             <ContributionEditor @key="record.Entity.Key" Target="record.Entity.Key" OnSaved="Reload" />

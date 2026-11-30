@@ -40,13 +40,20 @@
                     <h4><a href="@WorkspaceLinks.Entity(entity.Key)">@entity.Label</a></h4>
                     @if (!entity.Available) { <p>Unavailable in the active snapshot</p> }
                     <OriginEvidence Origin="entity.Provenance" />
-                    @foreach (var note in entity.Annotations)
-                    {
-                        <ContributionRecord Record="note" />
-                    }
+                    <ContributionCollectionView @key="entity.Key" Target="entity.Key" Kind="annotations" Page="entity.AnnotationPage" />
                 </article>
             }
         </section>
+        @if (result.Codifications is { } codifications)
+        {
+            @foreach (var owner in codifications.Where(item => item.Page.Entries.Count != 0 || item.Page.NextCursor is not null))
+            {
+                <section @key="owner.Key" aria-label="Codifying contributions">
+                    <h3>Codifying contributions</h3>
+                    <ContributionCollectionView Target="owner.Key" Kind="codifications" Page="owner.Page" />
+                </section>
+            }
+        }
     }
 </section>
 

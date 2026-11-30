@@ -208,36 +208,6 @@ public sealed class ContributionStore(Db db, TimeProvider? clock = null)
         return body is null ? null : ReadJson<RuntimeContribution>(body);
     }
 
-    internal static async Task<IReadOnlyList<RuntimeContribution>> AnnotationsAsync(NpgsqlTransaction tx,
-        ProjectionState state, PublishedKey target, CancellationToken token)
-    {
-        await using var command = Command(tx, """
-            SELECT body::text FROM workspace_projection.contributions
-            WHERE generation = $1 AND target_key = $2 AND kind = 'annotation' AND NOT removed
-            ORDER BY contribution_id
-            """, state.Generation, target.StorageKey);
-        await using var rows = await command.ExecuteReaderAsync(token);
-        var results = new List<RuntimeContribution>();
-        while (await rows.ReadAsync(token)) results.Add(ReadJson<RuntimeContribution>(rows.GetString(0)));
-        return results;
-    }
-
-    internal static async Task<IReadOnlyList<RuntimeContribution>> CodifyingAsync(NpgsqlTransaction tx,
-        ProjectionState state, PublishedKey published, CancellationToken token)
-    {
-        await using var command = Command(tx, """
-            SELECT body::text FROM workspace_projection.contributions
-            WHERE generation = $1 AND kind = 'relationship' AND NOT removed
-              AND EXISTS (SELECT FROM jsonb_array_elements(body->'associations') AS link
-                          WHERE link->'publishedRelationship' = $2::jsonb)
-            ORDER BY contribution_id
-            """, state.Generation, Json(published));
-        await using var rows = await command.ExecuteReaderAsync(token);
-        var results = new List<RuntimeContribution>();
-        while (await rows.ReadAsync(token)) results.Add(ReadJson<RuntimeContribution>(rows.GetString(0)));
-        return results;
-    }
-
     internal static async Task ApplyRecordedAsync(NpgsqlTransaction tx, ProjectionState state,
         ContributionChange change, CancellationToken token)
     {

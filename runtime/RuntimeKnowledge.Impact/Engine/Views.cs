@@ -1,6 +1,8 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using RuntimeKnowledge.Impact;
 using RuntimeKnowledge.Impact.Json;
+using RuntimeKnowledge.Impact.Model;
 using ImpactModel = RuntimeKnowledge.Impact.Model.ImpactModel;
 
 namespace RuntimeKnowledge.Impact.Engine;
@@ -10,18 +12,30 @@ public static class Views
 {
     private static readonly string[] Levels = ["context", "container", "component", "code"];
 
-    public static JsonObject Project(ImpactModel model, (string SourceId, string NodeIri) focus, string level, JsonObject? supplement = null)
+    public static JsonObject Project(ImpactModel model, (string SourceId, string NodeIri) focus, string level, JsonObject? supplement = null) =>
+        ProjectOfflineAsync(model, focus, level, supplement).GetAwaiter().GetResult();
+
+    private static async Task<JsonObject> ProjectOfflineAsync(ImpactModel model, (string SourceId, string NodeIri) focus,
+        string level, JsonObject? supplement)
+    {
+        await using var reader = model.OpenReader();
+        return await ProjectAsync(reader, focus, level, supplement, CancellationToken.None);
+    }
+
+    public static async Task<JsonObject> ProjectAsync(IImpactSnapshotReader reader, (string SourceId, string NodeIri) focus,
+        string level, JsonObject? supplement, CancellationToken token)
     {
         if (!Levels.Contains(level))
             throw new ImpactException("invalid C4 level");
 
         var gaps = new List<JsonObject>();
-        foreach (var g in model.Registry.Gaps)
-            gaps.Add(g.DeepClone()!.AsObject());
-        foreach (var gap in Coverage.Gaps(model))
-            gaps.Add(gap);
+        await foreach (var row in reader.RowsAsync(new("registry-gap"), token))
+            gaps.Add((await reader.BodyAsync(row, token))!.AsObject());
+        var coverage = await Coverage.ReadAsync(reader, token);
+        gaps.AddRange(coverage.Gaps);
 
-        var focusMapping = model.Registry.MappingFor(focus.SourceId, focus.NodeIri);
+        var registry = await Assessments.ReadRegistryAsync(reader, token);
+        var focusMapping = await reader.FindAsync("mapping", focus.SourceId, focus.NodeIri, token);
         var expected = level switch
         {
             "context" => "context",
@@ -33,21 +47,21 @@ public static class Views
 
         var view = new JsonObject
         {
-            ["snapshotId"] = model.SnapshotId.DeepClone()!.AsObject(),
-            ["registryCommit"] = model.Registry.Commit,
+            ["snapshotId"] = await reader.FindAsync("snapshot", null, null, token),
+            ["registryCommit"] = registry.Commit,
             ["registryDigests"] = new JsonObject
             {
-                ["mappings"] = model.Registry.MappingSha256,
-                ["bindings"] = model.Registry.BindingSha256
+                ["mappings"] = registry.MappingSha256,
+                ["bindings"] = registry.BindingSha256
             },
             ["focus"] = new JsonObject { ["sourceId"] = focus.SourceId, ["nodeIri"] = focus.NodeIri },
             ["level"] = level,
             ["boundary"] = new JsonObject { ["sourceId"] = focus.SourceId, ["nodeIri"] = focus.NodeIri },
-            ["coverage"] = new JsonArray(Coverage.Inventory(model).Select(r => r.DeepClone()!).ToArray()),
+            ["coverage"] = coverage.Inventory,
             ["items"] = new JsonArray(),
             ["edges"] = new JsonArray(),
             ["nextFocus"] = new JsonArray(),
-            ["gaps"] = new JsonArray(gaps.Select(g => g.DeepClone()!).ToArray())
+            ["gaps"] = new JsonArray(gaps.ToArray())
         };
 
         if (focusMapping == null)
@@ -78,80 +92,49 @@ public static class Views
         if (level == "context")
         {
             // Context: all context-level mappings that are the focus or share source and are connected by an assertion
-            foreach (var m in model.Registry.Mappings)
+            await foreach (var m in MappingsAsync(reader, new("mapping", focus.SourceId), token))
             {
-                if (m["level"]!.GetValue<string>() != "context") continue;
-                var mSourceId = m["sourceId"]!.GetValue<string>();
-                var mNodeIri = m["nodeIri"]!.GetValue<string>();
-                if (mSourceId == focus.SourceId && mNodeIri == focus.NodeIri)
-                {
+                if ((string?)m["level"] != "context") continue;
+                var iri = (string)m["nodeIri"]!;
+                if (iri == focus.NodeIri || await ConnectedAsync(focus.SourceId, iri, other => other == focus.NodeIri))
                     selected.Add(m);
-                    continue;
-                }
-                if (mSourceId != focus.SourceId) continue;
-                var source = model.Source(mSourceId);
-                if (source == null) continue;
-                foreach (var a in source.Assertions)
-                {
-                    var aSubject = a["subject"]!.GetValue<string>();
-                    var aObject = a["object"]!.GetValue<string>();
-                    if ((aSubject == focus.NodeIri && aObject == mNodeIri) ||
-                        (aObject == focus.NodeIri && aSubject == mNodeIri))
-                    {
-                        selected.Add(m);
-                        break;
-                    }
-                }
             }
         }
         else
         {
-            // Container/component: level mappings whose parent is the focus
-            foreach (var m in model.Registry.Mappings)
-            {
-                if (m["level"]!.GetValue<string>() != level) continue;
-                var parent = m["parent"]!.AsObject();
-                if (parent["sourceId"]!.GetValue<string>() == focus.SourceId &&
-                    parent["nodeIri"]!.GetValue<string>() == focus.NodeIri)
-                {
-                    selected.Add(m);
-                }
-            }
+            await foreach (var m in MappingsAsync(reader, new("mapping", From: focus.NodeIri, To: focus.SourceId), token))
+                if ((string?)m["level"] == level) selected.Add(m);
 
-            // Add directly connected items
             if (level == "container" || level == "component")
             {
-                var inner = new HashSet<string>();
-                foreach (var m in selected)
-                    inner.Add(Key(m["sourceId"]!.GetValue<string>(), m["nodeIri"]!.GetValue<string>()));
-
-                foreach (var m in model.Registry.Mappings)
+                var inner = selected.Select(m => Key((string)m["sourceId"]!, (string)m["nodeIri"]!))
+                    .ToHashSet(StringComparer.Ordinal);
+                await foreach (var m in MappingsAsync(reader, new("mapping"), token))
                 {
-                    var mSourceId = m["sourceId"]!.GetValue<string>();
-                    var mNodeIri = m["nodeIri"]!.GetValue<string>();
-                    if (inner.Contains(Key(mSourceId, mNodeIri))) continue;
-                    if (mSourceId == focus.SourceId && mNodeIri == focus.NodeIri) continue;
-
-                    var source = model.Source(mSourceId);
-                    if (source == null) continue;
-
-                    foreach (var a in source.Assertions)
-                    {
-                        var rel = a["relationship"]!.GetValue<string>();
-                        if (rel == "https://ontology-kit.dev/schema#contains") continue;
-                        var aSubject = a["subject"]!.GetValue<string>();
-                        var aObject = a["object"]!.GetValue<string>();
-                        var subjectKey = Key(mSourceId, aSubject);
-                        var objectKey = Key(mSourceId, aObject);
-                        if ((inner.Contains(subjectKey) && aObject == mNodeIri) ||
-                            (inner.Contains(objectKey) && aSubject == mNodeIri))
-                        {
-                            selected.Add(m);
-                            break;
-                        }
-                    }
+                    var source = (string)m["sourceId"]!;
+                    var iri = (string)m["nodeIri"]!;
+                    if (inner.Contains(Key(source, iri)) || (source, iri) == focus) continue;
+                    if (await ConnectedAsync(source, iri, other => inner.Contains(Key(source, other)), skipContains: true))
+                        selected.Add(m);
                 }
             }
+        }
+
+        async Task<bool> ConnectedAsync(string source, string iri, Func<string, bool> includes, bool skipContains = false)
+        {
+            foreach (var query in new[] { new ImpactRowQuery("edge", source, From: iri), new ImpactRowQuery("edge", source, To: iri) })
+            await foreach (var row in reader.RowsAsync(query, token))
+            {
+                var other = query.From is null ? row.From : row.To;
+                if (other is null || !includes(other)) continue;
+                if (skipContains)
+                {
+                    var assertion = await reader.BodyAsync(row, token);
+                    if ((string?)assertion?["relationship"] == "https://ontology-kit.dev/schema#contains") continue;
+                }
+                return true;
+            }
+            return false;
         }
 
         // Build items
@@ -160,14 +143,14 @@ public static class Views
         {
             var mSourceId = m["sourceId"]!.GetValue<string>();
             var mNodeIri = m["nodeIri"]!.GetValue<string>();
-            var source = model.Source(mSourceId);
+            var source = await reader.FindAsync("source", mSourceId, mSourceId, token);
             if (source == null) continue;
 
-            var node = source.Node(mNodeIri);
+            var node = await reader.FindAsync("lead-node", mSourceId, mNodeIri, token, last: true);
             var assertionIri = m["supportAssertionIri"]!.GetValue<string>();
-            var assertion = source.Assertion(assertionIri);
+            var assertion = await reader.FindAsync("edge", mSourceId, assertionIri, token);
             var evidenceIri = m["supportEvidenceIri"]!.GetValue<string>();
-            var evidence = source.EvidenceNode(evidenceIri);
+            var evidence = await reader.FindAsync("evidence", mSourceId, evidenceIri, token, last: true);
 
             if (node == null || assertion == null || evidence == null)
             {
@@ -197,16 +180,12 @@ public static class Views
                 ["assertionIri"] = assertionIri,
                 ["evidenceIris"] = new JsonArray(evidenceIri),
                 ["evidence"] = new JsonArray(evidence.DeepClone()!),
-                ["commit"] = source.Commit
+                ["commit"] = (string?)source["commit"]
             };
             items.Add(item);
 
             var index = Array.IndexOf(Levels, level);
-            if (index < 3 && model.Registry.Mappings.Any(mp =>
-                mp["parent"] != null &&
-                mp["parent"]!.AsObject()["sourceId"]!.GetValue<string>() == mSourceId &&
-                mp["parent"]!.AsObject()["nodeIri"]!.GetValue<string>() == mNodeIri &&
-                mp["level"]!.GetValue<string>() == Levels[index + 1]))
+            if (index < 3 && await HasChildAsync(mSourceId, mNodeIri, Levels[index + 1]))
             {
                 view["nextFocus"]!.AsArray().Add(new JsonObject
                 {
@@ -216,13 +195,20 @@ public static class Views
             }
         }
 
+        async Task<bool> HasChildAsync(string sourceId, string iri, string childLevel)
+        {
+            await foreach (var mapping in MappingsAsync(reader, new("mapping", From: iri, To: sourceId), token))
+                if ((string?)mapping["level"] == childLevel) return true;
+            return false;
+        }
+
         // Supplement
         if (supplement != null)
         {
             if (level != "code")
                 throw new ImpactException("code supplement requires a code view");
 
-            var inspected = CodeSupplement.Verify(model, (focus.SourceId, focus.NodeIri), supplement);
+            var inspected = await CodeSupplement.VerifyAsync(reader, focus, supplement, token);
             var inspectedItem = new JsonObject
             {
                 ["key"] = new JsonObject
@@ -248,12 +234,14 @@ public static class Views
         var included = new HashSet<string>(items.Select(i => Key(i["key"]!.AsObject()["sourceId"]!.GetValue<string>(),
             i["key"]!.AsObject()["nodeIri"]!.GetValue<string>())));
 
-        foreach (var source in model.Sources)
-            foreach (var assertion in source.Assertions)
+        await foreach (var sourceRow in reader.RowsAsync(new("source"), token))
+        {
+            var id = sourceRow.SourceId;
+            var source = (await reader.BodyAsync(sourceRow, token))!.AsObject();
+            await foreach (var row in reader.RowsAsync(new("edge", id), token))
             {
-                var fromKey = Key(source.Id, assertion["subject"]!.GetValue<string>());
-                var toKey = Key(source.Id, assertion["object"]!.GetValue<string>());
-                if (!included.Contains(fromKey) || !included.Contains(toKey)) continue;
+                if (!included.Contains(Key(id, row.From!)) || !included.Contains(Key(id, row.To!))) continue;
+                var assertion = (await reader.BodyAsync(row, token))!.AsObject();
 
                 var evidenceNodes = new JsonArray();
                 if (assertion["evidenceIris"] is JsonArray eiris)
@@ -261,23 +249,24 @@ public static class Views
                     foreach (var eiri in eiris)
                     {
                         var eiriStr = eiri!.GetValue<string>();
-                        var enode = source.EvidenceNode(eiriStr);
+                        var enode = await reader.FindAsync("evidence", id, eiriStr, token, last: true);
                         if (enode != null) evidenceNodes.Add(enode.DeepClone()!);
                     }
                 }
 
                 view["edges"]!.AsArray().Add(new JsonObject
                 {
-                    ["from"] = new JsonObject { ["sourceId"] = source.Id, ["nodeIri"] = assertion["subject"]!.GetValue<string>() },
-                    ["to"] = new JsonObject { ["sourceId"] = source.Id, ["nodeIri"] = assertion["object"]!.GetValue<string>() },
+                    ["from"] = new JsonObject { ["sourceId"] = id, ["nodeIri"] = assertion["subject"]!.GetValue<string>() },
+                    ["to"] = new JsonObject { ["sourceId"] = id, ["nodeIri"] = assertion["object"]!.GetValue<string>() },
                     ["assertionIri"] = assertion["iri"]!.GetValue<string>(),
                     ["relationship"] = assertion["relationship"]!.GetValue<string>(),
                     ["basis"] = assertion["basis"]!.GetValue<string>(),
                     ["evidenceIris"] = new JsonArray(assertion["evidenceIris"]!.AsArray().Select(e => e!.DeepClone()!).ToArray()),
                     ["evidence"] = evidenceNodes,
-                    ["commit"] = source.Commit
+                    ["commit"] = (string?)source["commit"]
                 });
             }
+        }
 
         // Sort items and edges
         items.StableSort((a, b) => string.CompareOrdinal(Key(a["key"]!.AsObject()["sourceId"]!.GetValue<string>(),
@@ -304,6 +293,13 @@ public static class Views
         }
 
         return view;
+    }
+
+    private static async IAsyncEnumerable<JsonObject> MappingsAsync(IImpactSnapshotReader reader, ImpactRowQuery query,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        await foreach (var row in reader.RowsAsync(query, token))
+            yield return (await reader.BodyAsync(row, token))!.AsObject();
     }
 
     private static string Key(string sourceId, string nodeIri) => EcmaJson.Stringify(new JsonObject

@@ -112,6 +112,23 @@ internal sealed class ApiFixture : IAsyncDisposable
 
     public HttpClient CreateClient() => _factory.CreateClient();
 
+    internal LambdaHosting CreateLambdaHost() => new(builder =>
+    {
+        var metadata = new OpenIdConnectConfiguration { Issuer = Issuer };
+        metadata.SigningKeys.Add(_signingKey);
+        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Workspace"] = _scenario.ConnectionString,
+            ["Workspace:Identity:Provider"] = _provider,
+            ["Workspace:Identity:Issuer"] = Issuer,
+            ["Workspace:Identity:Audience"] = Audience,
+            ["Workspace:Identity:ClientId"] = ClientId
+        }));
+        builder.ConfigureServices(services => services.PostConfigure<JwtBearerOptions>(
+            JwtBearerDefaults.AuthenticationScheme, options =>
+                options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata)));
+    });
+
     internal Scenario Scenario => _scenario;
 
     public T Service<T>() where T : notnull => _factory.Services.GetRequiredService<T>();
@@ -154,7 +171,10 @@ internal sealed class ApiFixture : IAsyncDisposable
 
     public async Task<int> AnnotationCountAsync()
     {
-        var detail = await _scenario.Graph.EntityDetailAsync(_scenario.A, CancellationToken.None);
+        using var reader = ClientWithToken(["ReadKnowledgeGraph"]);
+        using var response = await reader.PostAsJsonAsync("/api/entities/detail", new EntityDetailRequest(_scenario.A));
+        response.EnsureSuccessStatusCode();
+        var detail = (await response.Content.ReadFromJsonAsync<EntityDetail>(WorkspaceJson.Options))!;
         return detail.Annotations.Count;
     }
 
