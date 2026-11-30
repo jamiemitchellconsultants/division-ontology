@@ -2895,7 +2895,7 @@
           "Reading"
         ],
         "summary": "Traverse relationships from a published entity",
-        "description": "Read-only graph walk despite POST, paged at 100 paths. Start from a published key, follow direction up to maxDepth. Follow nextCursor with the same start, direction, maxDepth and includeUnavailable to continue the walk. Entity annotation pages and relationship codification pages carry separate cursors for readContributionCollection. A malformed or mismatched graph cursor fails 422 invalidCursor and a workspace change fails 409 staleCursor. A walk whose remaining frontier exceeds the cursor size limit fails 422 invalidTraversal.",
+        "description": "Read-only graph walk despite POST, paged at 100 paths. Start from a published key, follow direction up to maxDepth. Follow nextCursor with the same start, direction, maxDepth and includeUnavailable to continue the walk. Entity annotation pages and relationship codification pages carry separate cursors for readContributionCollection. A malformed or mismatched graph cursor fails 422 invalidCursor and a workspace change fails 409 staleCursor. A walk whose remaining frontier exceeds the cursor size limit fails 422 invalidTraversal. Contribution attachments share the 5 MiB response budget: an attachment that does not fit is left for its collection cursor, and 422 responseBudgetExceeded means the attachments could not be fitted. Paths and endpoint context are not trimmed to the budget; when they alone exceed it, the page returns them with every attachment left for its collection cursor.",
         "operationId": "traverseGraph",
         "requestBody": {
           "content": {

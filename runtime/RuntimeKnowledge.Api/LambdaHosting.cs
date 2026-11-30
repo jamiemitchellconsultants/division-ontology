@@ -69,11 +69,17 @@ public sealed class LambdaHosting : APIGatewayHttpApiV2ProxyFunction
         var bytes = ContributionResponseBudget.Measure(response);
         if (bytes > ContributionResponseBudget.MaxBytes)
         {
-            response.StatusCode = StatusCodes.Status500InternalServerError;
-            response.Headers = new Dictionary<string, string> { ["Content-Type"] = ContributionResponseBudget.JsonContentType };
+            response.StatusCode = ProblemResponses.StatusFor("responseBudgetExceeded");
+            response.Headers = new Dictionary<string, string> { ["Content-Type"] = "application/problem+json" };
             response.IsBase64Encoded = false;
             response.Cookies = null;
-            response.Body = """{"code":"responseBudgetExceeded","status":500,"title":"Contribution response exceeded its byte budget."}""";
+            response.Body = JsonSerializer.Serialize(new
+            {
+                type = "https://tools.ietf.org/html/rfc4918#section-11.2",
+                title = "The contribution response could not fit its byte budget.",
+                status = response.StatusCode,
+                code = "responseBudgetExceeded"
+            }, WorkspaceJson.Options);
         }
         context.Logger.LogLine(JsonSerializer.Serialize(new
         {

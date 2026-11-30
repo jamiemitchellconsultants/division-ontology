@@ -97,8 +97,11 @@ public sealed class ContributionResponseBudgetTests
 
         body = Body(new string('x', 5 * 1024 * 1024));
         response = await host.FunctionHandlerAsync(Request(), new FixtureContext());
-        Assert.Equal(500, response.StatusCode);
-        Assert.Contains("responseBudgetExceeded", response.Body);
+        Assert.Equal(422, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Headers["Content-Type"]);
+        using var problem = JsonDocument.Parse(response.Body);
+        Assert.Equal("responseBudgetExceeded", problem.RootElement.GetProperty("code").GetString());
+        Assert.Equal(422, problem.RootElement.GetProperty("status").GetInt32());
     }
 
     private static byte[] Body(string padding) => JsonSerializer.SerializeToUtf8Bytes(
