@@ -197,6 +197,24 @@ test('rejects sample provenance that contradicts its run', () => {
   }
 });
 
+function semanticHit(index, score) {
+  return {
+    entityKey: { kind: 'entity', id: `entity-${index}` },
+    annotationId: index % 2 ? `00000000-0000-0000-0000-00000000000${index}` : null,
+    matchedText: `Pinned text ${index}`,
+    score,
+    provenance: { snapshotId: 'pinned-snapshot', source: 'fixture' }
+  };
+}
+
+function semanticResults() {
+  const hits = [semanticHit(1, 0.9), semanticHit(2, 0.9), semanticHit(3, 0)];
+  return ['pinned search', 'pinned no match'].flatMap(query => [1, 100].map(limit => ({
+    query, limit,
+    response: { snapshotId: 'pinned-snapshot', indexPending: false, hits: query === 'pinned search' ? hits.slice(0, limit) : [] }
+  })));
+}
+
 function semanticRun(phase) {
   const groups = [10_000, 20_000].flatMap(eligible => [1, 4].map(concurrency => ({
     eligible,
@@ -205,7 +223,7 @@ function semanticRun(phase) {
     peakAboveIdleBytes: 64 * 1024 ** 2,
     tempBytes: 4096,
     p95Ms: 25,
-    parityDigest: 'a'.repeat(64)
+    results: semanticResults()
   })));
   return {
     ...baseline,
@@ -233,6 +251,7 @@ test('compares all four exact-search workloads against baseline parity and limit
   for (const [field, value, error] of [
     ['count', 99, /count/i],
     ['parityDigest', 'b'.repeat(64), /parity/i],
+    ['results', undefined, /observed semantic results/i],
     ['peakAboveIdleBytes', original.dbBudgetBytes + 1, /budget/i],
     ['tempBytes', 4097, /temporary/i],
     ['p95Ms', 26, /p95/i]
@@ -240,6 +259,33 @@ test('compares all four exact-search workloads against baseline parity and limit
     const groups = [{ ...next.groups[0], [field]: value }, ...next.groups.slice(1)];
     assert.throws(() => compareSemanticRuns(original, { ...next, groups }), error);
   }
+});
+
+test('computes semantic parity from observed hits so a copied digest cannot hide changed results', () => {
+  const original = semanticRun('baseline');
+  const next = semanticRun('candidate');
+  const copied = groups => ({ ...next, groups: next.groups.map((group, index) => index === 0
+    ? { ...group, results: groups(group.results), parityDigest: undefined } : group) });
+  const changeHit = change => copied(results => results.map(result => result.query === 'pinned search' && result.limit === 100
+    ? { ...result, response: { ...result.response, hits: result.response.hits.map((hit, index) => index === result.response.hits.length - 1 ? change(hit) : hit) } }
+    : result));
+  for (const change of [hit => ({ ...hit, score: 0.5 }), hit => ({ ...hit, matchedText: 'Other' }),
+    hit => ({ ...hit, entityKey: { kind: 'entity', id: 'other' } }), hit => ({ ...hit, provenance: { ...hit.provenance, source: 'other' } })]) {
+    assert.throws(() => compareSemanticRuns(original, changeHit(change)), /parity differs/i);
+  }
+  assert.throws(() => compareSemanticRuns(original, copied(results => results.map(result => result.limit === 100 && result.query === 'pinned search'
+    ? { ...result, response: { ...result.response, hits: [...result.response.hits].reverse() } } : result))), /top of the limit 100|parity differs/i);
+  assert.throws(() => compareSemanticRuns(original, copied(results => results.map(result =>
+    ({ ...result, response: { ...result.response, indexPending: true } })))), /parity differs/i);
+  assert.throws(() => compareSemanticRuns(original, copied(results => results.filter(result => result.limit !== 1))),
+    /limits 1 and 100/i);
+  assert.throws(() => compareSemanticRuns(original, copied(results => results.map(result => result.limit === 1
+    ? { ...result, response: { ...result.response, hits: [...result.response.hits, semanticHit(9, 0)] } } : result))),
+    /within its limit/i);
+  const baselineDigest = original.groups[0].parityDigest;
+  assert.equal(baselineDigest, undefined);
+  assert.throws(() => compareSemanticRuns(original, { ...next, groups: [{ ...next.groups[0], parityDigest: 'c'.repeat(64) }, ...next.groups.slice(1)] }),
+    /does not match the observed results/i);
 });
 
 test('uses each group’s measured p95 and rejects reused or missing samples', () => {

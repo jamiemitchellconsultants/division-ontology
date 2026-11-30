@@ -175,6 +175,59 @@ function semanticGroupKey(eligible, concurrency) {
   return `${eligible} vectors at concurrency ${concurrency}`;
 }
 
+const semanticLimits = [1, 100];
+
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+  }
+  return value;
+}
+
+// B9 compares hit identities, scores, order, text, provenance and index-pending status, so the digest
+// is computed here from the observed responses rather than accepted from the run record.
+export function semanticParityDigest(results, key) {
+  if (!Array.isArray(results) || results.length === 0) throw new Error(`Supply observed semantic results for ${key}.`);
+  const seen = new Set();
+  const byQuery = new Map();
+  for (const result of results) {
+    const { query, limit, response } = result ?? {};
+    if (typeof query !== 'string' || !query || !semanticLimits.includes(limit)) {
+      throw new Error(`Each semantic result needs a query and a limit of 1 or 100 for ${key}.`);
+    }
+    const id = `${limit}\u0000${query}`;
+    if (seen.has(id)) throw new Error(`Duplicate semantic result for ${key}.`);
+    seen.add(id);
+    if (typeof response?.snapshotId !== 'string' || !Array.isArray(response.hits) ||
+        typeof response.indexPending !== 'boolean' || response.hits.length > limit) {
+      throw new Error(`Semantic result is not a complete search response within its limit for ${key}.`);
+    }
+    for (const hit of response.hits) {
+      if (!hit?.entityKey || typeof hit.matchedText !== 'string' || !Number.isFinite(hit.score) || !hit.provenance) {
+        throw new Error(`Semantic hit lacks its identity, score, text or provenance for ${key}.`);
+      }
+    }
+    if (!byQuery.has(query)) byQuery.set(query, new Map());
+    byQuery.get(query).set(limit, response);
+  }
+  for (const [query, limits] of byQuery) {
+    if (limits.size !== semanticLimits.length) throw new Error(`Run every semantic query at limits 1 and 100 for ${key}.`);
+    const [top, wide] = semanticLimits.map(limit => limits.get(limit));
+    if (JSON.stringify(canonical(top.hits)) !== JSON.stringify(canonical(wide.hits.slice(0, 1))) ||
+        top.snapshotId !== wide.snapshotId || top.indexPending !== wide.indexPending) {
+      throw new Error(`The limit 1 result is not the top of the limit 100 result for "${query}" (${key}).`);
+    }
+  }
+  const ordered = [...results].sort((a, b) => a.query < b.query ? -1 : a.query > b.query ? 1 : a.limit - b.limit)
+    .map(({ query, limit, response }) => [query, limit, response.snapshotId, response.indexPending,
+      response.hits.map(hit => canonical({
+        entityKey: hit.entityKey, annotationId: hit.annotationId ?? null, score: hit.score,
+        matchedText: hit.matchedText, provenance: hit.provenance
+      }))]);
+  return createHash('sha256').update(JSON.stringify(ordered)).digest('hex');
+}
+
 function summarizeSemanticGroups(run) {
   if (!Array.isArray(run.groups) || run.groups.length !== semanticSizes.length * semanticConcurrency.length) {
     throw new Error('Supply four semantic workload groups.');
@@ -208,10 +261,11 @@ function summarizeSemanticGroups(run) {
     if (!Number.isSafeInteger(group.tempBytes) || group.tempBytes < 0) {
       throw new Error(`Supply measured temporary bytes for ${key}.`);
     }
-    if (typeof group.parityDigest !== 'string' || !/^[a-f0-9]{64}$/.test(group.parityDigest)) {
-      throw new Error(`Supply a SHA-256 semantic parity digest for ${key}.`);
+    const parityDigest = semanticParityDigest(group.results, key);
+    if (group.parityDigest !== undefined && group.parityDigest !== parityDigest) {
+      throw new Error(`The recorded semantic parity digest does not match the observed results for ${key}.`);
     }
-    groups.set(key, group);
+    groups.set(key, { ...group, parityDigest });
   }
   return groups;
 }
