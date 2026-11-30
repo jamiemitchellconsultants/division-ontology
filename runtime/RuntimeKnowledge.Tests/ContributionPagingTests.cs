@@ -127,6 +127,26 @@ public sealed class ContributionPagingTests(ITestOutputHelper output)
         return json.RootElement.Clone();
     }
 
+    [Theory]
+    [InlineData("UPDATE workspace_projection.contribution_wire_parts SET bytes = overlay(bytes PLACING '\\x20'::bytea FROM 1 FOR 1)")]
+    [InlineData("DELETE FROM workspace_projection.contribution_wire_parts WHERE ordinal = 0")]
+    [InlineData("UPDATE workspace_projection.contribution_wire_records SET sha256 = repeat('0', 64)")]
+    [InlineData("UPDATE workspace_projection.contribution_wire_records SET part_count = part_count + 1")]
+    public async Task DetailRefusesAnInlineRecordThatFailsItsIntegrityCheck(string damage)
+    {
+        await using var api = await ApiFixture.OpenAsync("Keycloak");
+        var s = api.Scenario;
+        await SeedAsync(s, s.A, 1, "Small note");
+        using var reader = api.ClientWithToken(["ReadKnowledgeGraph"]);
+        await PostAsync(reader, "/api/entities/detail", new { key = s.A });
+        await using (var db = await s.Db.OpenAsync(None))
+        await using (var command = new Npgsql.NpgsqlCommand(damage, db))
+            Assert.Equal(1, await command.ExecuteNonQueryAsync(None));
+        using var response = await reader.PostAsJsonAsync("/api/entities/detail", new { key = s.A });
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.DoesNotContain("Small note", await response.Content.ReadAsStringAsync());
+    }
+
     internal static async Task AssertMeasuredAsync(LambdaHosting host, HttpClient reader, string route, object request,
         JsonElement expected, ITestOutputHelper output)
     {

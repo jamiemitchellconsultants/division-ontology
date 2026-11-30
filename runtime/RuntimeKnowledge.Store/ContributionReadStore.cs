@@ -26,10 +26,11 @@ public static class ContributionReadStore
                 ORDER BY c.contribution_id LIMIT 51
                 """, owner.StorageKey),
             ContributionCollectionKind.Codifications => ("""
-                SELECT w.contribution_id, w.revision, 'relationship', w.wire_bytes
+                SELECT w.contribution_id, w.revision, c.kind, w.wire_bytes
                 FROM workspace_projection.contribution_codifications k
                 JOIN workspace_projection.contribution_wire_records w USING (generation, contribution_id)
-                WHERE k.generation = $1 AND k.published_key = $2::jsonb
+                JOIN workspace_projection.contributions c USING (generation, contribution_id, revision)
+                WHERE k.generation = $1 AND k.published_key = $2::jsonb AND c.kind = 'relationship' AND NOT c.removed
                   AND ($3::uuid IS NULL OR k.contribution_id > $3)
                 ORDER BY k.contribution_id LIMIT 51
                 """, Json(owner)),
@@ -73,8 +74,9 @@ public static class ContributionReadStore
                 SELECT EXISTS (
                     SELECT FROM workspace_projection.contribution_codifications k
                     JOIN workspace_projection.contribution_wire_records w USING (generation, contribution_id)
+                    JOIN workspace_projection.contributions c USING (generation, contribution_id, revision)
                     WHERE k.generation = $1 AND k.published_key = $2::jsonb AND k.contribution_id = $3
-                      AND w.revision = $4)
+                      AND w.revision = $4 AND c.kind = 'relationship' AND NOT c.removed)
                 """, Json(owner)),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };

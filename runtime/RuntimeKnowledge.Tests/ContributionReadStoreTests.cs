@@ -115,6 +115,42 @@ public sealed class ContributionReadStoreTests
         Assert.Null(await ContributionReadStore.ReadPartAsync(reads, live.Generation, note.Id, note.Version, 0, None));
     }
 
+    [Fact]
+    public async Task CodificationReadsIgnoreAProjectionThatNoLongerMatchesTheRelationship()
+    {
+        await using var scenario = await Scenario.OpenAsync();
+        await scenario.ActivateAsync("initial");
+        var writes = new ContributionStore(scenario.Db);
+        var relationship = await writes.ApplyAsync(scenario.Actor,
+            new CreateRelationship(scenario.A, scenario.B, RelationshipMeaning.Published(Scenario.KeyType)), None);
+        var associated = await writes.ApplyAsync(scenario.Actor,
+            new AssociateCodification(relationship.Id, relationship.Version, scenario.PublishedEdge), None);
+        var live = await new ReplayStore(scenario.Db, scenario.Bundles).DescribeCurrentAsync(None);
+        await using var db = await scenario.Db.OpenAsync(None);
+        await ExecuteAsync(db, "ALTER TABLE workspace_projection.contributions DISABLE TRIGGER project_contribution_reads");
+        try
+        {
+            await ExecuteAsync(db, $"UPDATE workspace_projection.contributions SET revision = revision + 1 WHERE contribution_id = '{relationship.Id}'");
+            await using (var stale = await db.BeginTransactionAsync(None))
+            {
+                Assert.Empty(await ContributionReadStore.ReadDescriptorsAsync(stale, live.Generation,
+                    ContributionCollectionKind.Codifications, scenario.PublishedEdge, null, None));
+                Assert.False(await ContributionReadStore.IsMemberAsync(stale, live.Generation,
+                    ContributionCollectionKind.Codifications, scenario.PublishedEdge, relationship.Id, associated.Version, None));
+            }
+            await ExecuteAsync(db, $"UPDATE workspace_projection.contributions SET revision = revision - 1, removed = true WHERE contribution_id = '{relationship.Id}'");
+            await using var removed = await db.BeginTransactionAsync(None);
+            Assert.Empty(await ContributionReadStore.ReadDescriptorsAsync(removed, live.Generation,
+                ContributionCollectionKind.Codifications, scenario.PublishedEdge, null, None));
+            Assert.False(await ContributionReadStore.IsMemberAsync(removed, live.Generation,
+                ContributionCollectionKind.Codifications, scenario.PublishedEdge, relationship.Id, associated.Version, None));
+        }
+        finally
+        {
+            await ExecuteAsync(db, "ALTER TABLE workspace_projection.contributions ENABLE TRIGGER project_contribution_reads");
+        }
+    }
+
     private static async Task<string> AssertRecordAsync(NpgsqlTransaction tx, Guid generation,
         ContributionCollectionKind kind, PublishedKey owner, RuntimeContribution authoritative)
     {

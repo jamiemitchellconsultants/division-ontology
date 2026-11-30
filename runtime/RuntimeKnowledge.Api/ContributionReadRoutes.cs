@@ -1,4 +1,5 @@
 using System.Data;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.WebUtilities;
@@ -201,13 +202,20 @@ internal static class ContributionReadRoutes
         ContributionDescriptor descriptor, CancellationToken token)
     {
         var wire = new byte[checked((int)descriptor.WireBytes)];
-        for (int position = 0, ordinal = 0; position < wire.Length; ordinal++)
+        var position = 0;
+        var ordinal = 0;
+        ContributionPart? part = null;
+        while (position < wire.Length)
         {
-            var part = await ContributionReadStore.ReadPartAsync(tx, generation, descriptor.Id, descriptor.Revision, ordinal, token)
-                ?? throw new InvalidOperationException("The contribution wire record is incomplete.");
+            part = await ContributionReadStore.ReadPartAsync(tx, generation, descriptor.Id, descriptor.Revision, ordinal, token);
+            if (part is null || part.Bytes.Length > wire.Length - position) throw IncompleteWire();
             part.Bytes.CopyTo(wire, position);
             position += part.Bytes.Length;
+            ordinal++;
         }
+        if (part is null || part.TotalBytes != wire.Length || part.PartCount != ordinal ||
+            !string.Equals(Convert.ToHexStringLower(SHA256.HashData(wire)), part.Sha256, StringComparison.Ordinal))
+            throw IncompleteWire();
         return wire;
     }
 
@@ -243,6 +251,7 @@ internal static class ContributionReadRoutes
     }
 
     private static WorkspaceException InvalidCursor() => new("invalidCursor", "The contribution cursor does not match this request.");
+    private static InvalidOperationException IncompleteWire() => new("The contribution wire record failed its integrity check.");
     private static WorkspaceException BudgetExceeded() => new("responseBudgetExceeded", "The contribution response could not fit its byte budget.");
 
     private sealed record ViewPin(Guid Generation, string Snapshot, long Head);
