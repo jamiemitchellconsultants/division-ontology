@@ -58,11 +58,18 @@ export async function verifyReplay(run, snapshot, record = () => {}) {
   }
 }
 
-export async function verifyImpactRelease(run, { snapshot, deployment, release, drainPath, drain }) {
+const drainMaximumAgeMs = 15 * 60_000;
+const drainClockSkewMs = 60_000;
+
+export async function verifyImpactRelease(run, { snapshot, deployment, release, drainPath, drain, now = Date.now() }) {
   if (!deployment?.trim() || !release?.trim() || drain?.deployment !== deployment ||
       drain.release !== release || !drain.previousPublisher?.trim() || !drain.observationId?.trim() ||
-      drain.startsDisabled !== true || drain.inFlight !== 0) {
+      drain.previousPublisher === release || drain.startsDisabled !== true || drain.inFlight !== 0) {
     throw new Error('Supply matching deployment evidence that the previous publisher stopped accepting work and drained.');
+  }
+  const observedAt = typeof drain.observedAt === 'string' ? Date.parse(drain.observedAt) : NaN;
+  if (!Number.isFinite(observedAt) || observedAt > now + drainClockSkewMs || now - observedAt > drainMaximumAgeMs) {
+    throw new Error('Observe the previous publisher drain again within 15 minutes of verifying the release.');
   }
   await run('repair-models');
   const live = await describeFixture(run, snapshot);

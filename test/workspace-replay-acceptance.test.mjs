@@ -49,7 +49,7 @@ test('impact release backfills and verifies both formats at one journal head bef
     deployment: 'fixture-staging', release: 'candidate-image', snapshot: live.snapshotId, drainPath: '/proof/drain.json',
     drain: {
       deployment: 'fixture-staging', release: 'candidate-image', previousPublisher: 'prior-image',
-      observationId: 'drain-1', startsDisabled: true, inFlight: 0
+      observationId: 'drain-1', startsDisabled: true, inFlight: 0, observedAt: new Date().toISOString()
     }
   };
   const proof = await verifyImpactRelease(run, options);
@@ -58,10 +58,14 @@ test('impact release backfills and verifies both formats at one journal head bef
   assert.equal(proof.replayGeneration, rebuilt.generation);
   assert.deepEqual(commands, ['repair-models', 'describe-current', 'replay --through 5',
     `verify-impact-release --generation ${rebuilt.generation} --expect-position 5 --publisher-drain /proof/drain.json`]);
+  const minutes = count => new Date(Date.now() + count * 60_000).toISOString();
   for (const drain of [{ ...options.drain, inFlight: 1 }, { ...options.drain, inFlight: undefined },
-    { ...options.drain, deployment: 'different' }]) {
+    { ...options.drain, deployment: 'different' }, { ...options.drain, release: 'earlier-image' },
+    { ...options.drain, previousPublisher: options.release }, { ...options.drain, observedAt: undefined },
+    { ...options.drain, observedAt: 'yesterday' }, { ...options.drain, observedAt: minutes(-16) },
+    { ...options.drain, observedAt: minutes(2) }]) {
     const attempt = fixture();
-    await assert.rejects(verifyImpactRelease(attempt.run, { ...options, drain }), /previous publisher/);
+    await assert.rejects(verifyImpactRelease(attempt.run, { ...options, drain }), /previous publisher/i);
     assert.deepEqual(attempt.commands, []);
   }
 });

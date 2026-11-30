@@ -8,7 +8,12 @@ using static RuntimeKnowledge.Store.WorkspaceSql;
 
 namespace RuntimeKnowledge.Store;
 
-public sealed record OldPublisherDrain([property: JsonRequired] bool StartsDisabled, [property: JsonRequired] int InFlight);
+public sealed record OldPublisherDrain([property: JsonRequired] bool StartsDisabled, [property: JsonRequired] int InFlight,
+    [property: JsonRequired] DateTimeOffset ObservedAt)
+{
+    public static readonly TimeSpan MaximumAge = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(1);
+}
 
 public sealed record ReplayImpactDigest(string SnapshotId, string? LegacyDigest, string? IndexedDigest);
 public sealed record RebuildReport(Guid Generation, long ThroughPosition, string SnapshotId, string StateDigest)
@@ -37,10 +42,13 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
 
     /// <summary>Checks the snapshot formats after the deployment stops and drains the old publisher revision.</summary>
     public async Task<RebuildReport> VerifyImpactReleaseAsync(Guid replayGeneration, long expectedHead,
-        OldPublisherDrain drain, CancellationToken token)
+        OldPublisherDrain drain, CancellationToken token, TimeProvider? clock = null)
     {
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
         if (!drain.StartsDisabled || drain.InFlight != 0)
             throw new WorkspaceException("impactPublisherNotDrained", "Disable new starts and drain the previous publisher version.");
+        if (drain.ObservedAt > now + OldPublisherDrain.ClockSkew || now - drain.ObservedAt > OldPublisherDrain.MaximumAge)
+            throw new WorkspaceException("impactPublisherNotDrained", "Observe the publisher drain again; the observation is not current.");
 
         await using var connection = await db.OpenAsync(token);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
@@ -49,6 +57,13 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
             ?? throw new InvalidOperationException("Journal head is missing."));
         if (head != expectedHead)
             throw new WorkspaceException("rebuildStale", "The journal advanced. Rebuild through the current position.");
+        // A session we cannot inspect has a null state and counts as active.
+        if ((long)(await ScalarAsync(tx, """
+            SELECT count(*) FROM pg_stat_activity a JOIN pg_roles r ON r.oid = a.usesysid
+            WHERE a.pid <> pg_backend_pid() AND a.datname = current_database() AND NOT r.rolsuper
+              AND pg_has_role(a.usesysid, 'workspace_publisher', 'MEMBER') AND a.state IS DISTINCT FROM 'idle'
+            """, token))! > 0)
+            throw new WorkspaceException("impactPublisherNotDrained", "A publisher database session is still active; drain it and verify again.");
 
         var missing = (string?)await ScalarAsync(tx, """
             SELECT s.snapshot_id

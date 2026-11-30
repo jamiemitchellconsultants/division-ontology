@@ -18,8 +18,10 @@ Create and supply the two external named volumes for PostgreSQL and MinIO. The P
 For an upgrade to indexed impact reads, apply the additive migration and start the dual-format
 publisher while the previous API and Web images still serve traffic. Stop new starts of the
 previous publisher and wait for its current invocations to finish. Record the deployment and
-candidate release, the previous publisher revision, the drain observation ID, `startsDisabled: true`
-and `inFlight: 0` in a JSON file. Before replacing API and Web, run:
+candidate release, the previous publisher revision, the drain observation ID, `startsDisabled: true`,
+`inFlight: 0` and the observation time as ISO 8601 `observedAt` in a JSON file. Run the check below
+within 15 minutes of that observation, before replacing API and Web. It also refuses while any
+publisher database session is active, so retry once current publisher work has finished:
 
 ```sh
 node deploy/workspace/verify-replay.mjs impact-release DEPLOYMENT RELEASE SNAPSHOT DRAIN.json PROOF.json \

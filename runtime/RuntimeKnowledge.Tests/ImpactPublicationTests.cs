@@ -43,19 +43,67 @@ public sealed class ImpactPublicationTests
         {
             await blockedObjects.Entered.Task.WaitAsync(started.Token);
             var inFlight = await Assert.ThrowsAsync<WorkspaceException>(() => replay.VerifyImpactReleaseAsync(
-                rebuilt.Generation, head, new OldPublisherDrain(true, oldPublisher.IsCompleted ? 0 : 1), None));
+                rebuilt.Generation, head, new OldPublisherDrain(true, oldPublisher.IsCompleted ? 0 : 1, DateTimeOffset.UtcNow), None));
             Assert.Equal("impactPublisherNotDrained", inFlight.Code);
         }
         finally { blockedObjects.Release.TrySetResult(); }
         await oldPublisher;
         var missing = await Assert.ThrowsAsync<WorkspaceException>(() => replay.VerifyImpactReleaseAsync(
-            rebuilt.Generation, head, new OldPublisherDrain(true, 0), None));
+            rebuilt.Generation, head, new OldPublisherDrain(true, 0, DateTimeOffset.UtcNow), None));
         Assert.Equal("impactReleaseNotReady", missing.Code);
         Assert.Contains(oldCandidate, missing.Message);
         Assert.Equal(1, await scenario.Store.RepairModelsAsync(None));
-        var verified = await replay.VerifyImpactReleaseAsync(rebuilt.Generation, head, new OldPublisherDrain(true, 0), None);
+        var verified = await replay.VerifyImpactReleaseAsync(rebuilt.Generation, head, new OldPublisherDrain(true, 0, DateTimeOffset.UtcNow), None);
         Assert.Equal(rebuilt.StateDigest, verified.StateDigest);
         Assert.Equal(rebuilt.ImpactDigests, verified.ImpactDigests);
+    }
+
+    [Fact]
+    public async Task ApiReleaseRefusesAStaleDrainObservationAndAnActivePublisherSession()
+    {
+        await using var scenario = await Scenario.OpenAsync();
+        var id = scenario.Bundles.AddCorpusBundle("confluence");
+        await scenario.Store.StageAsync(id, None);
+        var head = await scenario.Store.ActivateAsync(id, None);
+        var replay = new ReplayStore(scenario.Db, scenario.Bundles);
+        var rebuilt = await replay.RebuildAsync(head, None);
+        var now = DateTimeOffset.UtcNow;
+        foreach (var observedAt in new[] { now - OldPublisherDrain.MaximumAge - TimeSpan.FromSeconds(1), now + TimeSpan.FromMinutes(2) })
+        {
+            var stale = await Assert.ThrowsAsync<WorkspaceException>(() => replay.VerifyImpactReleaseAsync(
+                rebuilt.Generation, head, new OldPublisherDrain(true, 0, observedAt), None));
+            Assert.Equal("impactPublisherNotDrained", stale.Code);
+        }
+
+        var login = $"publisher_probe_{Guid.NewGuid():N}";
+        var password = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+        await using var admin = await scenario.Db.OpenAsync(None);
+        await using (var create = new Npgsql.NpgsqlCommand(
+            $"CREATE ROLE {login} LOGIN PASSWORD '{password}'; GRANT workspace_publisher TO {login}; GRANT CONNECT ON DATABASE \"{admin.Database}\" TO {login}", admin))
+            await create.ExecuteNonQueryAsync(None);
+        try
+        {
+            var builder = new Npgsql.NpgsqlConnectionStringBuilder(scenario.ConnectionString) { Username = login, Password = password, Pooling = false };
+            await using (var publisher = new Npgsql.NpgsqlConnection(builder.ConnectionString))
+            {
+                await publisher.OpenAsync(None);
+                await using var work = await publisher.BeginTransactionAsync(None);
+                await using (var touch = new Npgsql.NpgsqlCommand("SELECT 1", publisher, work))
+                    await touch.ExecuteScalarAsync(None);
+                var active = await Assert.ThrowsAsync<WorkspaceException>(() => replay.VerifyImpactReleaseAsync(
+                    rebuilt.Generation, head, new OldPublisherDrain(true, 0, now), None));
+                Assert.Equal("impactPublisherNotDrained", active.Code);
+                await work.CommitAsync(None);
+                var idle = await replay.VerifyImpactReleaseAsync(rebuilt.Generation, head, new OldPublisherDrain(true, 0, now), None);
+                Assert.Equal(rebuilt.StateDigest, idle.StateDigest);
+            }
+        }
+        finally
+        {
+            await using var drop = new Npgsql.NpgsqlCommand(
+                $"REVOKE CONNECT ON DATABASE \"{admin.Database}\" FROM {login}; DROP ROLE {login}", admin);
+            await drop.ExecuteNonQueryAsync(None);
+        }
     }
 
     [Fact]
