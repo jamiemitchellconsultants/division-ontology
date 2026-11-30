@@ -93,6 +93,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [83](#entry-docs-feature-bound-contribution-responses-by-bytes) | 2026-11-29 | docs(feature): bound contribution responses by bytes | product | Keep 50 as the maximum entry count and qualify against a 5 MiB buffered response envelope. Graph attachments share the available bytes and provide independent continuations, including when a first page has space for zero entries. |
 | [84](#entry-docs-feature-design-byte-budgeted-contribution-reads) | 2026-11-29 | docs(feature): design byte-budgeted contribution reads | product | - Share one serialized response budget across graph attachments and issue a start cursor for a collection with a zero-entry prefix. |
 | [85](#entry-docs-feature-plan-workspace-api-working-set-increments) | 2026-11-29 | docs(feature): plan workspace API working-set increments | product | Plan four increments. Establish the authenticated and measured baseline first. Then deliver the narrow semantic query and byte-budgeted contribution delivery independently. |
+| [86](#entry-feat-workspace-bound-api-working-sets) | 2026-11-30 | feat(workspace): bound API working sets | product | Publish both impact formats through rollout, verify drain and replay evidence before switching the API and Web, and qualify the deployed working set with observed invocation memory and workload timing. |
 
 ---
 
@@ -2328,3 +2329,25 @@ Plan four increments. Establish the authenticated and measured baseline first. T
 Each active behaviour is delivered by exactly one increment. The build can stop at each green CI checkpoint, and the plan keeps the existing compatibility package for rollback during cutover. The release evidence measures the API instance, the serialized Lambda response and PostgreSQL against their own approved thresholds.
 
 AI-Fingerprint: sha256:7d60d9c89689
+
+---
+
+<a id="entry-feat-workspace-bound-api-working-sets"></a>
+
+## Entry 86 — 2026-11-30 — feat(workspace): bound API working sets
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The workspace needs predictable memory for impact requests across large snapshots while preserving search, trace and assessment results and allowing rollback during the read-format change.
+
+## Decision
+
+Publish both impact formats through rollout, verify drain and replay evidence before switching the API and Web, and qualify the deployed working set with observed invocation memory and workload timing.
+
+## Consequences
+
+The API reads pinned indexed windows and retains compatibility packages for the previous reader. Local parity and simulation evidence supplement the separate named deployment qualification.
+
+AI-Fingerprint: sha256:9b785429eb2d
