@@ -73,6 +73,37 @@ public sealed class ContributionPagingTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task RuntimeRelationshipDetailIsMeasuredAndRefusedOverTheBudgetOnBothHosts()
+    {
+        await using var api = await ApiFixture.OpenAsync("Keycloak");
+        var s = api.Scenario;
+        var writes = new ContributionStore(s.Db);
+        var small = await writes.ApplyAsync(s.Actor, new CreateRelationship(s.A, s.B,
+            RelationshipMeaning.Custom("Feeds", "Small explanation.")), None);
+        var large = await writes.ApplyAsync(s.Actor, new CreateRelationship(s.A, s.B,
+            RelationshipMeaning.Custom("Feeds", new string('"', 3 * 1024 * 1024))), None);
+        using var reader = api.ClientWithToken(["ReadKnowledgeGraph"]);
+        var lambda = api.CreateLambdaHost();
+
+        var detail = await PostAsync(reader, "/api/relationships/detail", new { runtimeId = small.Id });
+        await AssertMeasuredAsync(lambda, reader, "/api/relationships/detail", new RelationshipDetailRequest(RuntimeId: small.Id),
+            detail, output);
+
+        using (var response = await reader.PostAsJsonAsync("/api/relationships/detail", new { runtimeId = large.Id }))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+            using var body = await response.Content.ReadFromJsonAsync<JsonDocument>();
+            Assert.Equal("responseBudgetExceeded", body!.RootElement.GetProperty("code").GetString());
+        }
+        var gatewayRequest = ContributionResponseBudgetTests.Request("/api/relationships/detail",
+            JsonSerializer.Serialize(new RelationshipDetailRequest(RuntimeId: large.Id), WorkspaceJson.Options),
+            reader.DefaultRequestHeaders.Authorization?.ToString());
+        var refused = await lambda.FunctionHandlerAsync(gatewayRequest, new ContributionResponseBudgetTests.FixtureContext());
+        Assert.Equal(422, refused.StatusCode);
+        Assert.Contains("responseBudgetExceeded", refused.Body);
+    }
+
+    [Fact]
     public async Task GraphUsesOneBudgetAndAnIndependentCursorForADeferredOwner()
     {
         await using var api = await ApiFixture.OpenAsync("Keycloak", async s =>

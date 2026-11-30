@@ -35,7 +35,10 @@ internal static class ContributionReadRoutes
         var detail = await GraphQueries.RelationshipDetailAsync(tx, state, request, token);
         WorkspaceLinks.Append(context, WorkspaceLinks.RelationshipDetail);
         if (detail.Relationship.Key is not { } key)
-            return TypedResults.Ok(detail);
+        {
+            ContributionResponseBudget.PrepareHeaders(context);
+            return BoundedJson(JsonSerializer.SerializeToUtf8Bytes(detail, WireOptions), context, "detail");
+        }
         var owner = await ReadOwnerAsync(tx, state, head, "codifications", key, Guid.Empty, token);
         detail = detail with { Relationship = detail.Relationship with { CodificationPage = owner.Page } };
         return await WritePageAsync(tx, detail, [owner], context, "detail", token);
