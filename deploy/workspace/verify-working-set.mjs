@@ -187,9 +187,10 @@ function canonical(value) {
 
 // B9 compares hit identities, scores, order, text, provenance and index-pending status, so the digest
 // is computed here from the observed responses rather than accepted from the run record.
-export function semanticParityDigest(results, key) {
+export function semanticParityDigest(results, key, measured = new Map()) {
   if (!Array.isArray(results) || results.length === 0) throw new Error(`Supply observed semantic results for ${key}.`);
   const seen = new Set();
+  const used = new Set();
   const byQuery = new Map();
   for (const result of results) {
     const { query, limit, response } = result ?? {};
@@ -199,6 +200,11 @@ export function semanticParityDigest(results, key) {
     const id = `${limit}\u0000${query}`;
     if (seen.has(id)) throw new Error(`Duplicate semantic result for ${key}.`);
     seen.add(id);
+    const sample = measured.get(result.requestId);
+    if (!sample || used.has(result.requestId) || sample.parameters?.query !== query || sample.parameters?.limit !== limit) {
+      throw new Error(`Each semantic result must come from a distinct measured request with the same query and limit for ${key}.`);
+    }
+    used.add(result.requestId);
     if (typeof response?.snapshotId !== 'string' || !Array.isArray(response.hits) ||
         typeof response.indexPending !== 'boolean' || response.hits.length > limit) {
       throw new Error(`Semantic result is not a complete search response within its limit for ${key}.`);
@@ -221,10 +227,7 @@ export function semanticParityDigest(results, key) {
   }
   const ordered = [...results].sort((a, b) => a.query < b.query ? -1 : a.query > b.query ? 1 : a.limit - b.limit)
     .map(({ query, limit, response }) => [query, limit, response.snapshotId, response.indexPending,
-      response.hits.map(hit => canonical({
-        entityKey: hit.entityKey, annotationId: hit.annotationId ?? null, score: hit.score,
-        matchedText: hit.matchedText, provenance: hit.provenance
-      }))]);
+      response.hits.map(canonical)]);
   return createHash('sha256').update(JSON.stringify(ordered)).digest('hex');
 }
 
@@ -235,14 +238,19 @@ function summarizeSemanticGroups(run) {
 
   // For semantic workloads, elapsedMs is the client-measured statement duration.
   const timingsByGroup = new Map();
+  const samplesByGroup = new Map();
   for (const sample of run.workloads) {
     if (!sample.case.startsWith('semantic-')) continue;
     const key = semanticGroupKey(sample.parameters?.eligible, sample.concurrency);
     if (sample.status === null || sample.status < 200 || sample.status >= 300) {
       throw new Error(`Semantic sample needs a successful measurement for ${key}.`);
     }
-    if (!timingsByGroup.has(key)) timingsByGroup.set(key, []);
+    if (!timingsByGroup.has(key)) {
+      timingsByGroup.set(key, []);
+      samplesByGroup.set(key, new Map());
+    }
     timingsByGroup.get(key).push(sample.elapsedMs);
+    samplesByGroup.get(key).set(sample.requestId, sample);
   }
 
   const groups = new Map();
@@ -261,7 +269,7 @@ function summarizeSemanticGroups(run) {
     if (!Number.isSafeInteger(group.tempBytes) || group.tempBytes < 0) {
       throw new Error(`Supply measured temporary bytes for ${key}.`);
     }
-    const parityDigest = semanticParityDigest(group.results, key);
+    const parityDigest = semanticParityDigest(group.results, key, samplesByGroup.get(key));
     if (group.parityDigest !== undefined && group.parityDigest !== parityDigest) {
       throw new Error(`The recorded semantic parity digest does not match the observed results for ${key}.`);
     }

@@ -203,16 +203,19 @@ function semanticHit(index, score) {
     annotationId: index % 2 ? `00000000-0000-0000-0000-00000000000${index}` : null,
     matchedText: `Pinned text ${index}`,
     score,
-    provenance: { snapshotId: 'pinned-snapshot', source: 'fixture' }
+    provenance: { snapshotId: 'pinned-snapshot', source: 'fixture' },
+    annotation: index % 2 ? { id: `annotation-${index}`, annotation: { targetProvenance: { snapshotId: 'pinned-snapshot' } } } : null
   };
 }
 
-function semanticResults() {
+const semanticRequests = ['pinned search', 'pinned no match'].flatMap(query => [1, 100].map(limit => ({ query, limit })));
+
+function semanticResults(requestId) {
   const hits = [semanticHit(1, 0.9), semanticHit(2, 0.9), semanticHit(3, 0)];
-  return ['pinned search', 'pinned no match'].flatMap(query => [1, 100].map(limit => ({
-    query, limit,
+  return semanticRequests.map(({ query, limit }, index) => ({
+    query, limit, requestId: requestId(index),
     response: { snapshotId: 'pinned-snapshot', indexPending: false, hits: query === 'pinned search' ? hits.slice(0, limit) : [] }
-  })));
+  }));
 }
 
 function semanticRun(phase) {
@@ -223,7 +226,7 @@ function semanticRun(phase) {
     peakAboveIdleBytes: 64 * 1024 ** 2,
     tempBytes: 4096,
     p95Ms: 25,
-    results: semanticResults()
+    results: semanticResults(index => `${phase}-${eligible}-${concurrency}-${index}`)
   })));
   return {
     ...baseline,
@@ -236,7 +239,7 @@ function semanticRun(phase) {
         requestId: `${phase}-${eligible}-${concurrency}-${index}`,
         case: 'semantic-pinned-query',
         concurrency,
-        parameters: { eligible, limit: 100 },
+        parameters: { eligible, ...semanticRequests[index % semanticRequests.length] },
         status: 200,
         elapsedMs: index < 94 ? 5 : p95Ms
       })))
@@ -282,6 +285,18 @@ test('computes semantic parity from observed hits so a copied digest cannot hide
   assert.throws(() => compareSemanticRuns(original, copied(results => results.map(result => result.limit === 1
     ? { ...result, response: { ...result.response, hits: [...result.response.hits, semanticHit(9, 0)] } } : result))),
     /within its limit/i);
+  assert.throws(() => compareSemanticRuns(original, copied(results => results.map(result =>
+    result.query === 'pinned search' && result.limit === 100
+      ? { ...result, response: { ...result.response, hits: result.response.hits.map((hit, index) => index > 0 && hit.annotation
+        ? { ...hit, annotation: { ...hit.annotation, annotation: { targetProvenance: { snapshotId: 'other' } } } } : hit) } }
+      : result))), /parity differs/i);
+  for (const rebind of [
+    result => ({ ...result, requestId: 'unmeasured' }),
+    result => ({ ...result, requestId: `candidate-10000-1-${(semanticRequests.findIndex(r => r.query === result.query && r.limit === result.limit) + 1) % 4}` }),
+    result => ({ ...result, requestId: 'candidate-10000-1-0' })
+  ]) {
+    assert.throws(() => compareSemanticRuns(original, copied(results => results.map(rebind))), /measured request/i);
+  }
   const baselineDigest = original.groups[0].parityDigest;
   assert.equal(baselineDigest, undefined);
   assert.throws(() => compareSemanticRuns(original, { ...next, groups: [{ ...next.groups[0], parityDigest: 'c'.repeat(64) }, ...next.groups.slice(1)] }),
