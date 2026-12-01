@@ -11,7 +11,7 @@ Feature: docs/features/incremental-graph-expansion/
 
 ## Context
 
-ADR 0022 keeps one frame per focus, each with its own one-hop records, and a Back stack of those frames. In a wide view, following a node must keep everything loaded and fly to it (B13), nothing is unloaded within a view (B8), and the loaded graph is capped (B10, Q3). A frame per focus would duplicate the same records many times and could not share them across follows. Loaded graph is released on a direction change, reload or leaving the explorer (B8), and a contribution save restarts from the focus (U15).
+ADR 0022 keeps one frame per focus, each with its own one-hop records, and a Back stack of those frames. In a wide view, following a node must keep everything loaded and fly to it (B19), nothing is unloaded within a view (B8), and the loaded graph is capped (B10, Q10). A frame per focus would duplicate the same records many times and could not share them across follows. Loaded graph is released on a direction change, reload or leaving the explorer (B8), and a contribution save restarts from the focus (U15).
 
 ## Decision
 

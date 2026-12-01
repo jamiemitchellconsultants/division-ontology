@@ -11,7 +11,7 @@ Feature: docs/features/incremental-graph-expansion/
 
 ## Context
 
-ADR 0023 renders the explorer with a local, pinned Cytoscape module behind a small Blazor interop, with native HTML controls for keyboard use, and places neighbours on expanding rings of stable slots around a single focus. A wide view grows outward over many hops: nodes already drawn must never move (B4, Q6), new hops arrive in small steps (B4), labels too small to read hide (B11), busy nodes carry a marker (B9), and the scheduler needs to know which loaded nodes lie inside the expansion area and when the reader has stopped moving (B5–B7). Interaction must stay responsive up to the cap (Q2).
+ADR 0023 renders the explorer with a local, pinned Cytoscape module behind a small Blazor interop, with native HTML controls for keyboard use, and places neighbours on expanding rings of stable slots around a single focus. A wide view grows outward over many hops: nodes already drawn must never move (B4, Q6), new hops arrive in small steps (B4), labels too small to read hide (B11), busy nodes carry a marker (B9), and the scheduler needs to know which loaded nodes lie inside the expansion area and when the reader has stopped moving (B6, B7, B18). Interaction must stay responsive up to the cap (Q2).
 
 ## Decision
 

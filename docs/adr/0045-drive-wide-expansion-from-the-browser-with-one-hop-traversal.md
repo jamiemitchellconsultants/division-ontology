@@ -10,7 +10,7 @@ Feature: docs/features/incremental-graph-expansion/
 
 ## Context
 
-The explorer must keep expanding, nearest hops first, until the expansion area is covered, the reachable graph is exhausted or the loaded-graph cap is reached, and resume when the reader zooms out or pans (B2, B5–B7, B10). A busy node must load only its first page (B9). The traversal API walks up to eight hops breadth-first in pages of 100 paths, but it cannot stop on screen area, cannot cap each node at one page, and does not know where the reader is looking. Expansion has no hop limit (U10), so a server walk bounded by depth would not serve it either.
+The explorer must keep expanding, nearest hops first, until the expansion area is covered, the reachable graph is exhausted or the loaded-graph cap is reached, and resume when the reader zooms out or pans (B2, B6, B7, B18, B10). A busy node must load only its first page (B9). The traversal API walks up to eight hops breadth-first in pages of 100 paths, but it cannot stop on screen area, cannot cap each node at one page, and does not know where the reader is looking. Expansion has no hop limit (U10), so a server walk bounded by depth would not serve it either.
 
 ## Decision
 
