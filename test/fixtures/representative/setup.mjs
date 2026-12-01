@@ -4,9 +4,10 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { Writer, DataFactory } from 'n3';
 import { runCli } from '../../../src/cli.mjs';
+import { DEMO_PROFILE, PROFILES, demoSystems, demoOntology, writeDemoSource } from './demo-profile.mjs';
 
 const { namedNode, literal, quad } = DataFactory;
-const K = 'https://ontology-kit.dev/schema#', RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#', RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
+const K = 'https://ontology-kit.dev/schema#', RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#', RDFS = 'http://www.w3.org/2000/01/rdf-schema#', XSD = 'http://www.w3.org/2001/XMLSchema#';
 const marker = 'division-ontology-representative-fixture-v1\n';
 const definitions = [
   { name:'ecommerce', title:'Ecommerce', concepts:['Customer','Product','Basket','Order','OrderLine','Payment','DeliveryAddress','Refund'], container:'Storefront API', component:'Order processing', external:'warehouse', externalLabel:'Warehouse fulfilment', detail:'Orders are sent to Warehouse fulfilment for picking and dispatch.' },
@@ -17,32 +18,37 @@ function put(root, file, data) { const target=join(root,file); mkdirSync(dirname
 function git(root,...args) { return execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim(); }
 function init(root, origin) { mkdirSync(root,{recursive:true}); git(root,'init','-q','-b','main'); git(root,'config','user.name','Synthetic Fixture'); git(root,'config','user.email','fixture@example.invalid'); git(root,'remote','add','origin',origin); }
 function commit(root) { git(root,'add','.'); git(root,'commit','-qm','Create synthetic fixture'); return git(root,'rev-parse','HEAD'); }
-function graph(root, d) {
+function graph(root, d, demo = false) {
   const base=`https://example.test/${d.name}/graph#`, path='docs/architecture.md';
   put(root,path,`# ${d.title}\n\n${d.title} contains ${d.container}, which contains ${d.component}.\n${d.detail}\nThis is fabricated evidence for a synthetic acceptance fixture.\n`);
   const blob=git(root,'hash-object',path), w=new Writer();
   const add=(s,p,o)=>w.addQuad(quad(namedNode(base+s),namedNode(p),o));
   const iri=x=>namedNode(K+x), lit=x=>literal(String(x));
   const type=(s,t)=>add(s,RDF+'type',iri(t));
-  type('graph','SourceKnowledgeGraph'); add('graph',K+'schemaVersion',lit(1));
+  type('graph','SourceKnowledgeGraph'); add('graph',K+'schemaVersion',demo?literal('2',namedNode(XSD+'integer')):lit(1));
   for(const [name,label,kind] of [['system',d.title,'system'],['container',d.container,'component'],['component',d.component,'component'],['external',d.externalLabel,'system']]) { type(name,'GraphNode'); add(name,K+'kind',iri(kind)); add(name,RDFS+'label',lit(label)); }
-  type('evidence','GraphEvidence'); for(const [key,value] of Object.entries({path,startLine:1,endLine:5,blobId:blob})) add('evidence',K+key,lit(value)); add('evidence',K+'role',iri('implementation'));
+  type('evidence','GraphEvidence'); for(const [key,value] of Object.entries({path,startLine:1,endLine:5,blobId:blob})) add('evidence',K+key,lit(value)); add('evidence',K+'role',iri(demo?'role-implementation':'implementation'));
   for(const [name,subject,object,relationship] of [['contains-system','system','container','contains'],['contains-container','container','component','contains'],['connects','system','external','communicates-with']]) { type(name,'GraphAssertion'); add(name,K+'subject',namedNode(base+subject)); add(name,K+'object',namedNode(base+object)); add(name,K+'relationship',iri(relationship)); add(name,K+'basis',iri('direct')); add(name,K+'evidence',namedNode(base+'evidence')); }
-  for(const [name,selector,status,reason] of [['docs','docs/**','covered',null],['code','src/**','unknown','No application code is included in this synthetic fixture.'],['private','private/**','excluded','Private integration details are deliberately omitted.']]) { type(name,'GraphCoverage'); add(name,K+'pathSelector',lit(selector)); add(name,K+'priority',lit(1)); add(name,K+'status',iri(status)); if(reason) add(name,K+'reason',lit(reason)); }
+  for(const [name,selector,status,reason] of [['docs','docs/**','covered',null],...(demo?[]:[['code','src/**','unknown','No application code is included in this synthetic fixture.']]),['private','private/**','excluded','Private integration details are deliberately omitted.']]) { type(name,'GraphCoverage'); add(name,K+'pathSelector',lit(selector)); add(name,K+'priority',lit(1)); add(name,K+'status',iri(status)); if(reason) add(name,K+'reason',lit(reason)); }
   let turtle; w.end((error,text)=>{ if(error) throw error; turtle=text; }); put(root,'graph/manifest.ttl',turtle);
-  put(root,'ontology.config.json',JSON.stringify({sourceGraph:{enabled:true,root:'graph',evidence:{implementation:['docs/**']}}},null,2)+'\n');
+  const evidence=demo?{implementation:['docs/**','src/**'],'selected-document':['docs/adr/**','docs/behaviours.md']}:{implementation:['docs/**']};
+  put(root,'ontology.config.json',JSON.stringify({sourceGraph:{enabled:true,root:'graph',evidence}},null,2)+'\n');
   return {base,blob};
 }
-export async function setup(directory) {
+export async function setup(directory, { profile = 'standard' } = {}) {
+  if(!PROFILES.includes(profile)) throw new Error(`Unknown fixture profile ${profile}; use ${PROFILES.join(' or ')}`);
+  const demo=profile===DEMO_PROFILE;
   const root=resolve(directory); mkdirSync(root); put(root,'.fixture-marker',marker);
   try {
-    const divisionRoot=join(root,'division'), sources=[], checkouts=new Map(), data=[];
+    const divisionRoot=join(root,'division'), sources=[], checkouts=new Map(), data=[], demoMappings=[], demoBindings=[];
     for(const d of definitions) {
       const id=`fixture/${d.name}`, path=join(root,d.name), url=`https://github.com/${id}.git`, namespace=`https://example.test/${d.name}/ontology#`;
       init(path,url);
       const classes=d.concepts.map(c=>`:${c} a owl:Class; rdfs:label "${c}"; rdfs:comment "Synthetic ${d.name} ${c} concept." .`).join('\n');
-      put(path,'docs/ontology.ttl',`@prefix : <${namespace}> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n${classes}\n`);
-      const info=graph(path,d); commit(path); data.push({...d,id,...info}); checkouts.set(id,path);
+      put(path,'docs/ontology.ttl',demo?demoOntology(demoSystems.get(d.name),namespace):`@prefix : <${namespace}> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n${classes}\n`);
+      const info=graph(path,d,demo);
+      if(demo) { const extra=writeDemoSource(path,demoSystems.get(d.name),{id,base:info.base}); demoMappings.push(...extra.mappings); demoBindings.push(...extra.bindings); }
+      commit(path); data.push({...d,id,...info}); checkouts.set(id,path);
       sources.push({id,url,ref:'main',ontologyPath:'docs/ontology.ttl',namespace});
     }
     init(divisionRoot,'https://github.com/fixture/division.git');
@@ -56,6 +62,8 @@ export async function setup(directory) {
       const target=data.find(x=>x.name===d.external);
       if(target) bindings.push({fromSourceId:d.id,externalNodeIri:d.base+'external',toSourceId:target.id,targetNodeIri:target.base+'system',sourceAssertionIri:d.base+'connects',sourceEvidenceIri:d.base+'evidence',identityEvidence:{sourceId:d.id,path:'docs/architecture.md',startLine:3,endLine:4,blobId:d.blob,reason:'Synthetic scenario explicitly identifies the destination system.'}});
     }
+    mappings.push(...demoMappings);
+    for(const {toSystem,...b} of demoBindings) bindings.push({...b,toSourceId:`fixture/${toSystem}`,targetNodeIri:`https://example.test/${toSystem}/graph#system`});
     put(divisionRoot,'c4/mappings.json',JSON.stringify({schemaVersion:1,mappings},null,2)+'\n');
     put(divisionRoot,'c4/bindings.json',JSON.stringify({schemaVersion:1,bindings},null,2)+'\n');
     const args=[...checkouts].flatMap(([id,path])=>['--checkout',`${id}=${path}`]);
@@ -72,6 +80,7 @@ export function teardown(directory) {
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [action,directory,...extra]=process.argv.slice(2);
-  if(!['setup','teardown'].includes(action) || !directory || extra.length) { console.error('Usage: node test/fixtures/representative/setup.mjs setup|teardown /absolute/new-directory'); process.exitCode=1; }
-  else try { if(!directory.startsWith('/')) throw new Error('Provide an absolute directory path'); if(action==='setup') { const f=await setup(directory); console.log(`Synthetic fixture created at ${f.root}\nCatalog and registry commit: ${f.commit}\nSee fixture.json for checkout paths.`); } else { teardown(directory); console.log('Synthetic fixture removed.'); } } catch(error) { console.error(error.message); process.exitCode=1; }
+  const profile=extra.length===2 && extra[0]==='--profile' && action==='setup' ? extra[1] : undefined;
+  if(!['setup','teardown'].includes(action) || !directory || (extra.length && !profile)) { console.error('Usage: node test/fixtures/representative/setup.mjs setup /absolute/new-directory [--profile standard|demo]\n       node test/fixtures/representative/setup.mjs teardown /absolute/directory'); process.exitCode=1; }
+  else try { if(!directory.startsWith('/')) throw new Error('Provide an absolute directory path'); if(action==='setup') { const f=await setup(directory,{profile}); console.log(`Synthetic fixture created at ${f.root}\nCatalog and registry commit: ${f.commit}\nSee fixture.json for checkout paths.`); } else { teardown(directory); console.log('Synthetic fixture removed.'); } } catch(error) { console.error(error.message); process.exitCode=1; }
 }
