@@ -189,8 +189,11 @@ services:
         target: /srv/appsettings.json
       - source: web-routing
         target: /etc/caddy/Caddyfile
+    # Publish on both loopback addresses. Chrome can resolve workspace.localhost to ::1,
+    # and if only 127.0.0.1 is published it reports ERR_CONNECTION_REFUSED.
     ports:
       - 127.0.0.1:${WORKSPACE_PORT:-8087}:${WORKSPACE_PORT:-8087}
+      - "[::1]:${WORKSPACE_PORT:-8087}:${WORKSPACE_PORT:-8087}"
     networks:
       default:
         aliases: [workspace.localhost]

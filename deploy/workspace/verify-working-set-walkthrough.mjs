@@ -54,7 +54,10 @@ async function localWalkthrough(check) {
   } catch {
     throw new Error('Could not find the published port for the disposable workspace.');
   }
-  assert.equal(binding, `127.0.0.1:${origin.port}`, 'The browser origin must belong to the selected Compose project.');
+  const loopback = [`127.0.0.1:${origin.port}`, `[::1]:${origin.port}`];
+  const bindings = binding.split('\n').map(line => line.trim()).filter(Boolean);
+  assert.ok(bindings.length > 0 && bindings.every(line => loopback.includes(line)),
+    'The browser origin must belong to the selected Compose project.');
 
   const browser = await chromium.launch();
   try {
