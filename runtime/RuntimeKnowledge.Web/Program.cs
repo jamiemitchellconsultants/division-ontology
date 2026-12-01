@@ -22,4 +22,5 @@ builder.Services.AddScoped<DraftState>();
 builder.Services.AddSingleton<AssessmentDraft>();
 builder.Services.AddSingleton(new GraphEvidenceRepositories(
     builder.Configuration.GetSection("EvidenceRepositories").Get<Dictionary<string, string>>() ?? []));
+builder.Services.AddSingleton(GraphExpansionOptions.FromConfiguration(builder.Configuration));
 await builder.Build().RunAsync();
