@@ -58,12 +58,15 @@ export function loadSourceGraph({checkout,commit,config}) {
     matches(selector,''); coverage.push({iri,selector,status,priority,reason});
   }
   const graph={status:'available',schemaVersion,nodes,assertions,evidence,coverage};
+  // Many evidence records cite the same file; read each path once per load of this pinned commit.
+  const reads=new Map();
+  const readOnce=path=>{if(!reads.has(path)) reads.set(path,readAtCommit(checkout,commit,path)); return reads.get(path);};
   for(const iri of resources('GraphEvidence')) {
     const path=one(iri,K+'path','Literal'), startLine=Number(one(iri,K+'startLine','Literal')), endLine=Number(one(iri,K+'endLine','Literal')), blobId=one(iri,K+'blobId','Literal'), roleIri=one(iri,K+'role','NamedNode');
     const role = EVIDENCE_ROLES.find(key =>
       roleIri === K + 'role-' + key || (schemaVersion === 1 && roleIri === K + key));
     if (!role) throw new Error(`evidence role selector mismatch on ${iri}: ${roleIri}`);
-    const content=readAtCommit(checkout,commit,path);
+    const content=readOnce(path);
     if(content===null) throw new Error('evidence path missing');
     const bytes=Buffer.from(content), actual=createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
     if(actual!==blobId) throw new Error('evidence blob mismatch');

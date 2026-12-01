@@ -29,6 +29,8 @@ export function buildImpactBundle({ snapshot, registry, masterList = null, catal
     const { id, commit, checkout, config, graphState: g } = source;
     if (g.status !== 'available') continue;
     for (const evidence of g.evidence.values()) {
+      // Evidence records often share a file; its pinned bytes are the same, so read it once.
+      if (files.has(JSON.stringify(['graphEvidence', id, evidence.path]))) continue;
       include('graphEvidence', id, evidence.path, pinnedBytes(checkout, commit, evidence.path));
     }
   }

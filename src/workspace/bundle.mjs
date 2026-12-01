@@ -164,6 +164,8 @@ export function buildBundle({ divisionRoot, catalogCommit, registryCommit = null
         if (path.endsWith('.ttl')) include('graphTurtle', id, path, pinnedBytes(checkout, commit, path));
       }
       for (const evidence of graphState.evidence.values()) {
+        // Evidence records often share a file; its pinned bytes are the same, so read it once.
+        if (files.has(JSON.stringify(['graphEvidence', id, evidence.path]))) continue;
         include('graphEvidence', id, evidence.path, pinnedBytes(checkout, commit, evidence.path));
       }
     }
