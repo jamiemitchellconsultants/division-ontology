@@ -98,6 +98,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [88](#entry-feat-fixture-add-a-demo-profile-with-realistic-system-content) | 2026-12-01 | feat(fixture): add a demo profile with realistic system content | product | Add the richer content as an opt-in `demo` profile layered on the standard fixture, and point only the demo commands at it. |
 | [89](#entry-po-vision-incremental-graph-expansion) | 2026-12-01 | [PO] Vision: incremental graph expansion | product | The explorer will open from a search result on the chosen entity with at least its one-hop neighbours, then expand further hops automatically and progressively until the loaded graph covers about nine times the visible area at the current… |
 | [90](#entry-analyst-behaviours-incremental-graph-expansion) | 2026-12-01 | [Analyst] Behaviours: incremental graph expansion | product | Seventeen behaviours (B1–B17) and eight quality attributes (Q1–Q8). |
+| [91](#entry-analyst-behaviours-amendment-incremental-graph-expansion) | 2026-12-01 | [Analyst] Behaviours amendment: incremental graph expansion | product | - B5 is retired for B18: the expansion area is covered when every loaded node inside it is expanded, busy or failed; empty patches can remain until the reader zooms out or pans. |
 
 ---
 
@@ -2451,3 +2452,31 @@ The architect must change the one-hop request pattern and ring layout from the e
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
 AI-Fingerprint: sha256:18c8354564e2
+
+---
+
+<a id="entry-analyst-behaviours-amendment-incremental-graph-expansion"></a>
+
+## Entry 91 — 2026-12-01 — [Analyst] Behaviours amendment: incremental graph expansion
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Running feature-analyze on the architecture (PR #291) found that "the loaded graph covers the whole expansion area" (B5, Q4) could not be built or tested, because unloaded graph has no position and outward, never-moving placement leaves empty patches. It also found that Back cannot restore a viewport once a direction change, reload or save has released the loaded graph (B13), and that Q3's "at most 1,500" contradicted the soft cap the user chose at architect review.
+
+## Decision
+
+- B5 is retired for B18: the expansion area is covered when every loaded node inside it is expanded, busy or failed; empty patches can remain until the reader zooms out or pans.
+- B13 is retired for B19: Back restores focus, viewport and selection within the same exploration; after a direction change, reload or save it restores focus and direction, restarts expansion, fits the view and says so.
+- Q3 is retired for Q10: the cap is a soft target; in-flight pages complete in full.
+- Q4 is retired for Q9: at stop no loaded node inside the area is unexpanded; the share of grid cells with loaded nodes is reported, not judged.
+- B6 and B7 keep their ids with wording refined to "covered"; B7 expands nodes that come into the area.
+
+## Consequences
+
+PR #291's architecture traceability must move from B5, B13, Q3 and Q4 to B18, B19, Q10 and Q9; its mechanisms already match. Acceptance no longer has to infer where unloaded graph would be.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+AI-Fingerprint: sha256:035e1f9af2da
