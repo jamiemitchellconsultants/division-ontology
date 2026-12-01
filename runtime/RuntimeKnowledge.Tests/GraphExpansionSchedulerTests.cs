@@ -65,6 +65,80 @@ public sealed class GraphExpansionSchedulerTests
     }
 
     [Fact]
+    public async Task ACoveredStopResumesForNewlyExposedNodesAndRevisitsIssueNoRequests()
+    {
+        var api = new FakeApi();
+        var scheduler = Scheduler(api);
+        var graph = new GraphExploration(A, "outgoing", 1);
+        await scheduler.Start(graph, A);
+        api.Reply(A, Page(A, B, C));
+        await scheduler.OfferCandidates(1, graph.Revision, [B], true);
+        api.Reply(B, Page(B));
+        await scheduler.OfferCandidates(1, graph.Revision, [B], true);
+        Assert.Equal(ExpansionStop.Covered, scheduler.Stop);
+        await scheduler.OfferCandidates(1, graph.Revision, [C], true);
+        Assert.Equal(C, api.Pending.Single().Request.Start);
+        Assert.False(scheduler.Running is false);
+        api.Reply(C, Page(C));
+        Assert.Equal(ExpansionStop.AllReachable, scheduler.Stop);
+        var log = api.Started.ToList();
+        await scheduler.OfferCandidates(1, graph.Revision, [A, B, C], true);
+        Assert.Equal(log, api.Started);
+        Assert.Equal(1, api.Started.Count(key => key == C));
+    }
+
+    [Fact]
+    public async Task MovementAloneCannotResumeFailedCappedOrOutOfDateStops()
+    {
+        var failing = new FakeApi();
+        var scheduler = Scheduler(failing);
+        var graph = new GraphExploration(A, "outgoing", 1);
+        await scheduler.Start(graph, A);
+        failing.Reply(A, Page(A, B, C));
+        await scheduler.OfferCandidates(1, graph.Revision, [B], true);
+        failing.Fail(B, new WorkspaceApiException(HttpStatusCode.ServiceUnavailable));
+        Assert.Equal(ExpansionStop.Failed, scheduler.Stop);
+        await scheduler.OfferCandidates(1, graph.Revision, [C], true);
+        Assert.Empty(failing.Pending);
+
+        var capped = new FakeApi();
+        var capScheduler = Scheduler(capped, cap: 3);
+        var capGraph = new GraphExploration(A, "outgoing", 1);
+        await capScheduler.Start(capGraph, A);
+        capped.Reply(A, Page(A, B, C));
+        await capScheduler.OfferCandidates(1, capGraph.Revision, [B], true);
+        Assert.Empty(capped.Pending);
+        Assert.Equal(ExpansionStop.CapReached, capScheduler.Stop);
+
+        var stale = new FakeApi();
+        var staleScheduler = Scheduler(stale);
+        var staleGraph = new GraphExploration(A, "outgoing", 1);
+        await staleScheduler.Start(staleGraph, A);
+        stale.Reply(A, Page(A, B, C));
+        await staleScheduler.OfferCandidates(1, staleGraph.Revision, [B], true);
+        stale.Reply(B, Page(B) with { SnapshotId = "s2" });
+        await staleScheduler.OfferCandidates(1, staleGraph.Revision, [C], true);
+        Assert.Empty(stale.Pending);
+        Assert.Equal(ExpansionStop.OutOfDate, staleScheduler.Stop);
+    }
+
+    [Fact]
+    public async Task DispatchReadsTheLatestEligibleSetWhenASlotFrees()
+    {
+        var api = new FakeApi();
+        var scheduler = Scheduler(api, concurrency: 1);
+        var graph = new GraphExploration(A, "outgoing", 1);
+        await scheduler.Start(graph, A);
+        api.Reply(A, Page(A, B, C, D));
+        await scheduler.OfferCandidates(1, graph.Revision, [B], true);
+        await scheduler.OfferCandidates(1, graph.Revision, [C], true);
+        await scheduler.OfferCandidates(1, graph.Revision, [D], true);
+        api.Reply(B, Page(B));
+        Assert.Equal(D, api.Pending.Single().Request.Start);
+        Assert.DoesNotContain(C, api.Started);
+    }
+
+    [Fact]
     public async Task AStartWithTheEntryAlreadyMergedSendsNoEntryRequest()
     {
         var api = new FakeApi();

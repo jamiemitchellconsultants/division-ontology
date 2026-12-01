@@ -80,6 +80,22 @@ export function insideArea(area, positions, ids) {
   });
 }
 
+export function settle(callback, delayMs = 250) {
+  let timer = null;
+  const run = (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      callback(...args);
+    }, delayMs);
+  };
+  run.cancel = () => {
+    clearTimeout(timer);
+    timer = null;
+  };
+  return run;
+}
+
 export function badgeHit(node, position) {
   if (!position || !node.hasClass('busy')) return false;
   const centre = node.position();
@@ -124,6 +140,7 @@ export function createRenderer(cy, callbacks, options = {}) {
   const extent = options.extent ?? (() => cy.extent());
   let generation, model, positions = {}, occupancy = new Set(), parents = {};
   let pendingNodes = [], pendingEdges = [], scheduled = null, needsFit = false, disposed = false, lastReport = null;
+  let moving = false, fitting = false;
 
   const nodeClasses = (element, node) => {
     element.toggleClass('focus', node.id === model.focus);
@@ -173,7 +190,9 @@ export function createRenderer(cy, callbacks, options = {}) {
     const placedSet = new Set(drawn);
     pendingNodes = pendingNodes.filter(id => !placedSet.has(id));
     if (needsFit && pendingNodes.length === 0 && pendingEdges.length === 0) {
+      fitting = true;
       cy.fit(cy.elements(), 34);
+      fitting = false;
       needsFit = false;
     }
     report();
@@ -186,7 +205,7 @@ export function createRenderer(cy, callbacks, options = {}) {
   };
 
   const report = () => {
-    if (disposed || !model) return;
+    if (disposed || !model || moving) return;
     const fullyDrawn = pendingNodes.length === 0 && pendingEdges.length === 0;
     const drawn = model.nodes.filter(node => Object.hasOwn(positions, node.id) && node.expansion === 'Unexpanded').map(node => node.id);
     const ids = insideArea(expansionArea(extent()), positions, drawn);
@@ -195,6 +214,16 @@ export function createRenderer(cy, callbacks, options = {}) {
     lastReport = key;
     callbacks.candidates?.(generation, model.revision, ids, fullyDrawn);
   };
+
+  const settled = settle(() => {
+    moving = false;
+    report();
+  }, options.settleMs ?? 250);
+  cy.on('viewport', () => {
+    if (disposed || fitting) return;
+    moving = true;
+    settled();
+  });
 
   return {
     render(next) {
@@ -209,6 +238,8 @@ export function createRenderer(cy, callbacks, options = {}) {
         pendingEdges = [];
         needsFit = true;
         lastReport = null;
+        moving = false;
+        settled.cancel();
         if (scheduled !== null) cancelFrame(scheduled);
         scheduled = null;
       }
@@ -234,6 +265,7 @@ export function createRenderer(cy, callbacks, options = {}) {
     },
     dispose() {
       disposed = true;
+      settled.cancel();
       if (scheduled !== null) cancelFrame(scheduled);
       scheduled = null;
     },

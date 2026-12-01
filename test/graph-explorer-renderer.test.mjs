@@ -237,3 +237,47 @@ test('candidate reports list only drawn unexpanded nodes inside the area and are
     cy.destroy();
   }
 });
+
+test('a viewport burst reports only its last extent and disposal cancels a report', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { settle } = await import(new URL('graph-diagram.mjs', web));
+  const seen = [];
+  const report = settle(value => seen.push(value), 250);
+  report('first');
+  t.mock.timers.tick(200);
+  report('last');
+  t.mock.timers.tick(249);
+  assert.deepEqual(seen, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(seen, ['last']);
+  report('after');
+  report.cancel();
+  t.mock.timers.tick(250);
+  assert.deepEqual(seen, ['last']);
+});
+
+test('panning reports newly exposed nodes once after the viewport settles', async () => {
+  let area = { x1: -100, y1: -100, w: 200, h: 200 };
+  const { cy, renderer, reports, flush } = await headlessRenderer({ extent: () => area, settleMs: 20 });
+  try {
+    const ids = ['a', ...Array.from({ length: 80 }, (_, i) => 'n' + i)];
+    renderer.render(modelOf(1, 1, ids, ids.slice(1).map(id => ['a', id])));
+    flush();
+    const before = reports.length;
+    const initial = new Set(reports.at(-1)[2]);
+    area = { x1: 1500, y1: -100, w: 200, h: 200 };
+    cy.panBy({ x: -10, y: 0 });
+    cy.panBy({ x: -10, y: 0 });
+    renderer.render(modelOf(1, 1, ids, ids.slice(1).map(id => ['a', id])));
+    assert.equal(reports.length, before, 'no report while the viewport is moving');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(reports.length, before + 1);
+    assert.notDeepEqual(new Set(reports.at(-1)[2]), initial);
+    renderer.dispose();
+    cy.panBy({ x: 5, y: 0 });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(reports.length, before + 1);
+  } finally {
+    cy.destroy();
+  }
+});
