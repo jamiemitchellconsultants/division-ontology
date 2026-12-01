@@ -143,3 +143,116 @@ async function expect(condition, description) {
   }
   throw new assert.AssertionError({ message: 'Timed out: ' + description });
 }
+
+const treeRoot = { sourceId: 'fixture/ecommerce', kind: 'node', identifier: 'urn:synthetic:tree' };
+const treeKey = path => path === '' ? treeRoot : { ...treeRoot, identifier: 'urn:synthetic:tree' + path };
+
+function treePage(start, snapshot) {
+  const path = start.identifier.slice('urn:synthetic:tree'.length);
+  const children = path.length >= 7 ? [] : [0, 1, 2].map(n => path + '/' + n);
+  const entity = key => ({ key, label: key.identifier, available: true, annotationPage: { entries: [] },
+    provenance: { key, sourceCommit: 'synthetic', snapshotId: snapshot, basis: null, evidence: [] } });
+  return {
+    snapshotId: snapshot, gaps: [], truncated: false,
+    entities: [entity(start), ...children.map(child => entity(treeKey(child)))],
+    paths: children.map(child => ({ steps: [{ key: { ...treeRoot, kind: 'assertion', identifier: 'urn:synthetic:edge' + child },
+      runtimeId: null, from: start, to: treeKey(child), label: 'contains', direction: 'outgoing', origin: 'published',
+      provenance: null }] }))
+  };
+}
+
+async function openTree(page, origin, snapshot) {
+  const log = [];
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.route('**/api/traverse', route => {
+    const body = route.request().postDataJSON();
+    log.push({ start: body.start.identifier, direction: body.direction, cursor: body.cursor ?? null, at: Date.now() });
+    return route.fulfill({ status: 200, contentType: 'application/json', json: treePage(body.start, snapshot) });
+  });
+  await page.goto(origin + '/graph/' + encode(treeRoot) + '?direction=outgoing');
+  await page.locator('[data-graph-diagram]').waitFor();
+  await page.waitForFunction(() => /^The visible area is loaded/.test(document.querySelector('[data-graph-expansion]')?.textContent ?? ''));
+  return log;
+}
+
+const state = page => page.evaluate(async () => {
+  const host = document.querySelector('[data-graph-diagram]');
+  const bridge = await import(new URL(host.dataset.graphModule, document.baseURI));
+  return bridge.diagramFor(host).inspectState();
+});
+
+const outside = ({ area, nodes }) => nodes
+  .filter(node => node.expansion === 'Unexpanded' && (node.x < area.x1 || node.x > area.x2 || node.y < area.y1 || node.y > area.y2))
+  .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))[0];
+
+const inside = ({ area }, node) => node.x >= area.x1 && node.x <= area.x2 && node.y >= area.y1 && node.y <= area.y2;
+const requestedCount = (log, identifier) => log.filter(entry => entry.start === identifier).length;
+
+async function canvasCentre(page) {
+  const box = await page.locator('[data-graph-diagram]').boundingBox();
+  return { box, x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+export async function e6({ origin, snapshot, login, stage, pass }) {
+  const page = await login('reader');
+  page.setDefaultTimeout(45000);
+  const log = await openTree(page, origin, snapshot);
+  const target = outside(await state(page));
+  assert.ok(target, 'The synthetic tree must leave an unexpanded node outside the area');
+  const before = log.length;
+  stage('E6 zoom out until the area admits ' + target.label);
+  const { x, y } = await canvasCentre(page);
+  await page.mouse.move(x, y);
+  for (let step = 0; step < 30 && !inside(await state(page), target); step++) await page.mouse.wheel(0, 200);
+  await expect(() => requestedCount(log, target.label) === 1, 'one request for the exposed node after the viewport settles');
+  assert.ok(log.length > before);
+  pass('E6', 'Zooming out after a stop sends new traversal requests', (log.length - before) + ' new requests, ' + target.label + ' requested once');
+}
+
+export async function e7({ origin, snapshot, login, stage, pass }) {
+  const page = await login('reader');
+  page.setDefaultTimeout(45000);
+  const log = await openTree(page, origin, snapshot);
+  const target = outside(await state(page));
+  assert.ok(target, 'The synthetic tree must leave an unexpanded node outside the area');
+  stage('E7 pan in small steps and pause');
+  const { box } = await canvasCentre(page);
+  const from = { x: box.x + box.width - 20, y: box.y + 20 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  const direction = Math.sign(target.x) || 1;
+  for (let step = 0; step < 60 && !inside(await state(page), target); step++) {
+    await page.mouse.move(from.x - direction * (step + 1) * 8, from.y, { steps: 2 });
+    assert.equal(requestedCount(log, target.label), 0, 'No request for newly exposed nodes while moving');
+  }
+  await page.mouse.up();
+  await expect(() => requestedCount(log, target.label) === 1, 'exactly one request after the pan settles');
+  await page.waitForTimeout(600);
+  assert.equal(requestedCount(log, target.label), 1);
+  pass('E7', 'Panning to the edge requests newly exposed nodes once, after the pause', target.label + ' requested once after settle');
+}
+
+export async function e8({ origin, snapshot, login, stage, pass }) {
+  const page = await login('reader');
+  page.setDefaultTimeout(45000);
+  const log = await openTree(page, origin, snapshot);
+  const identities = () => log.map(entry => entry.start + '|' + entry.direction + '|' + entry.cursor).sort();
+  const settled = await state(page);
+  const requests = identities();
+  const positions = Object.fromEntries(settled.nodes.map(node => [node.id, [node.x, node.y]]));
+  stage('E8 zoom in, pan back, wait for the debounced report');
+  const { x, y } = await canvasCentre(page);
+  await page.mouse.move(x, y);
+  for (let step = 0; step < 5; step++) await page.mouse.wheel(0, -200);
+  await page.mouse.move(x + 100, y + 100);
+  await page.mouse.down();
+  await page.mouse.move(x - 50, y - 50, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(800);
+  const after = await state(page);
+  assert.deepEqual(identities(), requests);
+  assert.deepEqual(Object.fromEntries(after.nodes.filter(node => positions[node.id]).map(node => [node.id, [node.x, node.y]])), positions);
+  assert.deepEqual(after.nodes.map(node => node.id).filter(id => positions[id]).sort(), Object.keys(positions).sort());
+  pass('E8', 'Zooming in and panning back over covered territory sends no requests and moves nothing',
+    requests.length + ' requests and ' + Object.keys(positions).length + ' positions unchanged');
+}

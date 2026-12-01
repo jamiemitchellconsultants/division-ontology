@@ -337,6 +337,14 @@ export function mount(host, dotNetCallbacks) {
       renderer.render(model);
     },
 
+    inspectState() {
+      const extent = cy.extent();
+      return {
+        zoom: cy.zoom(), pan: cy.pan(), extent, area: expansionArea(extent),
+        nodes: cy.nodes().map(node => ({ id: node.id(), label: node.data('label'), expansion: node.data('expansion'), ...node.position() }))
+      };
+    },
+
     modelPositions() {
       return { ...renderer.positions };
     },
