@@ -1,3 +1,10 @@
+---
+feature: 277
+slug: incremental-graph-expansion
+phase: dev-plan
+sources: [01-vision.md, 02-behaviours.md, 03-architecture.md]
+---
+
 # Incremental Graph Expansion Implementation Plan
 
 > **For agentic workers:** Use `superpowers:subagent-driven-development` or `superpowers:executing-plans` to build this plan task by task after the plan PR is merged. Steps use checkbox syntax for tracking. Read the matching task in the detailed plan before writing its tests. Build one increment per session and stop at each increment boundary.
@@ -8,7 +15,7 @@
 
 **Tech stack** .NET 10.0.402 with the `runtime/global.json` patch policy, Blazor WebAssembly, Cytoscape.js 3.35.0 (pinned, unchanged), xUnit and bUnit, Node.js `node:test`, and the existing Playwright graph regression suite.
 
-**Spec** [Vision](../../../features/incremental-graph-expansion/01-vision.md) · [Behaviours B1–B19, Q1–Q10](../../../features/incremental-graph-expansion/02-behaviours.md) · [Architecture and ADRs 0045–0048](../../../features/incremental-graph-expansion/03-architecture.md) · Detailed implementation plan: `docs/detailed-implementations/incremental-graph-expansion/` (not yet written)
+**Spec** [Vision](../../../features/incremental-graph-expansion/01-vision.md) · [Behaviours B1–B19, Q1–Q10](../../../features/incremental-graph-expansion/02-behaviours.md) · [Architecture and ADRs 0045–0048](../../../features/incremental-graph-expansion/03-architecture.md). The increment names below link to the detailed plans.
 
 ## Increments
 
@@ -16,11 +23,11 @@ The workspace's authentication, CI and deployment already serve the explorer, so
 
 | Increment | Behaviour ids | Quality attributes to respect | Tasks |
 | --- | --- | --- | --- |
-| 1 — Expand on open | B1, B2, B3, B4, B9, B10, B12, B18 | Q2, Q6, Q7, Q8, Q10 | 1–5 |
-| 2 — Follow the view | B6, B7, B8 | Q2, Q9 | 6–7 |
-| 3 — Fly to a node | B14, B17, B19 | Q6, Q7 | 8–9 |
-| 4 — Measure for acceptance | B15, B16 | Q1, Q2, Q5, Q6, Q9, Q10 | 10–13 |
-| 5 — Level of detail | B11 | Q2, Q7 | 14 |
+| [1 — Expand on open](../../../detailed-implementations/incremental-graph-expansion/i1-expand-on-open.md) | B1, B2, B3, B4, B9, B10, B12, B18 | Q2, Q6, Q7, Q8, Q10 | 1–5 |
+| [2 — Follow the view](../../../detailed-implementations/incremental-graph-expansion/i2-follow-the-view.md) | B6, B7, B8 | Q2, Q9 | 6–7 |
+| [3 — Fly to a node](../../../detailed-implementations/incremental-graph-expansion/i3-fly-to-a-node.md) | B14, B17, B19 | Q6, Q7 | 8–9 |
+| [4 — Measure for acceptance](../../../detailed-implementations/incremental-graph-expansion/i4-measure-for-acceptance.md) | B15, B16 | Q1, Q2, Q5, Q6, Q9, Q10 | 10–13 |
+| [5 — Level of detail](../../../detailed-implementations/incremental-graph-expansion/i5-level-of-detail.md) | B11 | Q2, Q7 | 14 |
 
 - All behaviours are P1 except B11 (P2), which is last.
 - B12 (failure and out-of-date handling) is in increment 1 rather than with navigation, because automatic expansion issues many requests and is not deployable without retry and reload.
@@ -86,14 +93,14 @@ The workspace's authentication, CI and deployment already serve the explorer, so
 
 **Interfaces**
 - Consumes `GraphExploration` from Task 1.
-- Produces `sealed record GraphExpansionOptions(int LoadedNodeCap = 1500, int Concurrency = 4)`, bound from `GraphExpansion` and registered as a singleton. A value below 1 falls back to the default.
+- Produces `sealed record GraphExpansionOptions(int LoadedNodeCap = 1500, int Concurrency = 4)`, bound from `GraphExpansion` and registered as a singleton. Missing, nonnumeric and non-positive values fall back to the field default. Clamp concurrency above four to four.
 - Produces `enum ExpansionStop { None, Covered, AllReachable, CapReached, Failed, OutOfDate }`.
 - Produces `sealed class GraphExpansionScheduler`:
   - constructed with `(GraphExpansionOptions, Func<TraversalRequest, CancellationToken, Task<TraversalResult>> fetch)`;
   - `Task Start(GraphExploration exploration, PublishedKey focus)`;
   - `void SetFocus(PublishedKey focus)`;
-  - `Task OfferCandidates(long generation, IReadOnlyCollection<PublishedKey> insideArea)`;
-  - `Task Retry()` and `void Cancel()`;
+  - `Task OfferCandidates(long generation, long revision, IReadOnlyCollection<PublishedKey> insideArea, bool fullyDrawn)`;
+  - `Task Retry()`, `Task LoadMore(PublishedKey node)` and `void Cancel()`; manual paging remains available at the soft cap;
   - `event Action<ExpansionStop>? Changed`;
   - `bool Running` and `ExpansionStop Stop`.
 - Selection order: unexpanded candidates inside the area, by `HopDistances(focus)` ascending, then by first-seen order.
@@ -126,7 +133,7 @@ The workspace's authentication, CI and deployment already serve the explorer, so
 - Produces `export function expansionArea(extent)`, which takes `{ x1, y1, w, h }` and returns the extent grown by `w` on the left and right and by `h` above and below.
 - Produces `export function insideArea(area, positions, ids)`, which returns the ids whose positions are inside the area.
 - `mount` gains `render(model)` with incremental adds of at most 60 elements per animation frame. Each node in `model` carries `expansion` and `busy`, and edges carry `parallel`.
-- After each batch it calls back `dotNetCallbacks.invokeMethodAsync('ExpansionCandidates', generation, ids)`.
+- After each batch it calls back `dotNetCallbacks.invokeMethodAsync('ExpansionCandidates', generation, revision, ids, fullyDrawn)`.
 - Edges with no parallel twin use `curve-style: straight`, and parallel ones keep `bezier`.
 - A busy node shows the class `busy`, and tapping its badge calls `LoadMoreForNode(id)`.
 - Remove `placeNeighbours`; its tests move to `placeBeside`.
@@ -151,7 +158,7 @@ The workspace's authentication, CI and deployment already serve the explorer, so
 **Interfaces**
 - Consumes Tasks 1–3.
 - `GraphNeighbourList` and `GraphInspector` take `GraphExploration Exploration` and the current focus. The list renders `DirectEdges(focus)`.
-- `GraphDiagram` exposes `[JSInvokable] ExpansionCandidates(long generation, string[] ids)` and `[JSInvokable] LoadMoreForNode(string id)`.
+- `GraphDiagram` exposes `[JSInvokable] ExpansionCandidates(long generation, long revision, string[] ids, bool fullyDrawn)` and `[JSInvokable] LoadMoreForNode(string id)`.
 - The status region is `<p role="status" aria-live="polite" data-graph-expansion>`. Its text for each stop state is:
   - running: "Filling in the graph…"
   - `Covered`: "The visible area is loaded. Zoom out or pan to see more."
@@ -289,17 +296,17 @@ The workspace's authentication, CI and deployment already serve the explorer, so
 
 ### Task 11 — Reference large fixture
 
-**Files** Create `src/workspace/seed-large-graph-fixture.mjs`. Test `test/large-graph-fixture.test.mjs`. Modify `deploy/workspace/run-home-lab-graph-regression.ps1` to add `-LargeGraph`, which builds the large fixture into its own fixture root and manifest so the Order Fulfilment assertions are untouched.
+**Files** Create `deploy/workspace/graph-regression/seed-large-graph-fixture.mjs`. Test `test/large-graph-fixture.test.mjs`. Modify `deploy/workspace/run-home-lab-graph-regression.ps1` to add `-LargeGraph`, which builds the large fixture into its own fixture root and manifest so the Order Fulfilment assertions are untouched.
 
 **Interfaces**
-- Produces the CLI `node src/workspace/seed-large-graph-fixture.mjs <checkouts> <bundle> [--seed N]`, which prints the manifest digest as `seed-fixture.mjs` does.
+- Produces the CLI `node deploy/workspace/graph-regression/seed-large-graph-fixture.mjs <checkouts> <bundle> [--seed N]`, which prints the manifest digest as `seed-fixture.mjs` does.
 - The generated source `synthetic-landscape` has:
-  - a start concept `landscape:Start`;
-  - at least 2,000 concepts reachable outgoing from it;
+  - a start graph node `landscape:Start`;
+  - at least 2,000 graph nodes reachable outgoing from it;
   - 3 hubs with 150 outgoing relationships each;
-  - a disconnected island of 50 concepts.
+  - a disconnected island of 50 graph nodes.
 
-- [ ] Write the test: generation with the same seed gives byte-identical Turtle and manifest; breadth-first from `Start` reaches at least 2,000 concepts; three nodes have more than 100 relationships; the island is unreachable.
+- [ ] Write the test: generation with the same seed gives byte-identical Turtle and manifest; breadth-first from `Start` reaches at least 2,000 other nodes; three nodes have more than 100 relationships; the island is unreachable.
 - [ ] Run `node --test test/large-graph-fixture.test.mjs`. Expect a failure.
 - [ ] Implement it, reusing the bundle-building calls from `seed-fixture.mjs`.
 - [ ] Run the test. Expect a pass.
@@ -328,11 +335,11 @@ The workspace's authentication, CI and deployment already serve the explorer, so
 
 **Interfaces**
 - The task file holds at least four tasks on the Order Fulfilment fixture (Q5). Each has `id`, `reader` (`business` or `technical`), `start`, `target`, `shortestPath` (2 or 3) and the visible label used to find the target.
-- The runner reports, per task, `follows`, `backs`, `excess = follows + backs - shortestPath` and `reachedTarget`, plus the difference from the baseline.
-- The baseline file records `commit` (the `main` commit the build branch was cut from) and each task's counts.
+- The runner reports, per task, `follows`, `backs`, `excess = max(0, follows + backs - shortestPath)` and `reachedTarget`, plus the difference from the baseline.
+- The baseline file records `commit` (the verified app revision of the last pre-feature build) and each task's counts.
 
 - [ ] Write the task set with at least two tasks per reader.
-- [ ] Measure the baseline once against the pre-feature build, the base commit of `feature/incremental-graph-expansion/dev-build`, with the runner's `--baseline` mode. Commit the result with that commit hash.
+- [ ] Measure the baseline once against the pre-feature build, recording its deployed commit, with the runner's `--baseline` mode. Commit the result with that commit hash.
 - [ ] Add the wide-view run, which identifies each target by label, zooms to it, then opens its details (B16), and reports counts against the baseline (B15). Its only pass condition is that every task reaches its target.
 - [ ] Run it. Expect a pass and a report.
 - [ ] Commit `test: report false clicks against the door-to-door baseline` and push.
@@ -348,7 +355,7 @@ The workspace's authentication, CI and deployment already serve the explorer, so
 - [ ] Write the tests:
   - the node and edge styles carry `min-zoomed-font-size: 8`;
   - the browser case `e11` zooms to the minimum, finds nodes still selectable and the neighbour list still present, then zooms back and sees labels;
-  - `longestInputGapMs` is no worse than in Task 12's report.
+  - the matching fixture run meets Q2 and reports the change in `longestInputGapMs` from Task 12.
 - [ ] Run them. Expect failures.
 - [ ] Implement it.
 - [ ] Run them. Expect a pass.
