@@ -100,6 +100,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [90](#entry-analyst-behaviours-incremental-graph-expansion) | 2026-12-01 | [Analyst] Behaviours: incremental graph expansion | product | Seventeen behaviours (B1–B17) and eight quality attributes (Q1–Q8). |
 | [91](#entry-analyst-behaviours-amendment-incremental-graph-expansion) | 2026-12-01 | [Analyst] Behaviours amendment: incremental graph expansion | product | - B5 is retired for B18: the expansion area is covered when every loaded node inside it is expanded, busy or failed; empty patches can remain until the reader zooms out or pans. |
 | [92](#entry-architect-structure-incremental-graph-expansion) | 2026-12-01 | [Architect] Structure: incremental graph expansion | product | - [ADR 0045](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/incremental-graph-expansion/architect/docs/adr/0045-drive-wide-expansion-from-the-browser-with-one-hop-traversal.md): the browser owns the expansion… |
+| [93](#entry-plan-incremental-graph-expansion-277) | 2026-12-01 | Plan incremental graph expansion (#277) | product | Build progressive opening first, followed by viewport-driven expansion, fly navigation, acceptance measurements and label visibility. Use generation and draw-revision acknowledgements to prevent stale geometry from declaring coverage. |
 
 ---
 
@@ -2510,3 +2511,25 @@ No server, store or infrastructure change; the feature ships in the existing web
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
 AI-Fingerprint: sha256:fb08a1935541
+
+---
+
+<a id="entry-plan-incremental-graph-expansion-277"></a>
+
+## Entry 93 — 2026-12-01 — Plan incremental graph expansion (#277)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The architecture puts the expansion frontier in the browser. A developer needs to ship it in increments while preserving the current explorer and measuring the old navigation flow before the build merges. The existing regression harness already provides a busy-node fixture and verifies an exact Order Fulfilment snapshot.
+
+## Decision
+
+Build progressive opening first, followed by viewport-driven expansion, fly navigation, acceptance measurements and label visibility. Use generation and draw-revision acknowledgements to prevent stale geometry from declaring coverage. Keep the large measurement fixture in the acceptance harness, and build its traversable topology from published graph assertions. Compare both explorers on four fixed Order Fulfilment tasks, recording raw actions as well as non-negative excess clicks.
+
+## Consequences
+
+Each increment has its own build and review checkpoint. The build executor must capture an observed pre-feature baseline and measure the large graph on a pinned fixture. The plan retains the 1,500-node default soft cap, four-request ceiling and 500 ms input-response limit.
+
+AI-Fingerprint: sha256:4a8ba6b6232e
