@@ -99,6 +99,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [89](#entry-po-vision-incremental-graph-expansion) | 2026-12-01 | [PO] Vision: incremental graph expansion | product | The explorer will open from a search result on the chosen entity with at least its one-hop neighbours, then expand further hops automatically and progressively until the loaded graph covers about nine times the visible area at the current… |
 | [90](#entry-analyst-behaviours-incremental-graph-expansion) | 2026-12-01 | [Analyst] Behaviours: incremental graph expansion | product | Seventeen behaviours (B1–B17) and eight quality attributes (Q1–Q8). |
 | [91](#entry-analyst-behaviours-amendment-incremental-graph-expansion) | 2026-12-01 | [Analyst] Behaviours amendment: incremental graph expansion | product | - B5 is retired for B18: the expansion area is covered when every loaded node inside it is expanded, busy or failed; empty patches can remain until the reader zooms out or pans. |
+| [92](#entry-architect-structure-incremental-graph-expansion) | 2026-12-01 | [Architect] Structure: incremental graph expansion | product | - [ADR 0045](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/incremental-graph-expansion/architect/docs/adr/0045-drive-wide-expansion-from-the-browser-with-one-hop-traversal.md): the browser owns the expansion… |
 
 ---
 
@@ -2480,3 +2481,32 @@ PR #291's architecture traceability must move from B5, B13, Q3 and Q4 to B18, B1
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
 AI-Fingerprint: sha256:035e1f9af2da
+
+---
+
+<a id="entry-architect-structure-incremental-graph-expansion"></a>
+
+## Entry 92 — 2026-12-01 — [Architect] Structure: incremental graph expansion
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The accepted behaviours (B1–B19 and Q1–Q10, with B5, B13, Q3 and Q4 retired by the amendment in PR #292) replace the explorer's one-hop, frame-per-focus view with a wide view that expands automatically to cover the expansion area, resumes on zoom-out and pan, caps busy nodes and the loaded graph, and keeps placed nodes still. The existing design (ADRs 0022 and 0023) assumed one hop per focus, a ring of slots around a single focus, and a Back frame per focus. The traversal API can walk several hops but cannot stop on screen area or cap each node at one page.
+
+## Decision
+
+- [ADR 0045](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/incremental-graph-expansion/architect/docs/adr/0045-drive-wide-expansion-from-the-browser-with-one-hop-traversal.md): the browser owns the expansion frontier and expands nodes inside the expansion area, nearest hop first, with the existing one-hop traversal and at most four requests in flight; a node is busy when its first page has a continuation. A batch endpoint is deferred to #289.
+- [ADR 0046](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/incremental-graph-expansion/architect/docs/adr/0046-hold-one-loaded-graph-per-exploration.md) (supersedes 0022): one loaded graph per exploration, with Back entries of focus, direction, viewport and selection; follow keeps the graph, direction change, reload and save start a new exploration.
+- [ADR 0047](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/incremental-graph-expansion/architect/docs/adr/0047-place-new-nodes-beside-placed-neighbours-without-moving-them.md) (supersedes 0023): keep the local Cytoscape module and HTML controls; place new nodes beside a placed neighbour, outward, never moving placed nodes; batch arrivals per frame; hide small labels; a "more to load" busy badge, with a relationship total tied to #289. The viewport-settled delay of 250 ms is advisory.
+- [ADR 0048](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/incremental-graph-expansion/architect/docs/adr/0048-measure-graph-expansion-in-the-browser-acceptance-harness.md): browser metrics read by the Playwright graph regression suite, a generated large fixture over the cap, coverage sampling, and a false-click baseline measured once against the last pre-feature build.
+
+ADRs 0022 and 0023 are left unedited because the feature gate rejects edits to another feature's ADR; the gap is parked as #290.
+
+## Consequences
+
+No server, store or infrastructure change; the feature ships in the existing web static assets, with the cap and concurrency in public web configuration. The API sees many more one-hop traversal calls per reader while the view fills. The developer replaces `GraphNeighbourhood` with an exploration store, adds an expansion scheduler, rewrites placement in `graph-diagram.mjs`, and extends the graph regression suite with the fixture generator and metrics.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+AI-Fingerprint: sha256:fb08a1935541
