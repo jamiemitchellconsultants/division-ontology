@@ -51,7 +51,7 @@ The viewport counts as settled when no viewport event has arrived for a short de
 1. Entry, a direction change, **Reload** or a successful save creates a new exploration at the focus with a new generation, and requests the focus's first one-hop page. The diagram draws the focus and its neighbours as soon as that page arrives (B1). [ADR 0045](../../adr/0045-drive-wide-expansion-from-the-browser-with-one-hop-traversal.md)
 2. After each placement batch, the diagram reports the ids of unexpanded nodes inside the expansion area: `cy.extent()` grown by one view width left and right and one view height above and below. [ADR 0047](../../adr/0047-place-new-nodes-beside-placed-neighbours-without-moving-them.md)
 3. The scheduler orders those candidates by hop distance from the current focus, then arrival order, and keeps up to four one-hop requests in flight, using the exploration's direction. Each response is merged by stable identity. A first page that returns a `NextCursor` marks the node busy and keeps the cursor for **Load more** (B9).
-4. Expansion stops when the loaded-node count reaches the cap (B10), when no unexpanded node remains (everything reachable is loaded), or when no unexpanded node lies inside the expansion area (the area is covered) (B5). The stop reason goes to the status (B3).
+4. Expansion stops issuing requests when the loaded-node count reaches the cap (B10); the cap is a soft target, so requests already in flight complete and merge in full, and the count may exceed the cap by at most the in-flight pages. Expansion also stops when no unexpanded node remains (everything reachable is loaded), or when no unexpanded node lies inside the expansion area (the area is covered) (B5). The stop reason goes to the status (B3).
 5. When the reader zooms or pans and the viewport has settled, the diagram reports new candidates and the scheduler resumes (B6, B7). Zooming in or panning back reports no new candidates and fetches nothing (B8).
 6. A temporary failure pauses the scheduler, keeps the failed node retryable and offers **Retry** (B12). A response with a different snapshot id, or `staleCursor` on **Load more**, marks the exploration out of date and offers **Reload**.
 
@@ -93,7 +93,7 @@ New nodes are placed beside their first placed neighbour, in the free slot on a 
 | B17 | Neighbour list lists the focus's direct connections; follow uses the same fly action. |
 | Q1 | Diagram's first-view and expansion-stopped marks, reported by the harness. |
 | Q2 | Diagram's input-to-frame gap measurement; per-frame batching, straight edges and label hiding keep gaps short. |
-| Q3 | Configurable cap in the exploration store; harness reports memory at the cap on the large fixture. |
+| Q3 | Configurable soft cap in the exploration store: no new requests once reached, in-flight pages merge in full; harness reports the final count and memory at the cap on the large fixture. |
 | Q4 | Harness's three-by-three coverage sampling at expansion stop. |
 | Q5 | Harness's fixed task set on the Order Fulfilment fixture. |
 | Q6 | Harness compares recorded first-page positions before and after expansion stops; placement never moves nodes. |
