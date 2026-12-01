@@ -27,7 +27,7 @@ This supersedes ADR 0022's frame-per-focus model. Its in-browser, session-only s
 
 ## Consequences
 
-Memory is bounded by the cap rather than by Back history. Follow and Back within one exploration are instant. Back across a direction change or reload costs a fresh load and an approximate viewport. ADR 0022's file is not edited, because the feature gate rejects edits to another feature's ADR ([#290](https://github.com/jamiemitchellconsultants/division-ontology/issues/290)); this ADR's `supersedes` records the replacement.
+Memory is bounded by the cap rather than by Back history. Contributions made by others while the view fills are not detected, because one-hop requests carry no cursor; the loaded graph can mix records from before and after such a change until the next reload, direction change, own save, or `staleCursor` on **Load more**. The user accepted this at architect review, 1 December 2026. Follow and Back within one exploration are instant. Back across a direction change or reload costs a fresh load and an approximate viewport. ADR 0022's file is not edited, because the feature gate rejects edits to another feature's ADR ([#290](https://github.com/jamiemitchellconsultants/division-ontology/issues/290)); this ADR's `supersedes` records the replacement.
 
 ## Alternatives considered
 
