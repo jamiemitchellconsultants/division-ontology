@@ -2,14 +2,6 @@ using RuntimeKnowledge.Contracts;
 
 namespace RuntimeKnowledge.Web.Services;
 
-public sealed record GraphQuery(PublishedKey Focus, string Direction)
-{
-    public TraversalRequest ToRequest(string? cursor = null) =>
-        new(Focus, Direction, MaxDepth: 1, IncludeUnavailable: false, Cursor: cursor);
-}
-
-public sealed record GraphEdge(string Id, TraversalStep Step);
-
 public sealed class GraphNeighbourhood
 {
     private GraphNeighbourhood(GraphQuery query, TraversalResult page, GraphNeighbourhood? previous)
