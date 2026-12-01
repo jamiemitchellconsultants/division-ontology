@@ -71,9 +71,9 @@ up() {
 down() {
     load_state
     check_project
-    compose down --volumes --timeout 10
+    compose down --volumes --rmi local --timeout 10
     rm -rf "$state"
-    printf 'Removed the demo workspace, its data volumes and %s.\n' "$state"
+    printf 'Removed the demo workspace, its data volumes, its built images and %s.\n' "$state"
 }
 
 status() {

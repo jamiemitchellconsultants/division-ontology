@@ -28,7 +28,7 @@ cleanup() {
     status=$?
     trap - EXIT
     if [[ "$status" != 0 ]]; then "${compose[@]}" ps -a || true; fi
-    "${compose[@]}" down --volumes --timeout 10 >/dev/null 2>&1 || true
+    "${compose[@]}" down --volumes --rmi local --timeout 10 >/dev/null 2>&1 || true
     rm -rf "$scenario"
     exit "$status"
 }
