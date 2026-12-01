@@ -64,7 +64,7 @@ up() {
     load_state
     check_project
     compose up --build -d --wait
-    "$root/deploy/workspace/local/bootstrap.sh"
+    DIVISION_FIXTURE_PROFILE="${DIVISION_FIXTURE_PROFILE:-demo}" "$root/deploy/workspace/local/bootstrap.sh"
     print_access
 }
 

@@ -31,7 +31,7 @@ The normal sync runs every two hours and maintains one generated catalog PR. Ver
 
 ## See it with sample data
 
-The template starts empty. To see what ingesting repositories produces, use three synthetic repositories (Ecommerce, Warehouse and Accounting) with committed ontologies and source knowledge graphs. Everything is created outside this checkout; `sources.json`, the registries and `dist/` are not touched. The content is invented and is not evidence about any real system.
+The template starts empty. To see what ingesting repositories produces, use three synthetic repositories (Ecommerce, Warehouse and Accounting) with committed ontologies and source knowledge graphs. The demo commands use the fixture's `demo` profile, which gives each system people, containers, components, code, external systems, decision records and a fuller ontology. Everything is created outside this checkout; `sources.json`, the registries and `dist/` are not touched. The content is invented and is not evidence about any real system.
 
 Catalog and C4 commands only (Node.js 20+, Git):
 

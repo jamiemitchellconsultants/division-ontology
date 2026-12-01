@@ -17,7 +17,7 @@
     "init-division": "node scripts/init-division.mjs",
     "check": "node src/cli.mjs check",
     "c4": "node src/c4/cli.mjs",
-    "demo:setup": "node test/fixtures/representative/setup.mjs setup \"${DEMO_DIR:-${TMPDIR:-/tmp}/division-demo}\"",
+    "demo:setup": "node test/fixtures/representative/setup.mjs setup \"${DEMO_DIR:-${TMPDIR:-/tmp}/division-demo}\" --profile demo",
     "demo:teardown": "node test/fixtures/representative/setup.mjs teardown \"${DEMO_DIR:-${TMPDIR:-/tmp}/division-demo}\"",
     "demo:up": "bash deploy/workspace/local/demo.sh up",
     "demo:status": "bash deploy/workspace/local/demo.sh status",

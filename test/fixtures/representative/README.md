@@ -39,6 +39,23 @@ node "$project/src/cli.mjs" check \
   --checkout "fixture/accounting=$fixture/accounting"
 ```
 
+## Demo profile
+
+Add `--profile demo` to `setup` for content closer to real systems. `npm run demo:setup` and `npm run demo:up` use it; tests, the smoke test and the acceptance runs keep the standard profile because they pin its exact nodes, paths and digests. The demo profile keeps every standard node, assertion and binding, and adds to each system:
+
+- people, several containers and components, and external systems that are not participating sources (payment gateway, carrier, tax authority and others);
+- `communicates-with` flows at container and component level, each citing its own line in `docs/architecture/` or `docs/integrations/`, with a few marked `inferred` so diagrams show tentative links;
+- application code under `src/` mapped as C4 code symbols, so code views have content, with one unmapped area left `unknown` and `private/**` still `excluded`;
+- architecture decision records and behaviours as schema 2 design records, including superseded, deprecated, proposed and retired ones;
+- a fuller ontology with definitions, object properties and a subclass, keeping the repeated labels such as Order, Return and Supplier distinct;
+- reviewed bindings for Ecommerce to Accounting and Warehouse back to Ecommerce, plus an Accounting stock valuation feed that names Warehouse but deliberately has no binding.
+
+```sh
+node test/fixtures/representative/setup.mjs setup /tmp/division-demo --profile demo
+```
+
+Useful demo focuses: the system node at `context` or `container` level for each source; `…/ecommerce/graph#container`, `…/warehouse/graph#container` or `…/accounting/graph#receivables` at `component` level; and `…/ecommerce/graph#component` or `…/warehouse/graph#dispatch` at `code` level.
+
 ## Tear down
 
 Return to the project root and run:
