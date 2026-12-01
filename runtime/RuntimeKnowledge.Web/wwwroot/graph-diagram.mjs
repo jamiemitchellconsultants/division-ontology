@@ -227,7 +227,8 @@ export function createRenderer(cy, callbacks, options = {}) {
         if (next.selectedId) cy.getElementById(next.selectedId).addClass('inspected');
       });
       pendingNodes = next.nodes.filter(node => !Object.hasOwn(positions, node.id)).map(node => node.id);
-      pendingEdges = next.edges.filter(edge => cy.getElementById(edge.id).empty());
+      const known = new Set(next.nodes.map(node => node.id));
+      pendingEdges = next.edges.filter(edge => cy.getElementById(edge.id).empty() && known.has(edge.source) && known.has(edge.target));
       if (pendingNodes.length === 0 && pendingEdges.length === 0) report();
       schedule();
     },

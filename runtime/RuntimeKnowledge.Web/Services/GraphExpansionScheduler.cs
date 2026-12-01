@@ -48,7 +48,10 @@ public sealed class GraphExpansionScheduler(GraphExpansionOptions options,
         {
             run?.Cancellation.Cancel();
             started = run = new Run(exploration, focus);
-            Dispatch(started, new Operation(exploration.Entry, null));
+            if (exploration.Expansion[exploration.Entry] == NodeExpansion.Unexpanded)
+                Dispatch(started, new Operation(exploration.Entry, null));
+            else
+                Advance(started);
         }
         Raise(started);
         return Task.CompletedTask;
@@ -199,7 +202,7 @@ public sealed class GraphExpansionScheduler(GraphExpansionOptions options,
         try
         {
             var request = current.Exploration.QueryFor(operation.Node).ToRequest(operation.Cursor);
-            page = await fetch(request, current.Cancellation.Token).ConfigureAwait(false);
+            page = await fetch(request, current.Cancellation.Token);
         }
         catch (Exception exception)
         {

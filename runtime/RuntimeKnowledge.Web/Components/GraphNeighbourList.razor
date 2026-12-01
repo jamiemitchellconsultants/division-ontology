@@ -1,13 +1,13 @@
 <section aria-label="Graph neighbours">
     <h2>Neighbours</h2>
     <ul>
-        @foreach (var edge in Neighbourhood.Edges)
+        @foreach (var edge in Exploration.DirectEdges(Focus))
         {
             var step = edge.Step;
-            var neighbour = step.From == Neighbourhood.Query.Focus ? step.To : step.From;
+            var neighbour = step.From == Focus ? step.To : step.From;
             var nodeId = WorkspaceLinks.GraphNodeId(neighbour);
             var qualifiedNeighbour = Name(neighbour);
-            var direction = step.From == Neighbourhood.Query.Focus ? "Outgoing" : "Incoming";
+            var direction = step.From == Focus ? "Outgoing" : "Incoming";
             var origin = step.RuntimeId is null ? $"Published · {step.Key!.SourceId}" : "Workspace relationship";
             <li @key="edge.Id" data-graph-edge="@edge.Id">
                 <strong>@step.Label</strong> · @direction · @origin
@@ -29,7 +29,8 @@
 </section>
 
 @code {
-    [Parameter, EditorRequired] public GraphNeighbourhood Neighbourhood { get; set; } = default!;
+    [Parameter, EditorRequired] public GraphExploration Exploration { get; set; } = default!;
+    [Parameter, EditorRequired] public PublishedKey Focus { get; set; } = default!;
     [Parameter] public string? SelectedId { get; set; }
     [Parameter] public EventCallback<PublishedKey> OnFollow { get; set; }
     [Parameter] public EventCallback<string> OnInspect { get; set; }
@@ -40,7 +41,7 @@
 
     protected override void OnParametersSet()
     {
-        var current = Neighbourhood.Edges.Select(edge => edge.Id).ToHashSet(StringComparer.Ordinal);
+        var current = Exploration.DirectEdges(Focus).Select(edge => edge.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var id in nodeControls.Keys.Where(id => !current.Contains(id)).ToArray())
         {
             nodeControls.Remove(id);
@@ -63,5 +64,5 @@
     }
 
     private string Pressed(string id) => id == SelectedId ? "true" : "false";
-    private string Name(PublishedKey key) => $"{Neighbourhood.Nodes.GetValueOrDefault(key)?.Label ?? key.Identifier} · {key.SourceId}";
+    private string Name(PublishedKey key) => $"{Exploration.Nodes.GetValueOrDefault(key)?.Label ?? key.Identifier} · {key.SourceId}";
 }

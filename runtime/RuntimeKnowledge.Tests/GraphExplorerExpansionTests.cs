@@ -1,0 +1,156 @@
+using System.Net;
+using Bunit;
+using RuntimeKnowledge.Contracts;
+using RuntimeKnowledge.Web.Components;
+using RuntimeKnowledge.Web.Pages;
+using RuntimeKnowledge.Web.Services;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+using static RuntimeKnowledge.Tests.GraphExplorerNavigationTests;
+
+namespace RuntimeKnowledge.Tests;
+
+public sealed class GraphExplorerExpansionTests
+{
+    private static readonly PublishedKey Ecommerce = new("fixture/ecommerce", "concept", "https://example.test/ecommerce#Order");
+    private static readonly PublishedKey Warehouse = new("fixture/warehouse", "node", "https://example.test/warehouse#Order");
+
+    [Fact]
+    public async Task OpenDrawsTheFirstPageThenExpandsOneHopWithNoClick()
+    {
+        var held = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var api = new ReadHandler((request, _) => request.Start == Warehouse ? held.Task
+            : Task.FromResult(Json(Page(Ecommerce, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Contains("Handoff", graph.Find("li[data-graph-edge]").TextContent));
+        Assert.Single(api.Requests);
+        Assert.Equal("Filling in the graph…", graph.Find("[data-graph-expansion]").TextContent);
+
+        await Offer(graph, Warehouse);
+        graph.WaitForAssertion(() => Assert.Contains(api.Requests, request => request == new TraversalRequest(Warehouse, "both", 1, false)));
+        Assert.Contains("Handoff", graph.Find("li[data-graph-edge]").TextContent);
+        held.SetResult(Json(Page(Warehouse)));
+        graph.WaitForAssertion(() => Assert.Equal("Everything reachable from here is loaded.", graph.Find("[data-graph-expansion]").TextContent));
+    }
+
+    [Fact]
+    public async Task EachStopStateIsAnnouncedInTheStatusRegion()
+    {
+        using var context = GraphTestContext.Create(new ReadHandler((request, _) => Task.FromResult(Json(Page(Ecommerce, label: "Handoff")))));
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Contains("Handoff", graph.Markup));
+        await Offer(graph);
+        graph.WaitForAssertion(() => Assert.Equal("The visible area is loaded. Zoom out or pan to see more.", Status(graph)));
+        Assert.Equal("polite", graph.Find("[data-graph-expansion]").GetAttribute("aria-live"));
+        Assert.Equal("status", graph.Find("[data-graph-expansion]").GetAttribute("role"));
+    }
+
+    [Fact]
+    public async Task ReachingTheCapShowsTheSizeLimit()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(Page(request.Start, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        context.Services.AddSingleton(new GraphExpansionOptions(LoadedNodeCap: 2));
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Contains("Handoff", graph.Markup));
+        await Offer(graph, Warehouse);
+        graph.WaitForAssertion(() => Assert.Equal("The graph has reached its size limit.", Status(graph)));
+    }
+
+    [Fact]
+    public async Task AFailedExpansionOffersRetryAndRecovers()
+    {
+        var fail = true;
+        var api = new ReadHandler((request, _) => Task.FromResult(request.Start == Warehouse
+            ? fail ? Problem(HttpStatusCode.ServiceUnavailable, "unavailable") : Json(Page(Warehouse))
+            : Json(Page(Ecommerce, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Contains("Handoff", graph.Markup));
+        await Offer(graph, Warehouse);
+        graph.WaitForAssertion(() => Assert.Equal("Some of the graph could not be loaded.", Status(graph)));
+        fail = false;
+        Button(graph, "Retry").Click();
+        graph.WaitForAssertion(() => Assert.Equal("Everything reachable from here is loaded.", Status(graph)));
+        Assert.Equal(2, api.Requests.Count(request => request.Start == Warehouse));
+    }
+
+    [Fact]
+    public async Task ASnapshotChangeOffersReload()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(request.Start == Warehouse
+            ? Page(Warehouse) with { SnapshotId = "newer" }
+            : Page(Ecommerce, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Contains("Handoff", graph.Markup));
+        await Offer(graph, Warehouse);
+        graph.WaitForAssertion(() => Assert.Equal("These graph results have changed.", Status(graph)));
+        Button(graph, "Reload").Click();
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Requests.Count(request => request.Start == Ecommerce)));
+    }
+
+    [Fact]
+    public async Task ABusyNodeLoadsMoreFromItsOwnCursorAndKeepsTheFocus()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(request.Start == Warehouse
+            ? Page(Warehouse, request.Cursor is null ? "w1" : null)
+            : Page(Ecommerce, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Contains("Handoff", graph.Markup));
+        await Offer(graph, Warehouse);
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Requests.Count));
+        graph.WaitForElement("button[data-graph-inspect-node]").Click();
+        var nodes = graph.FindAll("button[data-graph-inspect-node]");
+        var instance = graph.FindComponent<GraphDiagram>().Instance;
+        await graph.InvokeAsync(() => instance.InspectGraphItem(WorkspaceLinks.GraphNodeId(Warehouse)));
+        graph.WaitForAssertion(() => Assert.NotNull(graph.Find("button[data-graph-load-more-node]")));
+        graph.Find("button[data-graph-load-more-node]").Click();
+        graph.WaitForAssertion(() => Assert.Contains(api.Requests, request => request == new TraversalRequest(Warehouse, "both", 1, false, "w1")));
+        Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent);
+    }
+
+    [Fact]
+    public async Task ADirectionChangeDropsALateCompletion()
+    {
+        var held = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var api = new ReadHandler((request, _) => request.Start == Warehouse ? held.Task
+            : Task.FromResult(Json(Page(Ecommerce, label: request.Direction))));
+        using var context = GraphTestContext.Create(api);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Contains("both", graph.Find("li[data-graph-edge]").TextContent));
+        await Offer(graph, Warehouse);
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Requests.Count));
+        graph.Find("select").Change("incoming");
+        graph.WaitForAssertion(() => Assert.Contains("incoming", graph.Find("li[data-graph-edge]").TextContent));
+        held.SetResult(Json(Page(Warehouse, label: "Late")));
+        await Task.Delay(100);
+        Assert.DoesNotContain("Late", graph.Markup);
+        Assert.Equal(3, api.Requests.Count);
+    }
+
+    [Fact]
+    public async Task WithTheDiagramUnavailableTheListShowsTheFirstPageAndNothingElseIsRequested()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(Page(request.Start, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupUnavailableDiagram(context);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Equal("The diagram is unavailable. Use the list of connections.", Status(graph)));
+        Assert.Contains("Handoff", graph.Find("li[data-graph-edge]").TextContent);
+        await Task.Delay(100);
+        Assert.Single(api.Requests);
+    }
+
+    private static string Status(IRenderedComponent<GraphExplorer> graph) => graph.Find("[data-graph-expansion]").TextContent;
+
+    private static async Task Offer(IRenderedComponent<GraphExplorer> graph, params PublishedKey[] inside)
+    {
+        var instance = graph.FindComponent<GraphDiagram>().Instance;
+        var exploration = instance.Exploration;
+        var ids = inside.Select(WorkspaceLinks.GraphNodeId).ToArray();
+        await graph.InvokeAsync(() => instance.ExpansionCandidates(exploration.Generation, exploration.Revision, ids, true));
+    }
+}

@@ -2,6 +2,7 @@
 @attribute [Microsoft.AspNetCore.Authorization.Authorize]
 @implements IDisposable
 @inject WorkspaceClient Api
+@inject GraphExpansionOptions ExpansionOptions
 
 <PageTitle>Knowledge graph</PageTitle>
 <h1>@Heading</h1>
@@ -21,22 +22,22 @@ else
         @if (frame is not null)
         {
             <label>Direction
-                <select aria-label="Direction" value="@(pending?.Query.Direction ?? frame.View.Query.Direction)" @onchange="ChangeDirection">
+                <select aria-label="Direction" value="@(pending?.Query.Direction ?? frame.View.Direction)" @onchange="ChangeDirection">
                     <option value="both">Both</option>
                     <option value="incoming">Incoming</option>
                     <option value="outgoing">Outgoing</option>
                 </select>
             </label>
-            @if (frame.Stale)
+            @if (frame.View.OutOfDate)
             {
                 @if (failed?.Kind != ReadKind.Reload)
                 {
                     <button type="button" disabled="@(pending is not null)" @onclick="Reload">Reload</button>
                 }
             }
-            else if (frame.View.NextCursor is not null)
+            else if (frame.View.BusyCursors.ContainsKey(frame.Focus))
             {
-                <button type="button" data-graph-load-more disabled="@(pending is not null)" @onclick="LoadMore">Load more</button>
+                <button type="button" data-graph-load-more disabled="@(pending is not null || frame.View.Expansion[frame.Focus] == NodeExpansion.Expanding)" @onclick="LoadMore">Load more</button>
             }
             <button type="button" data-graph-inspect-focus @ref="focusDetails" @onclick="InspectFocus">Inspect focus</button>
             @if (diagramAvailable)
@@ -52,7 +53,7 @@ else
     {
         <div data-graph-save-status>
             <p role="status">Change saved.</p>
-            @if (!saved.IsRemoval && (saved.IsRelationship || savedFocus == frame?.View.Query.Focus))
+            @if (!saved.IsRemoval && (saved.IsRelationship || savedFocus == frame?.Focus))
             {
                 <button type="button" data-graph-saved-record @onclick="OpenSavedRecord">@(saved.IsRelationship ? "View saved relationship" : "View saved note")</button>
             }
@@ -63,17 +64,22 @@ else
     <div role="status">
         @if (pending is { } loading)
         {
-            <p>@(loading.Kind == ReadKind.Append ? "Loading more connections…" : $"Loading {Name(loading.Query.Focus)}…")</p>
-        }
-        @if (frame?.Stale == true)
-        {
-            <p>These graph results are out of date. Reload to check for changes.</p>
+            <p>Loading @Name(loading.Query.Focus)…</p>
         }
         @if (refreshed)
         {
-            <p>The saved graph view was refreshed.</p>
+            <p>The view was reloaded.</p>
         }
     </div>
+
+    @if (frame is not null)
+    {
+        <p role="status" aria-live="polite" data-graph-expansion>@ExpansionStatus</p>
+        @if (diagramFailed is false && frame.View.OutOfDate is false && scheduler.Stop == ExpansionStop.Failed)
+        {
+            <button type="button" data-graph-expansion-retry @onclick="RetryExpansion">Retry</button>
+        }
+    }
 
     @if (error is not null && failed is { } attempted)
     {
@@ -87,13 +93,13 @@ else
         {
             <button type="button" data-graph-retry @onclick="() => Read(attempted)">Retry</button>
         }
-        @if (frame is not null && attempted.Query != frame.View.Query)
+        @if (frame is not null && attempted.Query != new GraphQuery(frame.Focus, frame.View.Direction))
         {
             <button type="button" @onclick="DismissError">Return to current view</button>
         }
     }
 
-    @if (frame is { View: var view } current)
+    @if (frame is { View: var view, Focus: var focus } current)
     {
         @if (view.RelevantGaps.Count > 0)
         {
@@ -104,32 +110,39 @@ else
         {
             <p>@view.OtherGaps.Count coverage gaps elsewhere in the division. <a href="./">View division coverage</a></p>
         }
-        @if (!current.Stale)
+        @if (!view.OutOfDate)
         {
-            @if (view.NextCursor is null && view.TraversalIncomplete)
+            var hasCursor = view.BusyCursors.ContainsKey(focus);
+            var edgeCount = view.DirectEdges(focus).Count();
+            @if (!hasCursor && view.TruncatedNodes.Contains(focus))
             {
                 <p role="status">Results are incomplete and further paging is unavailable.</p>
             }
-            else if (view.Edges.Count == 0 && view.NextCursor is not null)
+            else if (edgeCount == 0 && hasCursor)
             {
                 <p role="status">Check more results for visible connections.</p>
             }
-            else if (view.Edges.Count == 0 && view.RelevantGaps.Count == 0)
+            else if (edgeCount == 0 && view.RelevantGaps.Count == 0)
             {
                 <p role="status">No visible connections in this direction.</p>
             }
         }
 
-        <GraphDiagram @key="diagramAttempt" @ref="diagram" Neighbourhood="view" SelectedId="@current.SelectedId" Viewport="current.Viewport"
+        <GraphDiagram @key="diagramAttempt" @ref="diagram" Exploration="view" Focus="focus" SelectedId="@current.SelectedId"
             ModulePath="@DiagramModulePath" OnRetry="RetryDiagram" OnFollow="Follow" OnInspect="Inspect"
-            OnAvailability="available => diagramAvailable = available" />
-        <GraphNeighbourList @ref="neighbours" Neighbourhood="view" SelectedId="@current.SelectedId" OnFollow="Follow" OnInspect="InspectNeighbour" />
+            OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; }"
+            OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" />
+        <GraphNeighbourList @ref="neighbours" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnInspect="InspectNeighbour" />
         @if (current.InspectorOpen)
         {
-            <GraphInspector Neighbourhood="view" SelectedId="@current.SelectedId" OnFollow="Follow" OnClose="CloseInspector"
-                OnSnapshotObserved="snapshot => ObserveSnapshot(view.Query, view.SnapshotId, current.SelectedId, snapshot)"
+            <GraphInspector Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnClose="CloseInspector"
+                OnSnapshotObserved="snapshot => ObserveSnapshot(view, current.SelectedId, snapshot)"
                 CanManage="@(session?.CanManage == true)" ResumeEditor="current.ResumeEditor" FocusRequest="current.FocusRequest"
-                DetachedRelationshipId="current.DetachedRelationshipId" OnSaved="result => Saved(view.Query.Focus, result)" />
+                DetachedRelationshipId="current.DetachedRelationshipId" OnSaved="result => Saved(focus, result)" />
+            @if (SelectedBusyNode(current) is { } busy)
+            {
+                <button type="button" data-graph-load-more-node="@current.SelectedId" @onclick="() => LoadMoreNode(busy)">Load more connections for @Name(busy)</button>
+            }
         }
     }
 }
@@ -140,13 +153,18 @@ else
     [Parameter, SupplyParameterFromQuery(Name = "editor")] public string? ResumeAction { get; set; }
     [Parameter, SupplyParameterFromQuery(Name = "contributionId")] public string? ResumeId { get; set; }
 
-    private enum ReadKind { First, Direction, Follow, Back, Reload, Append }
-    private sealed record GraphRead(GraphQuery Query, ReadKind Kind, string? Cursor = null);
-    private sealed record Frame(GraphNeighbourhood View, string SelectedId, bool Stale = false,
-        GraphDiagram.GraphViewport? Viewport = null, bool InspectorOpen = false, bool InspectedFromList = false,
-        GraphEditorRequest? ResumeEditor = null, Guid? DetachedRelationshipId = null, long FocusRequest = 0);
+    private enum ReadKind { First, Direction, Follow, Back, Reload }
+    private sealed record GraphRead(GraphQuery Query, ReadKind Kind);
+    private sealed record Frame(GraphExploration View, string SelectedId, bool InspectorOpen = false, bool InspectedFromList = false,
+        GraphEditorRequest? ResumeEditor = null, Guid? DetachedRelationshipId = null, long FocusRequest = 0)
+    {
+        public PublishedKey Focus => View.Entry;
+    }
 
-    private readonly Stack<Frame> history = new();
+    private readonly Stack<GraphQuery> history = new();
+    private GraphExpansionScheduler scheduler = default!;
+    private long generation;
+    private bool diagramFailed;
     private GraphDiagram? diagram;
     private GraphNeighbourList? neighbours;
     private ElementReference focusDetails;
@@ -164,9 +182,42 @@ else
     private PublishedKey? savedFocus;
     private bool invalidEntry, refreshed, diagramAvailable;
 
-    private string Heading => frame is null ? "Knowledge graph" : Name(frame.View.Query.Focus);
+    private string Heading => frame is null ? "Knowledge graph" : Name(frame.Focus);
     private string DiagramModulePath => diagramAttempt == 0 ? "./graph-diagram.mjs" : $"./graph-diagram.mjs?retry={diagramAttempt}";
     private string Name(PublishedKey key) => $"{frame?.View.Nodes.GetValueOrDefault(key)?.Label ?? key.Identifier} · {key.SourceId}";
+
+    protected override void OnInitialized()
+    {
+        scheduler = new GraphExpansionScheduler(ExpansionOptions, (request, token) => Api.Traverse(request, token));
+        scheduler.Changed += OnExpansionChanged;
+    }
+
+    private void OnExpansionChanged(ExpansionStop stop) => _ = InvokeAsync(StateHasChanged);
+
+    private string ExpansionStatus => diagramFailed ? "The diagram is unavailable. Use the list of connections."
+        : frame?.View.OutOfDate == true ? "These graph results have changed."
+        : scheduler.Stop switch
+        {
+            ExpansionStop.Covered => "The visible area is loaded. Zoom out or pan to see more.",
+            ExpansionStop.AllReachable => "Everything reachable from here is loaded.",
+            ExpansionStop.CapReached => "The graph has reached its size limit.",
+            ExpansionStop.Failed => "Some of the graph could not be loaded.",
+            ExpansionStop.OutOfDate => "These graph results have changed.",
+            _ => "Filling in the graph…"
+        };
+
+    private Task OfferCandidates(GraphDiagram.GraphCandidates candidates) =>
+        frame?.View.Generation == candidates.Generation
+            ? scheduler.OfferCandidates(candidates.Generation, candidates.Revision, candidates.Nodes, candidates.FullyDrawn)
+            : Task.CompletedTask;
+
+    private Task LoadMoreNode(PublishedKey node) => scheduler.LoadMore(node);
+    private Task RetryExpansion() => scheduler.Retry();
+
+    private PublishedKey? SelectedBusyNode(Frame current) =>
+        current.View.BusyCursors.Keys.FirstOrDefault(key => WorkspaceLinks.GraphNodeId(key) == current.SelectedId) is { } node &&
+        node != current.Focus && current.View.Expansion[node] == NodeExpansion.Busy && !current.View.OutOfDate
+            ? node : null;
 
     protected override Task OnParametersSetAsync()
     {
@@ -174,9 +225,11 @@ else
         if (entry == route) return Task.CompletedTask;
         entry = route;
         CancelRead();
+        scheduler.Cancel();
         history.Clear();
         frame = null;
         diagramAvailable = false;
+        diagramFailed = false;
         session = null;
         lastSaved = null;
         savedFocus = null;
@@ -192,16 +245,16 @@ else
 
     private Task ChangeDirection(ChangeEventArgs args) =>
         frame is not null && args.Value is string direction && WorkspaceLinks.IsGraphDirection(direction)
-            ? Read(new(frame.View.Query with { Direction = direction }, ReadKind.Direction))
+            ? Read(new(new GraphQuery(frame.Focus, direction), ReadKind.Direction))
             : Task.CompletedTask;
 
-    private Task Follow(PublishedKey key) => frame is not null && key != frame.View.Query.Focus && WorkspaceLinks.CanGraph(key)
-        ? Read(new(frame.View.Query with { Focus = key }, ReadKind.Follow))
+    private Task Follow(PublishedKey key) => frame is not null && key != frame.Focus && WorkspaceLinks.CanGraph(key)
+        ? Read(new(new GraphQuery(key, frame.View.Direction), ReadKind.Follow))
         : Task.CompletedTask;
 
     private void InspectFocus()
     {
-        if (frame is not null) SelectForInspection(WorkspaceLinks.GraphNodeId(frame.View.Query.Focus), fromList: false, focusInspector: true);
+        if (frame is not null) SelectForInspection(WorkspaceLinks.GraphNodeId(frame.Focus), fromList: false, focusInspector: true);
     }
 
     private void Inspect(string id) => SelectForInspection(id, fromList: false, focusInspector: false);
@@ -241,41 +294,29 @@ else
             SelectForInspection(WorkspaceLinks.GraphRuntimeId(id), fromList: false, focusInspector: true);
             frame = frame! with { DetachedRelationshipId = id };
         }
-        else if (current.View.Query.Focus == savedFocus)
+        else if (current.Focus == savedFocus)
         {
             InspectFocus();
         }
     }
 
-    private Task ObserveSnapshot(GraphQuery query, string previousSnapshot, string selection, string snapshot)
+    private Task ObserveSnapshot(GraphExploration view, string selection, string snapshot)
     {
-        if (frame is null || frame.View.Query != query || frame.SelectedId != selection ||
-            frame.View.SnapshotId != previousSnapshot || snapshot == previousSnapshot)
+        if (frame is null || frame.View != view || frame.SelectedId != selection ||
+            view.SnapshotId is null || snapshot == view.SnapshotId)
             return Task.CompletedTask;
 
         MarkStale();
-        if (pending is not { } active) return Task.CompletedTask;
-        if (active.Kind != ReadKind.Append) return Read(active);
-        CancelRead();
-        return Task.CompletedTask;
+        return pending is { } active ? Read(active) : Task.CompletedTask;
     }
 
-    private Task LoadMore() => pending is null && frame is { Stale: false, View.NextCursor: { } cursor }
-        ? Read(new(frame.View.Query, ReadKind.Append, cursor))
+    private Task LoadMore() => pending is null && frame is { View.OutOfDate: false } current && current.View.BusyCursors.ContainsKey(current.Focus)
+        ? scheduler.LoadMore(current.Focus)
         : Task.CompletedTask;
 
-    private Task Reload() => frame is null ? Task.CompletedTask : Read(new(frame.View.Query, ReadKind.Reload));
+    private Task Reload() => frame is null ? Task.CompletedTask : Read(new(new GraphQuery(frame.Focus, frame.View.Direction), ReadKind.Reload));
 
-    private Task Back()
-    {
-        if (!history.TryPeek(out var previous)) return Task.CompletedTask;
-        if (previous.Stale) return Read(new(previous.View.Query, ReadKind.Back));
-        CancelRead();
-        DismissError();
-        refreshed = false;
-        frame = history.Pop() with { ResumeEditor = null, FocusRequest = 0 };
-        return Task.CompletedTask;
-    }
+    private Task Back() => history.TryPeek(out var previous) ? Read(new(previous, ReadKind.Back)) : Task.CompletedTask;
 
     private async Task Read(GraphRead read)
     {
@@ -297,10 +338,9 @@ else
                 session = capability;
             }
 
-            var page = await Api.Traverse(read.Query.ToRequest(read.Cursor), cancellation.Token);
+            var page = await Api.Traverse(read.Query.ToRequest(), cancellation.Token);
             if (id != requestId) return;
-            var viewport = read.Kind == ReadKind.Follow && diagram is not null ? await diagram.CaptureViewportAsync() : null;
-            if (id == requestId) ApplyPage(read, page, viewport);
+            ApplyPage(read, page);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -308,13 +348,8 @@ else
         }
         catch (WorkspaceApiException problem) when (id == requestId)
         {
-            if (read.Kind == ReadKind.Append && problem.Code is "staleCursor" or "invalidCursor")
-                MarkStale();
-            else
-            {
-                error = problem;
-                failed = read;
-            }
+            error = problem;
+            failed = read;
         }
         catch (WorkspaceApiException)
         {
@@ -330,33 +365,28 @@ else
         }
     }
 
-    private void ApplyPage(GraphRead read, TraversalResult page, GraphDiagram.GraphViewport? viewport)
+    private void ApplyPage(GraphRead read, TraversalResult page)
     {
-        if (read.Kind == ReadKind.Append && frame is { } active)
-        {
-            if (page.SnapshotId != active.View.SnapshotId)
-                MarkStale();
-            else
-                frame = active with { View = active.View.Append(page) };
-            return;
-        }
-
-        if (frame is not null && page.SnapshotId != frame.View.SnapshotId)
-            MarkStale();
-        var selection = WorkspaceLinks.GraphNodeId(read.Query.Focus);
+        var focus = read.Query.Focus;
+        var selection = WorkspaceLinks.GraphNodeId(focus);
         if (read.Kind == ReadKind.Follow && frame is not null)
-            history.Push(frame with { Viewport = viewport });
+            history.Push(new GraphQuery(frame.Focus, frame.View.Direction));
         if (read.Kind == ReadKind.Back)
         {
             history.Pop();
             refreshed = true;
         }
-        var view = GraphNeighbourhood.FromPage(read.Query, page);
+        scheduler.Cancel();
+        var view = new GraphExploration(focus, read.Query.Direction, ++generation);
+        view.MarkExpanding(focus);
+        view.Merge(focus, page);
+        diagramFailed = false;
         if (read.Kind == ReadKind.Reload && frame is { InspectorOpen: true } current &&
             (current.DetachedRelationshipId is not null || view.Edges.Any(edge => edge.Id == current.SelectedId) ||
              view.Nodes.Keys.Any(key => WorkspaceLinks.GraphNodeId(key) == current.SelectedId)))
         {
-            frame = current with { View = view, Stale = false };
+            frame = current with { View = view };
+            _ = scheduler.Start(view, focus);
             return;
         }
         if (read.Kind == ReadKind.First && session?.CanManage == true && entryResume is { } resume)
@@ -370,15 +400,13 @@ else
         {
             frame = new(view, selection);
         }
+        _ = scheduler.Start(view, focus);
     }
 
     private void MarkStale()
     {
-        if (frame is not null) frame = frame with { Stale = true };
-        var frames = history.ToArray();
-        history.Clear();
-        foreach (var previous in frames.Reverse())
-            history.Push(previous with { Stale = true });
+        scheduler.Cancel();
+        frame?.View.MarkOutOfDate();
     }
 
     private void DismissError()
@@ -389,7 +417,11 @@ else
 
     private Task ZoomBy(double factor) => diagram?.ZoomByAsync(factor).AsTask() ?? Task.CompletedTask;
     private Task ResetZoom() => diagram?.ResetZoomAsync().AsTask() ?? Task.CompletedTask;
-    private void RetryDiagram() => diagramAttempt++;
+    private void RetryDiagram()
+    {
+        diagramAttempt++;
+        diagramFailed = false;
+    }
 
     private void CancelRead()
     {
@@ -402,6 +434,8 @@ else
     public void Dispose()
     {
         CancelRead();
+        scheduler.Changed -= OnExpansionChanged;
+        scheduler.Cancel();
         history.Clear();
     }
 }

@@ -65,6 +65,19 @@ public sealed class GraphExpansionSchedulerTests
     }
 
     [Fact]
+    public async Task AStartWithTheEntryAlreadyMergedSendsNoEntryRequest()
+    {
+        var api = new FakeApi();
+        var scheduler = Scheduler(api);
+        var graph = new GraphExploration(A, "outgoing", 1);
+        graph.Merge(A, Page(A, B, C));
+        await scheduler.Start(graph, A);
+        Assert.Empty(api.Started);
+        await scheduler.OfferCandidates(1, graph.Revision, [B, C], true);
+        Assert.Equal(new[] { B, C }, api.Pending.Select(r => r.Request.Start));
+    }
+
+    [Fact]
     public async Task ACursorBearingNodeStaysBusyAndIsNeverRequestedAutomatically()
     {
         var api = new FakeApi();

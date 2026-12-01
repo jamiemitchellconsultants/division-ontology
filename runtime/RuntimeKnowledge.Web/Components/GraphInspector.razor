@@ -26,7 +26,7 @@
         {
             <details><summary>C4 context</summary><pre>@context</pre></details>
         }
-        @if (item.Available && item.Entity.Key != Neighbourhood.Query.Focus && WorkspaceLinks.CanGraph(item.Entity.Key))
+        @if (item.Available && item.Entity.Key != Focus && WorkspaceLinks.CanGraph(item.Entity.Key))
         {
             <button type="button" @onclick="() => OnFollow.InvokeAsync(item.Entity.Key)">Follow</button>
         }
@@ -94,7 +94,7 @@
     }
     @if (CanManage && editor is { } activeEditor)
     {
-        var query = Neighbourhood.Query;
+        var query = new GraphQuery(Focus, Exploration.Direction);
         var returnRoute = WorkspaceLinks.GraphResume(query.Focus, query.Direction, activeEditor.Action, activeEditor.ContributionId);
         <section aria-label="Contribution editor">
             <button type="button" @onclick="CloseEditor">Close editor</button>
@@ -119,7 +119,8 @@
 </section>
 
 @code {
-    [Parameter, EditorRequired] public GraphNeighbourhood Neighbourhood { get; set; } = default!;
+    [Parameter, EditorRequired] public GraphExploration Exploration { get; set; } = default!;
+    [Parameter, EditorRequired] public PublishedKey Focus { get; set; } = default!;
     [Parameter, EditorRequired] public string SelectedId { get; set; } = "";
     [Parameter] public EventCallback<PublishedKey> OnFollow { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
@@ -130,7 +131,7 @@
     [Parameter] public EventCallback<GraphContributionSaved> OnSaved { get; set; }
     [Parameter] public long FocusRequest { get; set; }
 
-    private (GraphQuery Query, string Snapshot, string Selection)? requested;
+    private (GraphQuery Query, string? Snapshot, string Selection)? requested;
     private CancellationTokenSource? request;
     private EntityDetail? entity;
     private RelationshipDetail? relationship;
@@ -145,7 +146,7 @@
     private ElementReference closeDetails;
     private long handledFocusRequest;
 
-    private bool CanEditFocus => CanManage && entity is { Available: true } && entity.Entity.Key == Neighbourhood.Query.Focus;
+    private bool CanEditFocus => CanManage && entity is { Available: true } && entity.Entity.Key == Focus;
 
     protected override Task OnAfterRenderAsync(bool firstRender)
     {
@@ -156,7 +157,7 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        var selection = (Neighbourhood.Query, Neighbourhood.SnapshotId, SelectedId);
+        var selection = (new GraphQuery(Focus, Exploration.Direction), Exploration.SnapshotId, SelectedId);
         if (selection == requested) return;
         requested = selection;
         request?.Cancel();
@@ -171,7 +172,7 @@
         loading = true;
         try
         {
-            if (Neighbourhood.Nodes.Keys.FirstOrDefault(key => WorkspaceLinks.GraphNodeId(key) == SelectedId) is { } node)
+            if (Exploration.Nodes.Keys.FirstOrDefault(key => WorkspaceLinks.GraphNodeId(key) == SelectedId) is { } node)
             {
                 var result = await Api.Entity(node, cancellation.Token);
                 if (request != cancellation) return;
@@ -192,7 +193,7 @@
             if (request == cancellation && resume is not null)
             {
                 if (CanOpenEditor(resume, out var record) &&
-                    (record?.Relationship is not { } relation || relation.From == Neighbourhood.Query.Focus || relation.To == Neighbourhood.Query.Focus))
+                    (record?.Relationship is not { } relation || relation.From == Focus || relation.To == Focus))
                     await BeginEditor(resume);
                 else
                     resumeUnavailable = true;
@@ -222,7 +223,7 @@
 
     private RelationshipDetailRequest? RelationshipRequest()
     {
-        if (Neighbourhood.Edges.FirstOrDefault(edge => edge.Id == SelectedId) is { Step: var edge })
+        if (Exploration.Edges.FirstOrDefault(edge => edge.Id == SelectedId) is { Step: var edge })
             return new(edge.Key, edge.RuntimeId);
         return DetachedRelationshipId is { } id && SelectedId == WorkspaceLinks.GraphRuntimeId(id) ? new(RuntimeId: id) : null;
     }
@@ -284,11 +285,11 @@
         OnSaved.InvokeAsync(new(result, action.IsRelationship, action.IsRemoval));
 
     private string Name(PublishedKey key, EndpointContext? endpoint) =>
-        $"{endpoint?.Label ?? Neighbourhood.Nodes.GetValueOrDefault(key)?.Label ?? key.Identifier} · {key.SourceId}";
+        $"{endpoint?.Label ?? Exploration.Nodes.GetValueOrDefault(key)?.Label ?? key.Identifier} · {key.SourceId}";
 
     private string Direction(TraversalStep step) =>
-        step.From == Neighbourhood.Query.Focus ? "· Outgoing" :
-        step.To == Neighbourhood.Query.Focus ? "· Incoming" : "";
+        step.From == Focus ? "· Outgoing" :
+        step.To == Focus ? "· Incoming" : "";
 
     public void Dispose()
     {

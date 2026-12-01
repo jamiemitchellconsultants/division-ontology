@@ -127,36 +127,27 @@ public sealed class GraphExplorerNavigationTests
     }
 
     [Fact]
-    public void BackRestoresTheLoadedFrame()
+    public void BackReloadsThePreviousEntryAndDirection()
     {
         var api = new ReadHandler((request, _) => Task.FromResult(Json(request.Start == Warehouse
             ? Page(Warehouse)
-            : Page(Ecommerce, request.Cursor is null ? "next" : null, request.Cursor is null ? "First" : "Second"))));
+            : Page(Ecommerce, label: "First"))));
         using var context = GraphTestContext.Create(api);
-        var diagram = GraphTestContext.SetupDiagram(context);
-        var savedViewport = new GraphDiagram.GraphViewport(new(30, 50), 1.75, []);
-        diagram.Setup<GraphDiagram.GraphViewport>("captureViewport").SetResult(savedViewport);
         var graph = Render(context);
         graph.WaitForElement("select").Change("incoming");
-        Button(graph, "Load more").Click();
-        graph.WaitForAssertion(() => Assert.Equal(2, graph.FindAll("li[data-graph-edge]").Count));
-        graph.FindAll("button[data-graph-inspect-edge]")[1].Click();
+        graph.WaitForAssertion(() => Assert.Single(graph.FindAll("li[data-graph-edge]")));
         graph.Find("button[data-graph-follow]").Click();
         graph.WaitForAssertion(() => Assert.Contains(Warehouse.SourceId, graph.Find("h1").TextContent));
         var beforeBack = api.Requests.Count;
-        var focusCalls = context.JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Count;
-        Assert.True(focusCalls > 0);
         Button(graph, "Back").Click();
         graph.WaitForAssertion(() =>
         {
             Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent);
             Assert.Equal("incoming", graph.Find("select").GetAttribute("value"));
-            Assert.Equal(2, graph.FindAll("li[data-graph-edge]").Count);
-            Assert.Equal("true", graph.FindAll("button[data-graph-inspect-edge]")[1].GetAttribute("aria-pressed"));
-            Assert.Equal(beforeBack, api.Requests.Count);
-            Assert.Same(savedViewport, Assert.Single(diagram.VerifyInvoke("restoreViewport").Arguments));
-            Assert.NotNull(graph.Find("section[aria-label='Graph details']"));
-            Assert.Equal(focusCalls, context.JSInterop.Invocations["Blazor._internal.domWrapper.focus"].Count);
+            Assert.Single(graph.FindAll("li[data-graph-edge]"));
+            Assert.Equal(beforeBack + 1, api.Requests.Count);
+            Assert.Equal(new TraversalRequest(Ecommerce, "incoming", 1, false), api.Requests.Last());
+            Assert.DoesNotContain(graph.FindAll("button"), button => button.TextContent.Trim() == "Back");
         });
     }
 
@@ -168,7 +159,8 @@ public sealed class GraphExplorerNavigationTests
         GraphTestContext.SetupUnavailableDiagram(context);
         var graph = Render(context);
         var diagram = graph.FindComponent<GraphDiagram>();
-        diagram.WaitForAssertion(() => Assert.Contains("The diagram could not start; use the neighbour list.", diagram.Markup));
+        graph.WaitForAssertion(() => Assert.Equal("The diagram is unavailable. Use the list of connections.",
+            graph.Find("[data-graph-expansion]").TextContent));
         graph.Find("button[data-graph-inspect-edge]").Click();
         Assert.Equal("true", graph.Find("button[data-graph-inspect-edge]").GetAttribute("aria-pressed"));
         graph.Find("button[data-graph-follow]").Click();
@@ -212,7 +204,7 @@ public sealed class GraphExplorerNavigationTests
         Button(graph, "Load more").Click();
         graph.WaitForAssertion(() =>
         {
-            Assert.Contains("out of date", graph.Markup);
+            Assert.Contains("These graph results have changed.", graph.Markup);
             Assert.Contains("Old", graph.Markup);
             Assert.DoesNotContain(graph.FindAll("button"), button => button.TextContent.Trim() == "Load more");
         });
@@ -242,7 +234,7 @@ public sealed class GraphExplorerNavigationTests
         var graph = Render(context);
         Button(graph, "Load more").Click();
         graph.WaitForAssertion(() => Assert.Contains("First", graph.Markup));
-        Assert.Equal(invalid, graph.Markup.Contains("out of date", StringComparison.Ordinal));
+        Assert.Equal(invalid, graph.Markup.Contains("These graph results have changed.", StringComparison.Ordinal));
         Button(graph, invalid ? "Reload" : "Retry").Click();
         graph.WaitForAssertion(() => Assert.Contains("Recovered", graph.Markup));
         Assert.Equal(invalid ? null : "continue", api.Requests.Last().Cursor);
@@ -323,10 +315,10 @@ public sealed class GraphExplorerNavigationTests
         graph.WaitForAssertion(() => Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent));
     }
 
-    private static IRenderedComponent<GraphExplorer> Render(BunitContext context) =>
+    internal static IRenderedComponent<GraphExplorer> Render(BunitContext context) =>
         context.Render<GraphExplorer>(args => args.Add(component => component.Key, WorkspaceLinks.Encode(Ecommerce)));
 
-    private static AngleSharp.Dom.IElement Button(IRenderedComponent<GraphExplorer> graph, string text)
+    internal static AngleSharp.Dom.IElement Button(IRenderedComponent<GraphExplorer> graph, string text)
     {
         graph.WaitForAssertion(() => Assert.Contains(graph.FindAll("button"), button => button.TextContent.Trim() == text));
         return graph.FindAll("button").Single(button => button.TextContent.Trim() == text);
@@ -349,7 +341,7 @@ public sealed class GraphExplorerNavigationTests
     internal static HttpResponseMessage Problem(HttpStatusCode status, string code) =>
         Json(new { code, detail = code }, status);
 
-    private sealed class ReadHandler(Func<TraversalRequest, CancellationToken, Task<HttpResponseMessage>> traverse) : HttpMessageHandler
+    internal sealed class ReadHandler(Func<TraversalRequest, CancellationToken, Task<HttpResponseMessage>> traverse) : HttpMessageHandler
     {
         public ConcurrentQueue<TraversalRequest> Requests { get; } = new();
         public bool EntityAvailable { get; set; } = true;
