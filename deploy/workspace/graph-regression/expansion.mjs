@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+
+const ecommerceNode = id => ({ sourceId: 'fixture/ecommerce', kind: 'node', identifier: 'https://example.test/ecommerce/graph#' + id });
+const encode = key => Buffer.from(JSON.stringify(key)).toString('base64url');
+const same = (a, b) => a?.sourceId === b.sourceId && a?.kind === b.kind && a?.identifier === b.identifier;
+const status = page => page.locator('[data-graph-expansion]');
+const stopped = /^(The visible area is loaded|Everything reachable|The graph has reached)/;
+
+async function openProcess(page) {
+  await page.getByRole('searchbox', { name: 'Semantic search' }).fill('What happens after a customer places an order?');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.getByRole('region', { name: 'Search results' })
+    .locator('a[href="graph/' + encode(ecommerceNode('component')) + '"]').first().click();
+  await page.getByRole('heading', { level: 1, name: 'Order processing · fixture/ecommerce', exact: true }).waitFor();
+}
+
+async function positions(page) {
+  return page.evaluate(async () => {
+    const host = document.querySelector('[data-graph-diagram]');
+    const bridge = await import(new URL(host.dataset.graphModule, document.baseURI));
+    return bridge.diagramFor(host).modelPositions();
+  });
+}
+
+async function waitForStop(page) {
+  await page.waitForFunction(pattern => new RegExp(pattern).test(document.querySelector('[data-graph-expansion]')?.textContent ?? ''),
+    stopped.source);
+}
+
+export async function e1({ login, stage, pass }) {
+  const page = await login('reader');
+  page.setDefaultTimeout(45000);
+  const processKey = ecommerceNode('component');
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const held = [];
+  await page.route('**/api/traverse', async route => {
+    const body = route.request().postDataJSON();
+    if (same(body.start, processKey) && !body.cursor) return route.continue();
+    held.push(body);
+    await gate;
+    return route.continue();
+  });
+
+  stage('E1 open Order processing and see the first page before any second hop completes');
+  await openProcess(page);
+  await page.locator('[data-graph-edge]').first().waitFor();
+  assert.equal(await status(page).innerText(), 'Filling in the graph…');
+  await expect(() => held.length > 0, 'a second-hop request is sent with no click');
+  assert.ok(held.every(body => body.maxDepth === 1 && body.includeUnavailable === false));
+
+  stage('E1 release the second hop and wait for a stop message');
+  release();
+  await waitForStop(page);
+  const hops = new Set(held.map(body => body.start.identifier));
+  assert.ok(hops.size > 0);
+  pass('E1', 'A node beyond the first page appears with no click, and the status reaches a stop message',
+    held.length + ' one-hop requests sent automatically; ' + (await status(page).innerText()));
+}
+
+export async function e4({ login, stage, pass }) {
+  const page = await login('reader');
+  page.setDefaultTimeout(45000);
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const processKey = ecommerceNode('component');
+  await page.route('**/api/traverse', async route => {
+    const body = route.request().postDataJSON();
+    if (same(body.start, processKey) && !body.cursor) return route.continue();
+    await gate;
+    return route.continue();
+  });
+  stage('E4 record first-page positions, then compare them after expansion stops');
+  await openProcess(page);
+  await page.locator('[data-graph-edge]').first().waitFor();
+  await page.waitForFunction(async () => {
+    const host = document.querySelector('[data-graph-diagram]');
+    const bridge = host && await import(new URL(host.dataset.graphModule, document.baseURI));
+    return Object.keys(bridge?.diagramFor(host)?.modelPositions() ?? {}).length > 1;
+  });
+  const before = await positions(page);
+  release();
+  await waitForStop(page);
+  const after = await positions(page);
+  for (const [id, spot] of Object.entries(before)) assert.deepEqual(after[id], spot);
+  pass('E4', 'Nodes placed from the first page keep their positions after expansion',
+    Object.keys(before).length + ' first-page nodes unchanged among ' + Object.keys(after).length);
+}
+
+export async function e9({ origin, snapshot, login, stage, pass }) {
+  const order = { sourceId: 'fixture/ecommerce', kind: 'concept', identifier: 'https://example.test/ecommerce/ontology#Order' };
+  const page = await login('reader');
+  page.setDefaultTimeout(45000);
+  const cursors = [];
+  await page.route('**/api/traverse', route => {
+    const body = route.request().postDataJSON();
+    if (same(body.start, order) && body.cursor) cursors.push(body.cursor);
+    return route.continue();
+  });
+  stage('E9 open Order outgoing with more than 100 relationships');
+  const [first] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/api/traverse' &&
+      same(r.request().postDataJSON().start, order) && !r.request().postDataJSON().cursor),
+    page.goto(origin + '/graph/' + encode(order) + '?direction=outgoing')
+  ]);
+  const firstPage = await first.json();
+  assert.equal(firstPage.snapshotId, snapshot);
+  assert.ok(firstPage.nextCursor, 'The seeded focus must have a second page');
+  await waitForStop(page);
+  assert.equal(cursors.length, 0, 'No automatic request may use the focus cursor');
+
+  stage('E9 activate the badge and see exactly the cursor request, with focus and viewport unchanged');
+  const view = () => page.evaluate(async () => {
+    const host = document.querySelector('[data-graph-diagram]');
+    const bridge = await import(new URL(host.dataset.graphModule, document.baseURI));
+    return bridge.diagramFor(host).captureViewport();
+  });
+  const before = await view();
+  const badge = await page.evaluate(async () => {
+    const host = document.querySelector('[data-graph-diagram]');
+    const bridge = await import(new URL(host.dataset.graphModule, document.baseURI));
+    const diagram = bridge.diagramFor(host);
+    const id = Object.keys(diagram.modelPositions())[0];
+    const at = diagram.renderedPosition(id);
+    const box = host.getBoundingClientRect();
+    const zoom = diagram.captureViewport().zoom;
+    return { x: box.left + at.x + (60 - 14) * zoom, y: box.top + at.y + (-25 + 11) * zoom };
+  });
+  await page.mouse.click(badge.x, badge.y);
+  await expect(() => cursors.length === 1, 'the cursor request follows the badge click');
+  assert.equal(cursors[0], firstPage.nextCursor);
+  assert.deepEqual(await view(), before);
+  await page.getByRole('heading', { level: 1, name: 'Order · fixture/ecommerce', exact: true }).waitFor();
+  pass('E9', 'A node with more than 100 relationships loads its next page only on badge activation',
+    'one cursor request, focus and viewport unchanged');
+}
+
+async function expect(condition, description) {
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    if (condition()) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new assert.AssertionError({ message: 'Timed out: ' + description });
+}

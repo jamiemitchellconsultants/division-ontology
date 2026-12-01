@@ -9,11 +9,13 @@ import { api, captureInputs, fixtureLedger, graphSession, history, readJson, sav
 import { b1, b2, b3, b33, b4, b43, b5, b6 } from './navigation.mjs';
 import { b8, b9, b10 } from './paging.mjs';
 import { b7, b11, b12, b13, b14 } from './contributions.mjs';
+import { e1, e4, e9 } from './expansion.mjs';
 
 const cases = { B1: [b1], B2: [b2], B3: [b3, b33], B4: [b4, b43], B5: [b5], B6: [b6], B7: [b7],
-  B8: [b8], B9: [b9], B10: [b10], B11: [b11], B12: [b12], B13: [b13], B14: [b14], B15: [] };
-const writes = new Set(['B3', 'B4', 'B5', 'B7', 'B8', 'B10', 'B11', 'B12', 'B13', 'B14', 'B15']);
-const paging = new Set(['B3', 'B4', 'B5', 'B8', 'B10', 'B11', 'B12', 'B14']);
+  B8: [b8], B9: [b9], B10: [b10], B11: [b11], B12: [b12], B13: [b13], B14: [b14], B15: [],
+  E1: [e1], E4: [e4], E9: [e9] };
+const writes = new Set(['B3', 'B4', 'B5', 'B7', 'B8', 'B10', 'B11', 'B12', 'B13', 'B14', 'B15', 'E9']);
+const paging = new Set(['B3', 'B4', 'B5', 'B8', 'B10', 'B11', 'B12', 'B14', 'E9']);
 const digest = /^[a-f0-9]{64}$/;
 const usage = 'Usage: run.mjs --fixture-root PATH --snapshot DIGEST --evidence-dir PATH ' +
   '(--deployment FILE --expected-revision SHA --origin HTTPS_ORIGIN | --local-origin LOOPBACK_ORIGIN) ' +
@@ -59,7 +61,7 @@ async function main() {
 
   const snapshot = options.snapshot;
   assert.ok(digest.test(snapshot) && options['fixture-root'] && options['evidence-dir']);
-  const requested = new Set(options.case ?? Object.keys(cases));
+  const requested = new Set((options.case ?? Object.keys(cases)).map(id => id.toUpperCase()));
   assert.ok([...requested].every(id => Object.hasOwn(cases, id)), 'Unknown Graph Explorer behaviour');
   const selected = new Set(requested);
   if (selected.has('B15')) selected.add('B13');

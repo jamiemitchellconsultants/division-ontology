@@ -272,7 +272,7 @@ export async function b10({ origin, snapshot, run, lateRelationship, login, trac
   const ecommerce = key('ecommerce'), warehouse = key('warehouse');
   const url = focus => origin + '/graph/' + Buffer.from(JSON.stringify(focus)).toString('base64url');
   const note = 'B10 temporary cursor probe ' + run;
-  const staleMessage = 'These graph results are out of date. Reload to check for changes.';
+  const staleMessage = 'These graph results have changed.';
   const temporaryError = 'B10 browser-only continuation failure.';
   const button = (scope, name) => scope.getByRole('button', { name, exact: true }).first();
   let reader, manager;

@@ -305,6 +305,10 @@ export function mount(host, dotNetCallbacks) {
       renderer.render(model);
     },
 
+    modelPositions() {
+      return { ...renderer.positions };
+    },
+
     captureViewport() {
       return { pan: cy.pan(), zoom: cy.zoom() };
     },

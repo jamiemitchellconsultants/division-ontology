@@ -276,7 +276,7 @@ export async function b33({ origin, snapshot, run, login, stage, pass }) {
     const simulated = (snapshot[0] === '0' ? '1' : '0') + snapshot.slice(1);
     const used = await controlled('/api/entities/detail', { status: 200, json: { ...detail, snapshotId: simulated } });
     await button('Inspect focus').click();
-    await page.getByText('These graph results are out of date. Reload to check for changes.', { exact: true }).waitFor();
+    await page.getByText('These graph results have changed.', { exact: true }).waitFor();
     used();
   }
 
@@ -284,7 +284,7 @@ export async function b33({ origin, snapshot, run, login, stage, pass }) {
   await follow(late.runtimeId);
   await invalidateHistory();
   const refreshed = await read(() => button('Back').click(), ecommerce, 'outgoing');
-  await page.getByText('The saved graph view was refreshed.', { exact: true }).waitFor();
+  await page.getByText('The view was reloaded.', { exact: true }).waitFor();
   await page.locator('[data-graph-load-more]:enabled').waitFor();
   assert.equal(refreshed.paths.length, 100);
   assert.equal(await page.locator('[data-graph-edge]').count(), 100);
