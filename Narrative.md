@@ -96,6 +96,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [86](#entry-feat-workspace-bound-api-working-sets) | 2026-11-30 | feat(workspace): bound API working sets | product | Publish both impact formats through rollout, verify drain and replay evidence before switching the API and Web, and qualify the deployed working set with observed invocation memory and workload timing. |
 | [87](#entry-docs-workspace-record-local-working-set-acceptance) | 2026-11-30 | docs(workspace): record local working-set acceptance | product | Record local acceptance for review and defer AWS acceptance to #269. |
 | [88](#entry-feat-fixture-add-a-demo-profile-with-realistic-system-content) | 2026-12-01 | feat(fixture): add a demo profile with realistic system content | product | Add the richer content as an opt-in `demo` profile layered on the standard fixture, and point only the demo commands at it. |
+| [89](#entry-po-vision-incremental-graph-expansion) | 2026-12-01 | [PO] Vision: incremental graph expansion | product | The explorer will open from a search result on the chosen entity with at least its one-hop neighbours, then expand further hops automatically and progressively until the loaded graph covers about nine times the visible area at the current… |
 
 ---
 
@@ -2401,3 +2402,27 @@ Demos now show realistic structure at every C4 level, along with design records,
 AI-Fingerprint: sha256:d1bc31b4167e
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-po-vision-incremental-graph-expansion"></a>
+
+## Entry 89 — 2026-12-01 — [PO] Vision: incremental graph expansion
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The knowledge graph explorer opens on one entity and its direct neighbours, so readers navigate door to door: click a neighbour, look, click the next, backtrack when wrong. Business and technical stakeholders want to see an entity in its wider landscape on open and spot what they are looking for by eye.
+
+## Decision
+
+The explorer will open from a search result on the chosen entity with at least its one-hop neighbours, then expand further hops automatically and progressively until the loaded graph covers about nine times the visible area at the current zoom; zooming out loads more. Time to first view is reported from testing without a target. This revises the Knowledge Graph Explorer vision's exclusion of a whole-division map: the whole division is still not loaded up front, but the one-hop view gives way to a viewport-driven one. Deep links, a default landing entity, saved layouts, and changes to details, contributions, direction choice and the keyboard neighbour list are out of scope.
+
+## Consequences
+
+The analyst defines the expansion, stopping and zoom behaviours and how false clicks are counted in acceptance. The architect revisits the one-hop ring layout and the one-hop request pattern in ADRs 0022 and 0023, using the server's existing multi-hop traversal. Acceptance needs new timing instrumentation in the graph regression suite.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+AI-Fingerprint: sha256:feab70f64337
