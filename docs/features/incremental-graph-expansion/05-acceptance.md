@@ -44,7 +44,7 @@ Run the walkthroughs first on the disposable Mac Docker build and then on the ho
 
 ## Results
 
-Codex ran the scripted browser walkthroughs and automated checks on the Mac on 2 December 2026. The full local browser regression passed all 62 checks. The home lab was deployed and verified healthy on the same date. Jamie ran the deployed browser regression on 2 December 2026. All 63 checks passed. The deployed responsiveness check Q2 failed at 702 ms against the 500 ms limit. Human walkthroughs and executable-test approval are pending.
+Codex ran the scripted browser walkthroughs and automated checks on the Mac on 2 December 2026. The full local browser regression passed all 62 checks. The home lab was deployed and verified healthy on the same date. Jamie ran the deployed browser regression on 2 December 2026. All 63 checks passed. The deployed responsiveness check Q2 failed at 702 ms against the 500 ms limit. On 2 December 2026, Jamie deferred the responsiveness investigation and directed the remaining User acceptance to continue. Human walkthroughs and executable-test approval are pending. [User acceptance draft](https://github.com/jamiemitchellconsultants/division-ontology/pull/302)
 
 | Environment | Revision | Standard fixture | Reference large fixture |
 | --- | --- | --- | --- |
@@ -98,6 +98,17 @@ The first false-click comparison stopped because Windows changed the frozen task
 | Q2 and Q10, seed 17 direct entry at 1,440 × 1,000 with pan and zoom | 648 ms | 150,208 ms | 1,597 |
 
 Q2 failed. The longest input-to-frame gap was 702 ms over 42 gestures, 40 during expansion. The Covered sample occupied nine of nine cells, had zero unexpanded nodes in the area and kept all five first-page positions. The cap sample reported 43.6 MiB of browser heap and no subsequent automatic requests. Polling first observed the crossing at 1,597 nodes with zero requests still in flight. The evidence records end-to-end browser responsiveness. Traversal, layout and rendering contributions to the delay are unmeasured. [Deployed timing evidence on #289](https://github.com/jamiemitchellconsultants/division-ontology/issues/289#issuecomment-7356251217)
+
+### Human walkthroughs and test review
+
+Use the reader account in each environment and the standard Order Fulfilment fixture for the visual walkthroughs. Record the operator and date with each result. For the visual walkthrough, find the exact label and source in the graph, pan or zoom, and open its details without following an intermediate node.
+
+| Check | Scenario | Mac local | Windows home lab |
+| --- | --- | --- | --- |
+| B16, technical reader | Start at **Fulfilment processing · fixture/warehouse**. Find **Accounting · fixture/warehouse** three hops away. | Accounting details opened in the walkthrough browser on 2 December 2026. Reader confirmation of the visual route is pending. | Pending |
+| B16, business reader | Start at **Order processing · fixture/ecommerce**. Find **Warehouse fulfilment · fixture/ecommerce** three hops away. | Pending | Pending |
+| Q7, screen reader | Record the screen reader and browser versions. Listen for the expansion, cap, retry and reload announcements and confirm the keyboard route. | Pending | Pending |
+| Executable-test review | Review the plain-language executable checks above and record the reviewer’s approval. | Pending | Pending |
 
 ### Repository tests
 
