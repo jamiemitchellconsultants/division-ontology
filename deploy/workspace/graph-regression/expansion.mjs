@@ -259,3 +259,101 @@ export async function e8({ origin, snapshot, login, stage, pass }) {
   pass('E8', 'Zooming in and panning back over covered territory sends no requests and moves nothing',
     requests.length + ' requests and ' + Object.keys(positions).length + ' positions unchanged');
 }
+
+const treeName = path => 'urn:synthetic:tree' + path + ' · fixture/ecommerce';
+const treeHeading = (page, path) => page.getByRole('heading', { level: 1, name: treeName(path), exact: true });
+const followButton = (page, path) => page.getByRole('button', { name: 'Follow ' + treeName(path), exact: true });
+const viewport = page => page.evaluate(async () => {
+  const host = document.querySelector('[data-graph-diagram]');
+  const bridge = await import(new URL(host.dataset.graphModule, document.baseURI));
+  const { pan, zoom } = bridge.diagramFor(host).captureViewport();
+  return { x: Math.round(pan.x), y: Math.round(pan.y), zoom: Math.round(zoom * 1000) / 1000 };
+});
+const settleStop = page => page.waitForFunction(pattern => new RegExp(pattern).test(document.querySelector('[data-graph-expansion]')?.textContent ?? ''),
+  stopped.source);
+
+export async function e14({ origin, snapshot, login, stage, pass }) {
+  const page = await login('reader');
+  page.setDefaultTimeout(45000);
+  const log = await openTree(page, origin, snapshot);
+  await treeHeading(page, '').waitFor();
+  const before = await state(page);
+  const view = await viewport(page);
+  const requests = log.length;
+  stage('E14 select a neighbour and a relationship without moving the view');
+  await page.getByRole('button', { name: 'Inspect ' + treeName('/0'), exact: true }).click();
+  await page.getByRole('region', { name: 'Graph details', exact: true }).waitFor();
+  await page.waitForTimeout(1000);
+  assert.deepEqual(await viewport(page), view);
+  assert.deepEqual((await state(page)).nodes.map(node => node.id).sort(), before.nodes.map(node => node.id).sort());
+  await treeHeading(page, '').waitFor();
+  assert.equal(log.length, requests, 'Selecting must not read again');
+  pass('E14', 'Selecting a node changes neither the view, the loaded graph, the focus nor the requests',
+    before.nodes.length + ' nodes, same pan and zoom, ' + requests + ' requests');
+}
+
+export async function e17({ origin, snapshot, login, stage, pass }) {
+  const page = await login('reader');
+  page.setDefaultTimeout(45000);
+  const log = await openTree(page, origin, snapshot);
+  async function tabTo(locator) {
+    for (let n = 0; n < 200; n++) {
+      if (await locator.evaluate(el => el === document.activeElement)) return;
+      await page.keyboard.press('Tab');
+    }
+    throw new Error('The target was not reached by Tab');
+  }
+  stage('E17 Tab to a neighbour, follow it with Enter, then go Back with Enter');
+  await tabTo(followButton(page, '/1'));
+  await page.keyboard.press('Enter');
+  await treeHeading(page, '/1').waitFor();
+  await settleStop(page);
+  const requests = log.length;
+  await tabTo(page.getByRole('button', { name: 'Back', exact: true }));
+  await page.keyboard.press('Enter');
+  await treeHeading(page, '').waitFor();
+  await page.waitForTimeout(1000);
+  assert.equal(log.length, requests, 'Back by keyboard must not read again');
+  pass('E17', 'The whole follow and Back route works from the keyboard', 'Follow with Enter opened /1, Back with Enter returned to the root');
+}
+
+export async function e19({ origin, snapshot, login, stage, pass }) {
+  const page = await login('reader');
+  page.setDefaultTimeout(45000);
+  const log = await openTree(page, origin, snapshot);
+  const direction = page.getByLabel('Direction', { exact: true });
+  const start = await viewport(page);
+  stage('E19 follow three hops, each flying to the node');
+  for (const path of ['/0', '/0/0', '/0/0/0']) {
+    await followButton(page, path).click();
+    await treeHeading(page, path).waitFor();
+    await settleStop(page);
+    await page.waitForTimeout(600);
+  }
+  assert.notDeepEqual(await viewport(page), start, 'The view should have flown to the followed node');
+  const requests = log.length;
+
+  stage('E19 Back three times restores each view with no request');
+  const back = page.getByRole('button', { name: 'Back', exact: true });
+  for (const path of ['/0/0', '/0', '']) {
+    await back.click();
+    await treeHeading(page, path).waitFor();
+  }
+  await page.waitForTimeout(1000);
+  assert.equal(log.length, requests, 'Back inside the loaded graph must not read again');
+  assert.deepEqual(await viewport(page), start);
+  assert.equal(await page.getByText('The view was reloaded.', { exact: true }).count(), 0);
+
+  stage('E19 change direction, then Back reloads the old direction');
+  await followButton(page, '/0').click();
+  await treeHeading(page, '/0').waitFor();
+  const marker = log.length;
+  await direction.selectOption('incoming');
+  await expect(() => log.slice(marker).some(entry => entry.direction === 'incoming'), 'a traversal in the new direction');
+  await back.click();
+  await expect(() => log.slice(marker).some(entry => entry.direction === 'outgoing'), 'a fresh traversal in the old direction');
+  await page.getByText('The view was reloaded.', { exact: true }).waitFor();
+  assert.equal(await direction.inputValue(), 'outgoing');
+  pass('E19', 'Following flies to the node, Back restores each view without requests, and a direction change makes Back reload',
+    'three hops and three Backs with no request; the direction change reloaded with the notice');
+}
