@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { checkResponseTime, checkStability, checkStop, coverage, responseBoundMs } from './measure.mjs';
+
+const start = { sourceId: 'fixture/synthetic-landscape', kind: 'node', identifier: 'https://example.test/landscape/graph#Start' };
+const encode = key => Buffer.from(JSON.stringify(key)).toString('base64url');
+const nodeId = key => 'n:' + encode({ sourceId: key.sourceId, kind: key.kind, identifier: key.identifier });
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function until(description, condition, timeoutMs = 180000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const value = await condition();
+    if (value) return value;
+    await pause(100);
+  }
+  throw new assert.AssertionError({ message: 'Timed out: ' + description });
+}
+
+const withDiagram = (page, action, ...args) => page.evaluate(async ({ action, args }) => {
+  const host = document.querySelector('[data-graph-diagram]');
+  if (!host) return null;
+  const bridge = await import(new URL(host.dataset.graphModule, document.baseURI));
+  return bridge.diagramFor(host)?.[action](...args) ?? null;
+}, { action, args });
+const metrics = page => page.evaluate(() => window.__graphMetrics ?? null);
+
+function listen(page) {
+  const pending = new Map();
+  const log = [];
+  page.on('request', request => {
+    if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/api/traverse') return;
+    const body = request.postDataJSON();
+    pending.set(request, { start: nodeId(body.start), cursor: body.cursor ?? null });
+    log.push({ start: nodeId(body.start), cursor: body.cursor ?? null, response: null });
+    pending.get(request).entry = log[log.length - 1];
+  });
+  const finish = async request => {
+    const item = pending.get(request);
+    if (!item) return;
+    pending.delete(request);
+    try {
+      const reply = await request.response();
+      const body = await reply.json();
+      item.entry.response = new Set(body.entities.map(entity => nodeId(entity.key)));
+    } catch { item.entry.response = new Set(); }
+  };
+  page.on('requestfinished', finish);
+  page.on('requestfailed', finish);
+  return { pending, log };
+}
+
+export async function measure({ page, origin, snapshot, revision, seed, stage, pass, result, evidence, errors }) {
+  const url = origin + '/graph/' + encode(start) + '?direction=outgoing';
+  const config = await (await page.request.get(origin + '/appsettings.json')).json();
+  const cap = config.GraphExpansion?.LoadedNodeCap ?? 1500;
+  const concurrency = config.GraphExpansion?.Concurrency ?? 4;
+  const cdp = await page.context().newCDPSession(page);
+  const report = { snapshot, revision: revision ?? null, fixtureSeed: seed ?? null, cap, concurrency,
+    units: { time: 'milliseconds', heap: 'bytes' }, samples: {} };
+
+  stage('measure the Covered stop at a narrow initial extent');
+  await page.setViewportSize({ width: 900, height: 700 });
+  listen(page);
+  await page.goto(url);
+  await page.locator('[data-graph-diagram]').waitFor();
+  await until('a stop mark', async () => (await metrics(page))?.stopReason);
+  const covered = await metrics(page);
+  const state = await withDiagram(page, 'inspectState');
+  const positions = await withDiagram(page, 'modelPositions');
+  const grid = coverage({ area: state.area, nodes: state.nodes });
+  const coveredStop = checkStop(covered.stopReason, grid);
+  const stability = checkStability(covered.firstPagePositions ?? {}, positions);
+  const reachedCovered = covered.stopReason === 'Covered';
+  report.samples.covered = { stopReason: covered.stopReason, firstViewMs: covered.firstViewMs,
+    expansionStoppedMs: covered.expansionStoppedMs, loadedNodes: covered.loadedNodes,
+    occupiedCells: grid.occupied, occupancy: grid.occupancy, uncovered: grid.uncovered.length,
+    firstPageNodes: Object.keys(covered.firstPagePositions ?? {}).length,
+    firstPageStable: stability.ok, viewport: { width: 900, height: 700 } };
+  const problems = [...(reachedCovered ? [] : ['The narrow sample stopped with ' + covered.stopReason + ', not Covered']),
+    ...coveredStop.reasons, ...stability.reasons];
+  if (problems.length) {
+    result('FAIL', 'measure Covered', 'a Covered stop with nothing unexpanded in the 3x3 area and stable first-page positions', problems.join('; '));
+    errors.push(new Error(problems[0]));
+  } else {
+    pass('measure Covered', 'zero unexpanded nodes inside the 3x3 area and stable first-page positions',
+      grid.occupied + ' of 9 cells occupied, ' + covered.loadedNodes + ' nodes, stopped after ' + Math.round(covered.expansionStoppedMs) + ' ms');
+  }
+
+  stage('measure the cap by zooming out and panning during expansion');
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const watcher = listen(page);
+  await page.goto(url);
+  await page.locator('[data-graph-diagram]').waitFor();
+  await until('the first draw', async () => (await metrics(page))?.firstViewMs !== null && (await metrics(page)));
+  const box = await page.locator('[data-graph-diagram]').boundingBox();
+  const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const gaps = [];
+  let duringExpansion = 0, atCap = null, gestures = 0;
+  const countNodes = async () => (await withDiagram(page, 'inspectState'))?.nodes.length ?? 0;
+  const watchCap = async () => {
+    if (atCap || await countNodes() < cap) return;
+    atCap = { nodes: await countNodes(), inFlight: [...watcher.pending.values()].map(item => item.entry) };
+  };
+  const stopped = async () => (await metrics(page))?.stopReason === 'CapReached';
+  for (; gestures < 200 && !(await stopped()); gestures++) {
+    if (watcher.pending.size > 0) duringExpansion++;
+    await page.mouse.move(centre.x, centre.y);
+    const zoom = (await withDiagram(page, 'captureViewport'))?.zoom ?? 1;
+    if (gestures % 2 === 0 && zoom > 0.1) {
+      for (let notch = 0; notch < 4; notch++) await page.mouse.wheel(0, 1000);
+    } else {
+      const dx = (gestures % 2 ? 1 : -1) * 160;
+      await page.mouse.down();
+      await page.mouse.move(centre.x + dx, centre.y + 40, { steps: 6 });
+      await page.mouse.up();
+    }
+    gaps.push((await metrics(page))?.longestInputGapMs ?? 0);
+    await watchCap();
+    await pause(150);
+  }
+  const capped = await until('a CapReached stop', async () => { await watchCap(); return await stopped() && await metrics(page); }, 90000)
+    .catch(async error => {
+      const view = await withDiagram(page, 'inspectState');
+      report.samples.capReached = { failed: true, gestures, nodes: view?.nodes.length ?? null, zoom: view?.zoom ?? null,
+        states: Object.fromEntries((view?.nodes ?? []).reduce((counts, node) => counts.set(node.expansion, (counts.get(node.expansion) ?? 0) + 1), new Map())),
+        stopReason: (await metrics(page))?.stopReason ?? null, requests: watcher.log.length, inFlight: watcher.pending.size,
+        status: await page.locator('[data-graph-expansion]').innerText().catch(() => null) };
+      await evidence('expansion-report.json', report);
+      throw error;
+    });
+  await until('in-flight pages to drain', () => watcher.pending.size === 0, 60000);
+  const final = await withDiagram(page, 'inspectState');
+  const finalIds = new Set(final.nodes.map(node => node.id));
+  const crossing = atCap ?? { nodes: final.nodes.length, inFlight: [] };
+  const drained = crossing.inFlight.flatMap(entry => [...(entry.response ?? [])]);
+  const omitted = [...new Set(drained)].filter(id => !finalIds.has(id));
+  const before = watcher.log.length;
+  for (let n = 0; n < 3; n++) {
+    await page.mouse.wheel(0, n % 2 ? 200 : -200);
+    await pause(900);
+  }
+  const lateRequests = watcher.log.length - before;
+  const heap = await cdp.send('Runtime.getHeapUsage');
+  const timing = checkResponseTime(gaps);
+  const gestureCount = gestures;
+  report.samples.capReached = { stopReason: capped.stopReason, firstViewMs: capped.firstViewMs,
+    expansionStoppedMs: capped.expansionStoppedMs, finalNodes: final.nodes.length, nodesWhenCapCrossed: crossing.nodes,
+    inFlightWhenCapCrossed: crossing.inFlight.length, heapUsedBytes: heap.usedSize, gestures: gestureCount,
+    gesturesDuringExpansion: duringExpansion, longestInputGapMs: timing.maximum,
+    gapsMs: gaps, requestsAfterCap: lateRequests, responseBoundMs };
+  const capProblems = [...(capped.stopReason === 'CapReached' ? [] : ['Did not stop at the cap']),
+    ...(gestureCount >= 10 ? [] : ['Fewer than ten gestures']),
+    ...(duringExpansion > 0 ? [] : ['No gesture happened during expansion']),
+    ...(final.nodes.length >= cap ? [] : ['The loaded graph is smaller than the cap']),
+    ...(omitted.length === 0 ? [] : [omitted.length + ' entities from in-flight pages were not drawn']),
+    ...(lateRequests === 0 ? [] : [lateRequests + ' requests started after the cap']), ...timing.reasons];
+  if (capProblems.length) {
+    result('FAIL', 'measure CapReached', 'cap reached with in-flight pages drawn, no later requests and gaps within ' + responseBoundMs + ' ms', capProblems.join('; '));
+    errors.push(new Error(capProblems[0]));
+  } else {
+    pass('measure CapReached', 'cap reached with in-flight pages drawn, no later requests and gaps within ' + responseBoundMs + ' ms',
+      final.nodes.length + ' nodes, ' + gestureCount + ' gestures (' + duringExpansion + ' during expansion), longest gap ' +
+      Math.round(timing.maximum) + ' ms, heap ' + Math.round(heap.usedSize / 1048576) + ' MiB');
+  }
+  await evidence('expansion-report.json', report);
+}

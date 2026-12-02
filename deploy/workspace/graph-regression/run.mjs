@@ -9,6 +9,9 @@ import { api, captureInputs, fixtureLedger, graphSession, history, readJson, sav
 import { b1, b2, b3, b33, b4, b43, b5, b6 } from './navigation.mjs';
 import { b8, b9, b10 } from './paging.mjs';
 import { b7, b11, b12, b13, b14 } from './contributions.mjs';
+import { measure } from './measure-run.mjs';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { e1, e4, e6, e7, e8, e9, e14, e17, e19 } from './expansion.mjs';
 
 const cases = { B1: [b1], B2: [b2], B3: [b3, b33], B4: [b4, b43], B5: [b5], B6: [b6], B7: [b7],
@@ -36,6 +39,7 @@ function failureSummary(error) {
   // Playwright errors may contain URLs, headers or values filled into forms.
   const source = error?.stack?.match(/graph-regression\/([a-z]+\.mjs:\d+):\d+/)?.[1];
   if (error instanceof assert.AssertionError) {
+    if (/^Timed out: /.test(error.message)) return error.message + (source ? ' (' + source + ')' : '');
     if (typeof error.expected === 'number' && typeof error.actual === 'number') {
       return `expected ${error.expected}, got ${error.actual}`;
     }
@@ -52,7 +56,7 @@ async function main() {
     deployment: { type: 'string' }, 'expected-revision': { type: 'string' }, origin: { type: 'string' },
     'local-origin': { type: 'string' }, 'local-ingress': { type: 'boolean' }, headed: { type: 'boolean' },
     case: { type: 'string', multiple: true }, operator: { type: 'string' },
-    'allow-fixture-writes': { type: 'boolean' }, help: { type: 'boolean' }
+    'allow-fixture-writes': { type: 'boolean' }, help: { type: 'boolean' }, measure: { type: 'boolean' }
   } });
   if (options.help) {
     console.log(usage);
@@ -61,7 +65,7 @@ async function main() {
 
   const snapshot = options.snapshot;
   assert.ok(digest.test(snapshot) && options['fixture-root'] && options['evidence-dir']);
-  const requested = new Set((options.case ?? Object.keys(cases)).map(id => id.toUpperCase()));
+  const requested = new Set(options.measure ? [] : (options.case ?? Object.keys(cases)).map(id => id.toUpperCase()));
   assert.ok([...requested].every(id => Object.hasOwn(cases, id)), 'Unknown Graph Explorer behaviour');
   const selected = new Set(requested);
   if (selected.has('B15')) selected.add('B13');
@@ -173,6 +177,13 @@ async function main() {
     });
   }
 
+  async function launchBrowser() {
+    const hosts = [...new Set([new URL(origin).hostname, new URL(issuer).hostname])];
+    const args = options['local-ingress'] || options['local-origin']
+      ? ['--host-resolver-rules=' + hosts.map(host => 'MAP ' + host + ' 127.0.0.1').join(','), '--no-proxy-server'] : [];
+    browser = await chromium.launch({ args, headless: !(options.headed || (process.platform === 'win32' && selected.has('B4'))) });
+  }
+
   const errors = [];
   async function checkCase(id) {
     try {
@@ -185,12 +196,23 @@ async function main() {
 
   try {
     await withFinalChecks(async () => {
+      if (options.measure) {
+        const bytes = await readFile(join(resolve(options['fixture-root']), 'bundle', 'manifests', snapshot + '.json'));
+        assert.equal(createHash('sha256').update(bytes).digest('hex'), snapshot, 'Large fixture manifest digest');
+        const fixture = await readJson(join(resolve(options['fixture-root']), 'large-fixture.json'));
+        assert.equal(fixture.snapshot, snapshot, 'Large fixture snapshot');
+        await launchBrowser();
+        stage('authenticate and verify the live large fixture');
+        const page = await login('reader');
+        pass('preflight snapshot', snapshot, snapshot);
+        if (revision) pass('preflight deployed revision', revision, revision);
+        await measure({ page, origin, snapshot, revision, seed: fixture.seed, stage, pass, result, evidence, errors });
+        if (errors.length) throw new AggregateError(errors, 'Graph Explorer measurements failed');
+        return;
+      }
       baseline = await captureInputs(options['fixture-root'], snapshot);
       await evidence('inputs-before.json', baseline);
-      const hosts = [...new Set([new URL(origin).hostname, new URL(issuer).hostname])];
-      const args = options['local-ingress'] || options['local-origin']
-        ? ['--host-resolver-rules=' + hosts.map(host => 'MAP ' + host + ' 127.0.0.1').join(','), '--no-proxy-server'] : [];
-      browser = await chromium.launch({ args, headless: !(options.headed || (process.platform === 'win32' && selected.has('B4'))) });
+      await launchBrowser();
 
       stage('authenticate and verify the live fixture');
       reader = await graphSession(await login('reader'), origin, snapshot);

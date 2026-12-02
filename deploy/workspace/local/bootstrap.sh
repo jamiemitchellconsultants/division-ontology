@@ -24,12 +24,13 @@ fi
 "${compose[@]}" run --rm --no-deps publisher bucket-init
 "${compose[@]}" run --rm --no-deps -v "$bundle:/bundle:ro" publisher upload /bundle
 "${compose[@]}" run --rm --no-deps publisher stage "$manifest"
-for ((attempt=1; attempt<=40; attempt++)); do
+attempts="${WORKSPACE_ACTIVATE_ATTEMPTS:-40}"
+for ((attempt=1; attempt<=attempts; attempt++)); do
     if result="$("${compose[@]}" run --rm --no-deps publisher activate "$manifest" 2>&1)"; then
         printf '%s\n' "$result"
         break
     fi
-    if [[ "$attempt" == 40 ]] || ! grep -q '^snapshotIndexPending:' <<< "$result"; then
+    if [[ "$attempt" == "$attempts" ]] || ! grep -q '^snapshotIndexPending:' <<< "$result"; then
         printf '%s\n' "$result" >&2
         exit 1
     fi
