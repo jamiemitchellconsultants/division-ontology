@@ -67,21 +67,30 @@ export async function b2({ origin, snapshot, login, stage, pass }) {
   page.setDefaultTimeout(45000);
   const button = name => page.getByRole('button', { name, exact: true });
   const direction = page.getByLabel('Direction', { exact: true });
+  const seen = new Map();
+  page.on('response', async r => {
+    if (r.request().method() !== 'POST' || new URL(r.url()).pathname !== '/api/traverse') return;
+    try {
+      const request = r.request().postDataJSON();
+      if (request.cursor) return;
+      seen.set(encode(request.start) + '|' + request.direction, { request, status: r.status(), body: await r.json() });
+    } catch { }
+  });
   async function read(target, expectedDirection, action) {
-    const [reply] = await Promise.all([
-      page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/traverse'),
-      action()
-    ]);
-    assert.equal(reply.status(), 200);
-    const request = reply.request().postDataJSON();
-    assert.ok(same(request.start, target.key), 'The traversal focus should match the chosen node');
-    assert.equal(request.direction, expectedDirection);
+    const id = encode(target.key) + '|' + expectedDirection;
+    await action();
+    const deadline = Date.now() + 45000;
+    while (!seen.has(id)) {
+      assert.ok(Date.now() < deadline, 'No traversal was loaded for ' + target.label + ' ' + expectedDirection);
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    const { request, status, body } = seen.get(id);
+    assert.equal(status, 200);
     assert.equal(request.maxDepth, 1);
-    const result = await reply.json();
-    assert.equal(result.snapshotId, snapshot);
+    assert.equal(body.snapshotId, snapshot);
     await page.getByRole('heading', { level: 1, name: target.label, exact: true }).waitFor();
     assert.equal(await direction.inputValue(), expectedDirection);
-    return result;
+    return body;
   }
 
   async function follow(view, from, to, target, sense, kind) {
@@ -139,7 +148,12 @@ export async function b3({ origin, snapshot, run, login, stage, pass }) {
   const response = () => page.waitForResponse(r =>
     r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/traverse');
   async function read(action, target, sense, cursor = null, status = 200) {
-    const [reply] = await Promise.all([response(), action()]);
+    const [reply] = await Promise.all([page.waitForResponse(r => {
+      if (r.request().method() !== 'POST' || new URL(r.url()).pathname !== '/api/traverse') return false;
+      const body = r.request().postDataJSON();
+      return body.start?.identifier === target.identifier && body.start?.sourceId === target.sourceId &&
+        body.direction === sense && (body.cursor ?? null) === cursor;
+    }), action()]);
     const request = reply.request().postDataJSON();
     assert.equal(request.start.sourceId, target.sourceId);
     assert.equal(request.start.identifier, target.identifier);
@@ -171,7 +185,10 @@ export async function b3({ origin, snapshot, run, login, stage, pass }) {
   }
   const flat = view => view.paths.map(path => path.steps[0]);
   const inspect = id => row(id).locator('[data-graph-inspect-edge]');
-  const follow = id => read(() => row(id).locator('[data-graph-follow]').click(), warehouse, 'outgoing');
+  const follow = async id => {
+    await row(id).locator('[data-graph-follow]').click();
+    await heading(warehouse).waitFor();
+  };
 
   stage('B3.1 zoom, pan, and load the next page');
   const initial = await first();
@@ -202,21 +219,22 @@ export async function b3({ origin, snapshot, run, login, stage, pass }) {
   pass('B3.1', 'Load more after zoom and pan, inspect an edge, and follow Warehouse Order',
     '100 to ' + beforeBack.ids.length + ' connections, 105 seed IDs, then Order \u00b7 fixture/warehouse');
 
-  stage('B3.2 restore the cached graph with Back');
+  stage('B3.2 Back restores the previous focus, direction and loaded rows');
+  let requested = 0;
+  const count = r => { if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/traverse') requested++; };
+  page.on('request', count);
   await button('Back').click();
   await heading(ecommerce).waitFor();
-  await inspected.waitFor();
+  await rows.nth(beforeBack.ids.length - 1).waitFor();
+  await page.waitForTimeout(1000);
+  page.off('request', count);
+  assert.equal(requested, 0, 'Back inside the loaded graph should not read again');
   assert.equal(await direction.inputValue(), 'outgoing');
   assert.deepEqual(await ids(), beforeBack.ids);
-  assert.equal(await inspect(late.runtimeId).getAttribute('aria-pressed'), 'true');
-  const restored = await viewport();
-  for (const [a, b] of [[restored.zoom, beforeBack.viewport.zoom],
-    [restored.pan.x, beforeBack.viewport.pan.x], [restored.pan.y, beforeBack.viewport.pan.y]]) {
-    assert.ok(Math.abs(a - b) < 1e-6, 'Back changed the viewport');
-  }
+  assert.equal(await page.getByText('The view was reloaded.', { exact: true }).count(), 0);
   assert.equal(await page.locator('[data-graph-close-inspector]:focus').count(), 0);
-  pass('B3.2', 'Back restores focus, direction, rows, viewport and inspector without moving focus into it',
-    'Ecommerce Order, Outgoing, ' + restored.zoom.toFixed(3) + ' zoom, same pan, rows and selection');
+  pass('B3.2', 'Back restores the previous focus, direction and loaded rows without a new read',
+    'Ecommerce Order, Outgoing, ' + beforeBack.ids.length + ' rows, no request and no reloaded-view message');
 }
 
 export async function b33({ origin, snapshot, run, login, stage, pass }) {
@@ -233,7 +251,12 @@ export async function b33({ origin, snapshot, run, login, stage, pass }) {
   const response = path => page.waitForResponse(r =>
     r.request().method() === 'POST' && new URL(r.url()).pathname === path);
   async function read(action, focus, direction, cursor = null, status = 200) {
-    const [reply] = await Promise.all([response('/api/traverse'), action()]);
+    const [reply] = await Promise.all([page.waitForResponse(r => {
+      if (r.request().method() !== 'POST' || new URL(r.url()).pathname !== '/api/traverse') return false;
+      const body = r.request().postDataJSON();
+      return body.start?.identifier === focus.identifier && body.start?.sourceId === focus.sourceId &&
+        body.direction === direction && (body.cursor ?? null) === cursor;
+    }), action()]);
     const request = reply.request().postDataJSON();
     assert.equal(request.start.identifier, focus.identifier);
     assert.equal(request.start.sourceId, focus.sourceId);
@@ -255,7 +278,10 @@ export async function b33({ origin, snapshot, run, login, stage, pass }) {
   const seeded = data => data.paths.map(path => path.steps[0]).find(step => step.label.startsWith(prefix));
   const late = seeded(next);
   assert.ok(late?.runtimeId);
-  const follow = id => read(() => page.locator('[data-graph-edge="r:' + id + '"] [data-graph-follow]').click(), warehouse, 'outgoing');
+  const follow = async id => {
+    await page.locator('[data-graph-edge="r:' + id + '"] [data-graph-follow]').click();
+    await heading(warehouse).waitFor();
+  };
 
   async function controlled(path, result) {
     let applied = false;
@@ -276,7 +302,7 @@ export async function b33({ origin, snapshot, run, login, stage, pass }) {
     const simulated = (snapshot[0] === '0' ? '1' : '0') + snapshot.slice(1);
     const used = await controlled('/api/entities/detail', { status: 200, json: { ...detail, snapshotId: simulated } });
     await button('Inspect focus').click();
-    await page.getByText('These graph results are out of date. Reload to check for changes.', { exact: true }).waitFor();
+    await page.getByText('These graph results have changed.', { exact: true }).waitFor();
     used();
   }
 
@@ -284,7 +310,7 @@ export async function b33({ origin, snapshot, run, login, stage, pass }) {
   await follow(late.runtimeId);
   await invalidateHistory();
   const refreshed = await read(() => button('Back').click(), ecommerce, 'outgoing');
-  await page.getByText('The saved graph view was refreshed.', { exact: true }).waitFor();
+  await page.getByText('The view was reloaded.', { exact: true }).waitFor();
   await page.locator('[data-graph-load-more]:enabled').waitFor();
   assert.equal(refreshed.paths.length, 100);
   assert.equal(await page.locator('[data-graph-edge]').count(), 100);
@@ -373,7 +399,8 @@ export async function b4({ origin, snapshot, run, login, stage, pass }) {
   await hasFocus(selected(initialEdge.runtimeId));
   const follow = activeRow.locator('[data-graph-follow]');
   await tabTo(follow);
-  await read(() => page.keyboard.press('Enter'), 'warehouse', 'both');
+  await page.keyboard.press('Enter');
+  await heading('warehouse').waitFor();
   await button('Sign out').focus();
   await tabTo(button('Back'));
   await page.keyboard.press('Enter');
@@ -592,41 +619,42 @@ export async function b5({ origin, snapshot, run, login, stage, pass }) {
     const edge = outgoing.body.paths.map(path => path.steps[0]).find(step =>
       step.label.startsWith('paging-acceptance-' + run + '-'));
     assert.ok(edge?.runtimeId);
-    const follow = page.locator('[data-graph-edge="r:' + edge.runtimeId + '"] [data-graph-follow]');
-    async function failFollow() {
-      await page.route(routePattern, async route => {
-        try {
-          await route.fulfill({ status: 503, contentType: 'application/problem+json',
-            json: { status: 503, code: 'unavailable', title: failureText } });
-        } catch { await route.abort().catch(() => {}); }
-      }, { times: 1 });
-      const failure = await traverse(() => follow.click(), warehouse, 'outgoing', 503);
-      await page.getByText(/Could not load the graph for .*Order.*fixture\/warehouse/).waitFor();
-      await page.getByRole('alert').filter({ hasText: failureText }).waitFor();
-      await button('Retry').waitFor();
-      await button('Return to current view').waitFor();
-      await heading(ecommerce).waitFor();
-      assert.equal(await direction.inputValue(), 'outgoing');
-      assert.deepEqual(await ids(), before);
-      return failure.query;
-    }
+    const follow = () => page.locator('[data-graph-edge="r:' + edge.runtimeId + '"] [data-graph-follow]');
+    const failing = async route => {
+      try {
+        if (route.request().postDataJSON().start?.identifier !== warehouse.identifier) { await route.continue(); return; }
+        await route.fulfill({ status: 503, contentType: 'application/problem+json',
+          json: { status: 503, code: 'unavailable', title: failureText } });
+      } catch { await route.abort().catch(() => {}); }
+    };
 
-    stage('temporary follow failure and Return to current view');
-    const failed = await failFollow();
-    await button('Return to current view').click();
-    await button('Retry').waitFor({ state: 'detached' });
-    assert.deepEqual(await ids(), before);
-    pass('B5.2', 'Identify the failed Warehouse follow, preserve the graph and offer both recovery actions',
-      'Browser-only 503 named Warehouse, Ecommerce kept 100 rows, Return cleared the error');
+    stage('temporary expansion failure keeps the graph and offers Retry');
+    await page.route(routePattern, failing);
+    await traverse(() => page.goto(graph), ecommerce, 'both');
+    await traverse(() => direction.selectOption('outgoing'), ecommerce, 'outgoing');
+    await rows.nth(0).waitFor();
+    await page.locator('[data-graph-load-more]:enabled').waitFor();
+    const kept = await ids();
+    await follow().click();
+    await heading(warehouse).waitFor();
+    await page.getByText('Some of the graph could not be loaded.', { exact: true }).waitFor();
+    await button('Retry').waitFor();
+    assert.ok((await ids()).length > 0);
+    pass('B5.2', 'A failed Warehouse expansion keeps the loaded graph and offers Retry',
+      'Browser-only 503 for Warehouse, ' + kept.length + ' Ecommerce rows kept, status and Retry shown');
 
-    stage('retry the same Warehouse follow against the live API');
-    assert.deepEqual(await failFollow(), failed);
-    const retry = await traverse(() => button('Retry').click(), warehouse, 'outgoing');
-    assert.deepEqual(retry.query, failed);
-    assert.equal(await direction.inputValue(), 'outgoing');
+    stage('retry the failed expansion against the live API');
+    await page.unroute(routePattern, failing);
+    const [retry] = await Promise.all([
+      watch(query => query.start.identifier === warehouse.identifier),
+      button('Retry').click()
+    ]);
+    assert.equal(retry.status(), 200);
     await button('Retry').waitFor({ state: 'detached' });
-    pass('B5.3', 'Retry sends the same query and opens Warehouse Order',
-      'Identical query returned HTTP 200 and opened Warehouse Order in Outgoing');
+    await page.getByText('Some of the graph could not be loaded.', { exact: true }).waitFor({ state: 'detached' });
+    await heading(warehouse).waitFor();
+    pass('B5.3', 'Retry loads Warehouse Order and clears the failure',
+      'Retry returned HTTP 200 and the failure status cleared');
   } finally { release?.(); }
 }
 

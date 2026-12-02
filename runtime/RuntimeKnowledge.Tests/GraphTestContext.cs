@@ -34,6 +34,7 @@ internal static class GraphTestContext
             BaseAddress = new Uri("https://workspace.test")
         }));
         context.Services.AddScoped<DraftState>();
+        context.Services.AddSingleton(new GraphExpansionOptions());
         context.Services.AddSingleton(new GraphEvidenceRepositories(evidenceRepositories ?? new Dictionary<string, string>()));
         return context;
     }

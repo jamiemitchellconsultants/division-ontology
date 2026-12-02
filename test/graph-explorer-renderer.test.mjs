@@ -36,21 +36,63 @@ test('refreshing a workspace edge moves the existing arrow to the edited endpoin
   }
 });
 
-test('append preserves positions and diagram actions use stable identities', async () => {
+test('places siblings deterministically without moving their parent', async () => {
+  const { placeBeside, expansionArea, insideArea } = await import(new URL('graph-diagram.mjs', web));
+  const root = { a: { x: 0, y: 0 } };
+  const ids = Array.from({ length: 200 }, (_, i) => 'child-' + i);
+  const edges = ids.map(target => ({ source: 'a', target }));
+  const place = () => placeBeside(ids, edges, root, new Set(['0,0']));
+  const { positions, occupancy } = place();
+  assert.deepEqual(positions, place().positions);
+  assert.equal(occupancy.size, 201);
+  assert.deepEqual(positions.a, { x: 0, y: 0 });
+  assert.equal(Object.keys(root).length, 1);
+  const area = expansionArea({ x1: 0, y1: 0, w: 10, h: 20 });
+  assert.deepEqual(area, { x1: -10, y1: -20, x2: 20, y2: 40 });
+  assert.deepEqual(insideArea(area, { a: root.a, b: { x: 21, y: 0 } }, ['a', 'b']), ['a']);
+});
+
+test('placement keeps existing positions, anchors on a placed neighbour and honours the limit', async () => {
+  const { placeBeside } = await import(new URL('graph-diagram.mjs', web));
+  const first = placeBeside(['a', 'b'], [{ source: 'a', target: 'b' }], {}, new Set());
+  assert.deepEqual(first.positions.a, { x: 0, y: 0 });
+  const more = placeBeside(['a', 'b', 'c', 'd'], [{ source: 'b', target: 'c' }, { source: 'c', target: 'd' }],
+    first.positions, first.occupancy, first.parents);
+  assert.deepEqual(more.positions.a, first.positions.a);
+  assert.deepEqual(more.positions.b, first.positions.b);
+  assert.ok(Math.hypot(more.positions.c.x - first.positions.b.x, more.positions.c.y - first.positions.b.y) >= 179);
+  assert.ok(Object.hasOwn(more.positions, 'd'));
+  const limited = placeBeside(['x', 'y', 'z'], [{ source: 'a', target: 'x' }, { source: 'a', target: 'y' }, { source: 'a', target: 'z' }],
+    first.positions, first.occupancy, first.parents, 2);
+  assert.deepEqual(limited.placed, ['x', 'y']);
+  const unanchored = placeBeside(['q'], [], first.positions, first.occupancy);
+  assert.equal(Object.hasOwn(unanchored.positions, 'q'), false);
+});
+
+test('no two placed nodes share a grid cell over a two-level tree', async () => {
+  const { placeBeside } = await import(new URL('graph-diagram.mjs', web));
+  const ids = ['root'];
+  const edges = [];
+  for (let i = 0; i < 14; i++) {
+    ids.push('c' + i);
+    edges.push({ source: 'root', target: 'c' + i });
+    for (let j = 0; j < 13; j++) {
+      ids.push(`c${i}-${j}`);
+      edges.push({ source: 'c' + i, target: `c${i}-${j}` });
+    }
+  }
+  const { positions, occupancy } = placeBeside(ids, edges, {}, new Set());
+  assert.equal(Object.keys(positions).length, ids.length);
+  assert.equal(occupancy.size, ids.length);
+});
+
+test('diagram actions use stable identities and the badge only loads more', async () => {
   assert.equal(typeof globalThis.document, 'undefined');
-  const { placeNeighbours, bindGraphActions, diagramFor } = await import(new URL('graph-diagram.mjs', web));
+  const { bindGraphActions, diagramFor } = await import(new URL('graph-diagram.mjs', web));
   assert.equal(diagramFor({}), null);
   const { default: cytoscape } = await import(new URL('cytoscape.esm.min.mjs', vendor));
-  const first = placeNeighbours(['n:a', 'n:b'], {});
-  const appended = placeNeighbours(['n:a', 'n:b', 'n:c'], first);
-  for (const id of ['n:a', 'n:b', 'n:c']) {
-    assert.ok(Number.isFinite(appended[id].x) && Number.isFinite(appended[id].y));
-  }
-  assert.notDeepEqual(first['n:a'], first['n:b']);
-  assert.deepEqual(appended['n:a'], first['n:a']);
-  assert.deepEqual(appended['n:b'], first['n:b']);
-  const cy = cytoscape({ headless: true, elements: [
-    { data: { id: 'n:a' } }, { data: { id: 'n:b' } },
+  const cy = cytoscape({ headless: true, layout: { name: 'preset' }, elements: [
+    { data: { id: 'n:a' }, position: { x: 0, y: 0 } }, { data: { id: 'n:b' }, position: { x: 300, y: 0 }, classes: 'busy' },
     { data: { id: 'p:assertion', source: 'n:a', target: 'n:b' } },
     { data: { id: 'r:contribution', source: 'n:a', target: 'n:b' } }
   ] });
@@ -58,13 +100,315 @@ test('append preserves positions and diagram actions use stable identities', asy
   try {
     bindGraphActions(cy, {
       follow: id => actions.push(['follow', id]),
-      inspect: id => actions.push(['inspect', id])
+      inspect: id => actions.push(['inspect', id]),
+      loadMore: id => actions.push(['more', id])
     });
-    for (const id of ['n:b', 'p:assertion', 'r:contribution']) cy.getElementById(id).emit('tap');
-    for (const id of ['n:b', 'p:assertion']) cy.getElementById(id).emit('dbltap');
+    cy.getElementById('n:b').emit({ type: 'tap', position: { x: 300, y: 0 } });
+    for (const id of ['p:assertion', 'r:contribution']) cy.getElementById(id).emit({ type: 'tap', position: { x: 150, y: 0 } });
+    cy.getElementById('n:b').emit({ type: 'tap', position: { x: 355, y: -20 } });
+    cy.getElementById('n:b').emit({ type: 'dbltap', position: { x: 300, y: 0 } });
+    cy.getElementById('p:assertion').emit({ type: 'dbltap', position: { x: 150, y: 0 } });
     assert.deepEqual(actions, [
-      ['inspect', 'n:b'], ['inspect', 'p:assertion'], ['inspect', 'r:contribution'], ['follow', 'n:b']
+      ['inspect', 'n:b'], ['inspect', 'p:assertion'], ['inspect', 'r:contribution'], ['more', 'n:b'], ['follow', 'n:b']
     ]);
+  } finally {
+    cy.destroy();
+  }
+});
+
+test('edges without a twin are straight and parallel edges stay bezier and distinct', async () => {
+  const { reconcileEdges } = await import(new URL('graph-diagram.mjs', web));
+  const source = await readFile(new URL('graph-diagram.mjs', web), 'utf8');
+  assert.match(source, /'curve-style': 'straight'/);
+  assert.match(source, /edge\[\?parallel\][^\n]*'curve-style': 'bezier'/);
+  const { default: cytoscape } = await import(new URL('cytoscape.esm.min.mjs', vendor));
+  const cy = cytoscape({ headless: true, elements: [{ data: { id: 'a' } }, { data: { id: 'b' } }] });
+  try {
+    reconcileEdges(cy, [
+      { id: 'p:1', source: 'a', target: 'b', label: 'x', origin: 'published', parallel: true },
+      { id: 'r:1', source: 'a', target: 'b', label: 'x', origin: 'runtime', parallel: true }
+    ]);
+    assert.equal(cy.edges().length, 2);
+    assert.equal(cy.edges('[?parallel]').length, 2);
+  } finally {
+    cy.destroy();
+  }
+});
+
+function modelOf(generation, revision, nodes, edges, extra = {}) {
+  return {
+    generation, revision, focus: nodes[0], selectedId: null,
+    nodes: nodes.map(id => ({ id, label: id, expansion: 'Unexpanded', busy: false })),
+    edges: edges.map(([source, target], i) => ({ id: `e:${source}>${target}:${i}`, source, target, label: 'x', origin: 'published', parallel: false })),
+    ...extra
+  };
+}
+
+async function headlessRenderer(options = {}) {
+  const { createRenderer } = await import(new URL('graph-diagram.mjs', web));
+  const { default: cytoscape } = await import(new URL('cytoscape.esm.min.mjs', vendor));
+  const cy = cytoscape({ headless: true });
+  const frames = [];
+  const reports = [];
+  const renderer = createRenderer(cy, { candidates: (...report) => reports.push(report) }, {
+    requestFrame: callback => { frames.push(callback); return frames.length; },
+    cancelFrame: handle => { frames[handle - 1] = null; },
+    extent: () => ({ x1: -10000, y1: -10000, w: 20000, h: 20000 }),
+    ...options
+  });
+  const flush = () => { while (frames.some(Boolean)) frames.splice(0).forEach(callback => callback?.()); };
+  return { cy, renderer, frames, reports, flush };
+}
+
+test('re-rendering with more nodes adds at most 60 elements a frame and never moves existing nodes', async () => {
+  const { cy, renderer, frames, reports, flush } = await headlessRenderer();
+  try {
+    const ids = ['a', ...Array.from({ length: 150 }, (_, i) => 'n' + i)];
+    renderer.render(modelOf(1, 1, ids, ids.slice(1).map(id => ['a', id])));
+    assert.equal(cy.elements().length, 0);
+    let previous = 0;
+    const sizes = [];
+    while (frames.some(Boolean)) {
+      frames.splice(0).forEach(callback => callback?.());
+      sizes.push(cy.elements().length - previous);
+      previous = cy.elements().length;
+    }
+    assert.ok(sizes.every(size => size <= 60), sizes.join());
+    assert.equal(cy.nodes().length, 151);
+    assert.equal(cy.edges().length, 150);
+    const before = Object.fromEntries(cy.nodes().map(node => [node.id(), { ...node.position() }]));
+    const grown = [...ids, 'late'];
+    renderer.render(modelOf(1, 2, grown, [...ids.slice(1).map(id => ['a', id]), ['n0', 'late']]));
+    flush();
+    for (const [id, spot] of Object.entries(before)) assert.deepEqual(cy.getElementById(id).position(), spot);
+    assert.equal(cy.nodes().length, 152);
+    assert.equal(reports.at(-1)[3], true);
+    assert.equal(reports.at(-1)[1], 2);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('a node waits for its anchor, a new generation resets, and dispose cancels pending frames', async () => {
+  const { cy, renderer, frames, reports, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['b', 'c'], ['a', 'b']]));
+    flush();
+    assert.equal(cy.nodes().length, 3);
+    const first = cy.getElementById('a').position();
+    renderer.render(modelOf(2, 1, ['z', 'y'], [['z', 'y']]));
+    flush();
+    assert.equal(cy.nodes().length, 2);
+    assert.deepEqual(cy.getElementById('z').position(), { x: 0, y: 0 });
+    assert.deepEqual(first, { x: 0, y: 0 });
+    const count = reports.length;
+    renderer.render(modelOf(2, 2, ['z', 'y', 'x'], [['z', 'y'], ['y', 'x']]));
+    renderer.dispose();
+    flush();
+    assert.equal(cy.nodes().length, 2);
+    assert.equal(reports.length, count);
+    assert.equal(frames.filter(Boolean).length, 0);
+  } finally {
+    cy.destroy();
+  }
+});
+
+test('candidate reports list only drawn unexpanded nodes inside the area and are not repeated', async () => {
+  const { cy, renderer, reports, flush } = await headlessRenderer({ extent: () => ({ x1: -200, y1: -200, w: 400, h: 400 }) });
+  try {
+    const ids = ['a', 'b', ...Array.from({ length: 40 }, (_, i) => 'n' + i)];
+    const model = modelOf(1, 1, ids, ids.slice(1).map(id => ['a', id]));
+    model.nodes[0].expansion = 'Expanded';
+    renderer.render(model);
+    flush();
+    const last = reports.at(-1);
+    assert.equal(last[3], true);
+    assert.ok(!last[2].includes('a'));
+    assert.ok(last[2].length > 0 && last[2].length < 41);
+    for (const id of last[2]) {
+      const spot = cy.getElementById(id).position();
+      assert.ok(spot.x >= -600 && spot.x <= 600 && spot.y >= -600 && spot.y <= 600);
+    }
+    const count = reports.length;
+    renderer.render({ ...model });
+    flush();
+    assert.equal(reports.length, count);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('a viewport burst reports only its last extent and disposal cancels a report', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { settle } = await import(new URL('graph-diagram.mjs', web));
+  const seen = [];
+  const report = settle(value => seen.push(value), 250);
+  report('first');
+  t.mock.timers.tick(200);
+  report('last');
+  t.mock.timers.tick(249);
+  assert.deepEqual(seen, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(seen, ['last']);
+  report('after');
+  report.cancel();
+  t.mock.timers.tick(250);
+  assert.deepEqual(seen, ['last']);
+});
+
+test('panning reports newly exposed nodes once after the viewport settles', async () => {
+  let area = { x1: -100, y1: -100, w: 200, h: 200 };
+  const { cy, renderer, reports, flush } = await headlessRenderer({ extent: () => area, settleMs: 20 });
+  try {
+    const ids = ['a', ...Array.from({ length: 80 }, (_, i) => 'n' + i)];
+    renderer.render(modelOf(1, 1, ids, ids.slice(1).map(id => ['a', id])));
+    flush();
+    const before = reports.length;
+    const initial = new Set(reports.at(-1)[2]);
+    area = { x1: 1500, y1: -100, w: 200, h: 200 };
+    cy.panBy({ x: -10, y: 0 });
+    cy.panBy({ x: -10, y: 0 });
+    renderer.render(modelOf(1, 1, ids, ids.slice(1).map(id => ['a', id])));
+    assert.equal(reports.length, before, 'no report while the viewport is moving');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(reports.length, before + 1);
+    assert.notDeepEqual(new Set(reports.at(-1)[2]), initial);
+    renderer.dispose();
+    cy.panBy({ x: 5, y: 0 });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(reports.length, before + 1);
+  } finally {
+    cy.destroy();
+  }
+});
+
+test('flying to a node pans without moving any node and completes after the node draws', async () => {
+  const { cy, renderer, flush } = await headlessRenderer({ extent: () => ({ x1: -9000, y1: -9000, w: 18000, h: 18000 }) });
+  try {
+    const ids = ['a', 'b', 'c'];
+    renderer.render(modelOf(1, 1, ids, [['a', 'b'], ['b', 'c']]));
+    flush();
+    const before = Object.fromEntries(cy.nodes().map(node => [node.id(), { ...node.position() }]));
+    renderer.flyTo('c', 0);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    for (const [id, spot] of Object.entries(before)) assert.deepEqual(cy.getElementById(id).position(), spot);
+    renderer.render(modelOf(1, 2, [...ids, 'd'], [['a', 'b'], ['b', 'c'], ['c', 'd']]));
+    renderer.flyTo('d', 0);
+    flush();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(cy.getElementById('d').empty(), false);
+    for (const [id, spot] of Object.entries(before)) assert.deepEqual(cy.getElementById(id).position(), spot);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('restoring a viewport sets pan and zoom and offers no candidates', async () => {
+  const { cy, renderer, reports, flush } = await headlessRenderer({ settleMs: 20 });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    const before = reports.length;
+    renderer.restoreViewport({ pan: { x: 30, y: 50 }, zoom: 1.5 });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.deepEqual(cy.pan(), { x: 30, y: 50 });
+    assert.equal(cy.zoom(), 1.5);
+    assert.equal(reports.length, before);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('metrics include the earliest pending input and first completed page', async () => {
+  const { createGraphMetrics } = await import(new URL('graph-diagram.mjs', web));
+  const frames = [];
+  let now = 125;
+  const m = createGraphMetrics(() => now, callback => frames.push(callback));
+  m.open(100);
+  m.firstDraw({ a: { x: 0, y: 0 }, b: { x: 180, y: 0 } });
+  m.input(130);
+  m.input(150);
+  now = 172;
+  frames.splice(0).forEach(fn => fn());
+  now = 200;
+  m.stop('Covered', 5);
+  const view = m.snapshot();
+  assert.equal(view.firstViewMs, 25);
+  assert.equal(view.expansionStoppedMs, 100);
+  assert.equal(view.longestInputGapMs, 42);
+  assert.equal(view.loadedNodes, 5);
+  assert.equal(view.stopReason, 'Covered');
+  assert.deepEqual(view.firstPagePositions.b, { x: 180, y: 0 });
+});
+
+test('metrics keep the maximum gap across pauses, copy positions and ignore a second first draw', async () => {
+  const { createGraphMetrics } = await import(new URL('graph-diagram.mjs', web));
+  const frames = [];
+  let now = 10;
+  const m = createGraphMetrics(() => now, callback => frames.push(callback));
+  m.open(0);
+  const spots = { a: { x: 1, y: 2 } };
+  m.firstDraw(spots);
+  spots.a.x = 99;
+  now = 20;
+  m.firstDraw({ z: { x: 0, y: 0 } });
+  m.input(12);
+  now = 50;
+  frames.splice(0).forEach(fn => fn());
+  m.input(60);
+  now = 70;
+  frames.splice(0).forEach(fn => fn());
+  const view = m.snapshot();
+  assert.equal(view.firstViewMs, 10);
+  assert.deepEqual(view.firstPagePositions, { a: { x: 1, y: 2 } });
+  assert.equal(view.longestInputGapMs, 38);
+  assert.ok(Object.isFrozen(view));
+  assert.equal(view.expansionStoppedMs, null);
+});
+
+test('node and edge text uses the same minimum on-screen size', async () => {
+  const { diagramStyles } = await import(new URL('graph-diagram.mjs', web));
+  const sheet = diagramStyles('#222', '#fff');
+  for (const selector of ['node', 'edge']) {
+    const rule = sheet.find(row => row.selector === selector);
+    assert.equal(rule.style['min-zoomed-font-size'], 8);
+    assert.equal(rule.style.label, 'data(label)');
+  }
+});
+
+test('the label threshold scales with the device pixel ratio', async () => {
+  const { diagramStyles } = await import(new URL('graph-diagram.mjs', web));
+  for (const selector of ['node', 'edge']) {
+    assert.equal(diagramStyles('#222', '#fff', 2).find(row => row.selector === selector).style['min-zoomed-font-size'], 16);
+  }
+});
+
+test('a tap inside a node selects the node even when an edge is nearer the pointer', async () => {
+  // When zoomed far out Cytoscape's edge tolerance (8 screen pixels) covers whole nodes, so its
+  // hit test can return an edge for a tap on a node (B11: nodes remain selectable).
+  const { bindGraphActions } = await import(new URL('graph-diagram.mjs', web));
+  const { default: cytoscape } = await import(new URL('cytoscape.esm.min.mjs', vendor));
+  const cy = cytoscape({ headless: true, layout: { name: 'preset' }, elements: [
+    { data: { id: 'n:a' }, position: { x: 0, y: 0 } }, { data: { id: 'n:b' }, position: { x: 0, y: 180 } },
+    { data: { id: 'n:c' }, position: { x: 0, y: 360 } },
+    { data: { id: 'p:long', source: 'n:a', target: 'n:c' } }
+  ] });
+  const actions = [];
+  try {
+    bindGraphActions(cy, {
+      follow: id => actions.push(['follow', id]),
+      inspect: id => actions.push(['inspect', id]),
+      loadMore: id => actions.push(['more', id])
+    });
+    cy.getElementById('p:long').emit({ type: 'tap', position: { x: 10, y: 190 } });
+    cy.getElementById('p:long').emit({ type: 'dbltap', position: { x: 10, y: 190 } });
+    cy.getElementById('p:long').emit({ type: 'tap', position: { x: 0, y: 90 } });
+    cy.getElementById('p:long').emit({ type: 'dbltap', position: { x: 0, y: 90 } });
+    assert.deepEqual(actions, [['inspect', 'n:b'], ['follow', 'n:b'], ['inspect', 'p:long']]);
   } finally {
     cy.destroy();
   }

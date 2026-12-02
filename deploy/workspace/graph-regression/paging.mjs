@@ -272,7 +272,7 @@ export async function b10({ origin, snapshot, run, lateRelationship, login, trac
   const ecommerce = key('ecommerce'), warehouse = key('warehouse');
   const url = focus => origin + '/graph/' + Buffer.from(JSON.stringify(focus)).toString('base64url');
   const note = 'B10 temporary cursor probe ' + run;
-  const staleMessage = 'These graph results are out of date. Reload to check for changes.';
+  const staleMessage = 'These graph results have changed.';
   const temporaryError = 'B10 browser-only continuation failure.';
   const button = (scope, name) => scope.getByRole('button', { name, exact: true }).first();
   let reader, manager;
@@ -358,14 +358,21 @@ export async function b10({ origin, snapshot, run, lateRelationship, login, trac
   stage('B10.3 fail one continuation in the browser and retry it live');
   const fresh = await openReader();
   assert.equal(await late(reader).count(), 0);
+  let failedOnce = false;
   await reader.route('**/api/traverse', async route => {
     try {
-      await route.fulfill({ status: 503, contentType: 'application/problem+json',
-        json: { status: 503, code: 'unavailable', title: temporaryError } });
+      const body = route.request().postDataJSON();
+      if (!failedOnce && body.cursor === fresh.body.nextCursor) {
+        failedOnce = true;
+        await route.fulfill({ status: 503, contentType: 'application/problem+json',
+          json: { status: 503, code: 'unavailable', title: temporaryError } });
+      } else {
+        await route.continue();
+      }
     } catch { await route.abort().catch(() => {}); }
-  }, { times: 1 });
+  });
   const failed = await read(reader, () => button(reader, 'Load more').click(), ecommerce, 'outgoing', fresh.body.nextCursor, 503);
-  await reader.getByRole('alert').filter({ hasText: temporaryError }).waitFor();
+  await reader.getByText('Some of the graph could not be loaded.', { exact: true }).waitFor();
   assert.deepEqual(await ids(reader), fresh.shown);
   const retry = await read(reader, () => button(reader, 'Retry').click(), ecommerce, 'outgoing', fresh.body.nextCursor);
   assert.ok(JSON.stringify(retry.query) === JSON.stringify(failed.query), 'Retry changed the query');

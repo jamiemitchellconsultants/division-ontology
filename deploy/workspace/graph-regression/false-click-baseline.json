@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "mode": "baseline",
+  "taskDigest": "b770241368a39711aa03b04122d1399661bec001077ec823814386c3e50ad71a",
+  "snapshot": "5ba1cdfd4dbd15574d6f5d20df31a47d0f52a4cd206bf12ffca9727bc035113d",
+  "revision": "27146782b6aa63c2291f06ce26bff597e6490c26",
+  "tasks": [
+    {
+      "id": "business-ecommerce-system",
+      "reader": "Business",
+      "start": "search",
+      "follows": 2,
+      "backs": 0,
+      "distance": 2,
+      "excess": 0,
+      "reachedTarget": true,
+      "verifiedKey": true,
+      "elapsedMs": 1395
+    },
+    {
+      "id": "business-warehouse-external",
+      "reader": "Business",
+      "start": "search",
+      "follows": 3,
+      "backs": 0,
+      "distance": 3,
+      "excess": 0,
+      "reachedTarget": true,
+      "verifiedKey": true,
+      "elapsedMs": 829
+    },
+    {
+      "id": "technical-warehouse-system",
+      "reader": "Technical",
+      "start": "search",
+      "follows": 2,
+      "backs": 0,
+      "distance": 2,
+      "excess": 0,
+      "reachedTarget": true,
+      "verifiedKey": true,
+      "elapsedMs": 1379
+    },
+    {
+      "id": "technical-accounting-external",
+      "reader": "Technical",
+      "start": "search",
+      "follows": 3,
+      "backs": 0,
+      "distance": 3,
+      "excess": 0,
+      "reachedTarget": true,
+      "verifiedKey": true,
+      "elapsedMs": 814
+    }
+  ],
+  "servedBy": "the unchanged pre-feature app: merge-base of feature/incremental-graph-expansion/dev-build and main, built into the local demo stack"
+}

@@ -3,35 +3,143 @@ vendor.search = new URL(import.meta.url).search;
 const { default: cytoscape } = await import(vendor.href);
 
 const diagrams = new WeakMap();
-const ringSlots = 8;
 const ringSpacing = 180;
+const cellSize = 140;
+const frameBudget = 60;
+const badge = { width: 28, height: 22 };
+const nodeSize = { width: 120, height: 50 };
+
+let currentMetrics = null;
+if (typeof window !== 'undefined') {
+  Object.defineProperty(window, '__graphMetrics', { configurable: true, get: () => currentMetrics?.read() });
+}
+
+function takeNavigationMark() {
+  const marks = typeof window === 'undefined' ? null : window.__graphNavigation;
+  return marks?.take(location.href) ?? performance.now();
+}
 
 export function diagramFor(host) {
   return diagrams.get(host) ?? null;
 }
 
-export function placeNeighbours(ids, previous) {
-  const positions = { ...previous };
-  let nextSlot = Object.keys(positions).length;
-  let ring = 1;
-  let firstSlot = 0;
-  for (const id of ids) {
-    if (Object.hasOwn(positions, id)) continue;
-    while (nextSlot >= firstSlot + ringSlots * ring) {
-      firstSlot += ringSlots * ring;
-      ring++;
-    }
-    const angle = (nextSlot - firstSlot) * 2 * Math.PI / (ringSlots * ring) - Math.PI / 2;
-    positions[id] = { x: ringSpacing * ring * Math.cos(angle), y: ringSpacing * ring * Math.sin(angle) };
-    nextSlot++;
+const cellKey = ({ x, y }) => `${Math.floor(x / cellSize)},${Math.floor(y / cellSize)}`;
+
+export function placeBeside(newNodes, edges, positions, occupancy, parents = {}, limit = Infinity) {
+  const placed = { ...positions };
+  const taken = new Set(occupancy);
+  const parentOf = { ...parents };
+  const neighbours = new Map();
+  const link = (from, to) => {
+    if (!neighbours.has(from)) neighbours.set(from, []);
+    neighbours.get(from).push(to);
+  };
+  for (const { source, target } of edges) {
+    link(source, target);
+    link(target, source);
   }
-  return positions;
+  const placedNow = [];
+  const place = (id, anchor) => {
+    const origin = placed[anchor];
+    const parent = placed[parentOf[anchor]];
+    const outward = parent ? Math.atan2(origin.y - parent.y, origin.x - parent.x) : -Math.PI / 2;
+    for (let ring = 1; ring < 400; ring++) {
+      const slots = 8 * ring;
+      for (let step = 0; step < slots; step++) {
+        const offset = Math.ceil(step / 2) * (step % 2 === 1 ? 1 : -1);
+        const angle = outward + offset * 2 * Math.PI / slots;
+        const spot = { x: origin.x + ringSpacing * ring * Math.cos(angle), y: origin.y + ringSpacing * ring * Math.sin(angle) };
+        if (taken.has(cellKey(spot))) continue;
+        taken.add(cellKey(spot));
+        placed[id] = spot;
+        parentOf[id] = anchor;
+        placedNow.push(id);
+        return;
+      }
+    }
+  };
+
+  if (Object.keys(placed).length === 0 && newNodes.length > 0 && limit > 0) {
+    placed[newNodes[0]] = { x: 0, y: 0 };
+    taken.add(cellKey({ x: 0, y: 0 }));
+    placedNow.push(newNodes[0]);
+  }
+  let progress = true;
+  while (progress && placedNow.length < limit) {
+    progress = false;
+    for (const id of newNodes) {
+      if (placedNow.length >= limit) break;
+      if (Object.hasOwn(placed, id)) continue;
+      const anchor = (neighbours.get(id) ?? []).find(other => Object.hasOwn(placed, other) && other !== id);
+      if (anchor === undefined) continue;
+      place(id, anchor);
+      progress = true;
+    }
+  }
+  return { positions: placed, occupancy: taken, parents: parentOf, placed: placedNow };
+}
+
+export function expansionArea(extent) {
+  return { x1: extent.x1 - extent.w, y1: extent.y1 - extent.h, x2: extent.x1 + 2 * extent.w, y2: extent.y1 + 2 * extent.h };
+}
+
+export function insideArea(area, positions, ids) {
+  return ids.filter(id => {
+    const spot = positions[id];
+    return spot && spot.x >= area.x1 && spot.x <= area.x2 && spot.y >= area.y1 && spot.y <= area.y2;
+  });
+}
+
+export function settle(callback, delayMs = 250) {
+  let timer = null;
+  const run = (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      callback(...args);
+    }, delayMs);
+  };
+  run.cancel = () => {
+    clearTimeout(timer);
+    timer = null;
+  };
+  return run;
+}
+
+export function badgeHit(node, position) {
+  if (!position || !node.hasClass('busy')) return false;
+  const centre = node.position();
+  const right = centre.x + nodeSize.width / 2;
+  const top = centre.y - nodeSize.height / 2;
+  return position.x >= right - badge.width && position.x <= right && position.y >= top && position.y <= top + badge.height;
+}
+
+export function badgeImage(ink, paper) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${badge.width}" height="${badge.height}"><rect width="${badge.width}" height="${badge.height}" rx="4" fill="${ink}"/><text x="50%" y="16" text-anchor="middle" font-family="system-ui" font-size="14" fill="${paper}">+</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+// Cytoscape's hit test lets an edge within 8 screen pixels win over a node, which covers whole
+// nodes when zoomed far out. A pointer inside a node's box always means that node (B11).
+function tapTarget(event) {
+  const { target, position, cy } = event;
+  if (target.isNode() || !position) return target;
+  const inside = cy.nodes().filter(node => {
+    const centre = node.position();
+    return Math.abs(position.x - centre.x) <= nodeSize.width / 2 && Math.abs(position.y - centre.y) <= nodeSize.height / 2;
+  });
+  return inside.empty() ? target : inside[inside.length - 1];
 }
 
 export function bindGraphActions(cy, callbacks) {
-  cy.on('tap', 'node, edge', event => callbacks.inspect(event.target.id()));
-  cy.on('dbltap', 'node', event => {
-    if (!event.target.hasClass('focus')) callbacks.follow(event.target.id());
+  cy.on('tap', 'node, edge', event => {
+    const target = tapTarget(event);
+    if (target.isNode() && badgeHit(target, event.position)) callbacks.loadMore?.(target.id());
+    else callbacks.inspect(target.id());
+  });
+  cy.on('dbltap', 'node, edge', event => {
+    const target = tapTarget(event);
+    if (target.isNode() && !target.hasClass('focus') && !badgeHit(target, event.position)) callbacks.follow(target.id());
   });
 }
 
@@ -50,6 +158,262 @@ export function reconcileEdges(cy, edges) {
   }
 }
 
+export function createGraphMetrics(clock = () => performance.now(), nextFrame = callback => requestAnimationFrame(callback)) {
+  let start = null, firstViewMs = null, stoppedMs = null, firstPage = null, longest = 0;
+  let pending = null, queued = false, loadedNodes = null, stopReason = null;
+  const copy = positions => Object.fromEntries(Object.entries(positions).map(([id, spot]) => [id, { x: spot.x, y: spot.y }]));
+  return {
+    open(at = clock()) {
+      start = at; firstViewMs = null; stoppedMs = null; firstPage = null; longest = 0;
+      pending = null; loadedNodes = null; stopReason = null;
+    },
+    get opened() { return start !== null; },
+    get drawn() { return firstViewMs !== null; },
+    firstDraw(positions) {
+      if (start === null || firstViewMs !== null) return;
+      firstViewMs = clock() - start;
+      firstPage = copy(positions);
+    },
+    input(at = clock()) {
+      if (pending === null) pending = at;
+      if (queued) return;
+      queued = true;
+      nextFrame(() => {
+        queued = false;
+        if (pending === null) return;
+        longest = Math.max(longest, clock() - pending);
+        pending = null;
+      });
+    },
+    stop(reason, count) {
+      if (start === null) return;
+      stoppedMs = clock() - start;
+      stopReason = reason;
+      loadedNodes = count;
+    },
+    snapshot() {
+      return Object.freeze({
+        firstViewMs, expansionStoppedMs: stoppedMs, longestInputGapMs: longest, loadedNodes, stopReason,
+        firstPagePositions: firstPage ? copy(firstPage) : null
+      });
+    }
+  };
+}
+
+export function createRenderer(cy, callbacks, options = {}) {
+  const requestFrame = options.requestFrame ?? (callback => requestAnimationFrame(callback));
+  const cancelFrame = options.cancelFrame ?? (handle => cancelAnimationFrame(handle));
+  const extent = options.extent ?? (() => cy.extent());
+  let generation, model, positions = {}, occupancy = new Set(), parents = {};
+  let pendingNodes = [], pendingEdges = [], scheduled = null, needsFit = false, disposed = false, lastReport = null;
+  let moving = false, fitting = false, pendingFly = null;
+
+  const nodeClasses = (element, node) => {
+    element.toggleClass('focus', node.id === model.focus);
+    element.toggleClass('busy', Boolean(node.busy));
+    element.toggleClass('expanding', node.expansion === 'Expanding');
+    element.toggleClass('failed', node.expansion === 'Failed');
+  };
+
+  const schedule = () => {
+    if (disposed || scheduled !== null || (pendingNodes.length === 0 && pendingEdges.length === 0)) return;
+    scheduled = requestFrame(() => {
+      scheduled = null;
+      drawBatch();
+    });
+  };
+
+  const drawBatch = () => {
+    if (disposed || !model) return;
+    const byId = new Map(model.nodes.map(node => [node.id, node]));
+    const edgeEnds = model.edges.map(edge => ({ source: edge.source, target: edge.target }));
+    let result = placeBeside(pendingNodes, edgeEnds, positions, occupancy, parents, frameBudget);
+    let budget = frameBudget - result.placed.length;
+    ({ positions, occupancy, parents } = result);
+    let drawn = [...result.placed];
+    cy.batch(() => {
+      for (const id of result.placed) addNode(byId.get(id));
+      const remaining = [];
+      for (const edge of pendingEdges) {
+        if (budget > 0 && !cy.getElementById(edge.source).empty() && !cy.getElementById(edge.target).empty()) {
+          reconcileEdges(cy, [edge]);
+          budget--;
+          drawn.push(edge.id);
+        } else {
+          remaining.push(edge);
+        }
+      }
+      pendingEdges = remaining;
+      if (drawn.length === 0 && pendingNodes.length > 0 && Object.keys(positions).length > 0) {
+        const orphan = pendingNodes[0];
+        const anchor = Object.keys(positions)[0];
+        result = placeBeside([orphan], [{ source: anchor, target: orphan }], positions, occupancy, parents, 1);
+        ({ positions, occupancy, parents } = result);
+        for (const id of result.placed) addNode(byId.get(id));
+        drawn = result.placed;
+      }
+    });
+    if (pendingFly && !cy.getElementById(pendingFly.id).empty()) fly(pendingFly.id, pendingFly.duration);
+    const placedSet = new Set(drawn);
+    pendingNodes = pendingNodes.filter(id => !placedSet.has(id));
+    if (needsFit && pendingNodes.length === 0 && pendingEdges.length === 0) {
+      fitting = true;
+      cy.fit(cy.elements(), 34);
+      fitting = false;
+      needsFit = false;
+    }
+    report();
+    schedule();
+    if (pendingNodes.length === 0 && pendingEdges.length === 0) callbacks.idle?.();
+  };
+
+  const addNode = node => {
+    const element = cy.add({ group: 'nodes', data: node, position: positions[node.id] });
+    nodeClasses(element, node);
+  };
+
+  const report = () => {
+    if (disposed || !model || moving) return;
+    const fullyDrawn = pendingNodes.length === 0 && pendingEdges.length === 0;
+    const drawn = model.nodes.filter(node => Object.hasOwn(positions, node.id) && node.expansion === 'Unexpanded').map(node => node.id);
+    const ids = insideArea(expansionArea(extent()), positions, drawn);
+    const key = `${generation}|${model.revision}|${fullyDrawn}|${ids.join(',')}`;
+    if (key === lastReport) return;
+    lastReport = key;
+    callbacks.candidates?.(generation, model.revision, ids, fullyDrawn);
+  };
+
+  const fly = (id, duration = 400) => {
+    const node = cy.getElementById(id);
+    if (node.empty()) {
+      pendingFly = { id, duration };
+      return;
+    }
+    pendingFly = null;
+    cy.stop();
+    cy.animate({ center: { eles: node }, duration });
+  };
+
+  const settled = settle(() => {
+    moving = false;
+    report();
+  }, options.settleMs ?? 250);
+  cy.on('viewport', () => {
+    if (disposed || fitting) return;
+    moving = true;
+    settled();
+  });
+
+  return {
+    render(next) {
+      if (disposed) return;
+      if (next.generation !== generation) {
+        generation = next.generation;
+        callbacks.explorationStarted?.(generation);
+        cy.elements().remove();
+        positions = {};
+        occupancy = new Set();
+        parents = {};
+        pendingNodes = [];
+        pendingEdges = [];
+        needsFit = true;
+        lastReport = null;
+        moving = false;
+        pendingFly = null;
+        settled.cancel();
+        if (scheduled !== null) cancelFrame(scheduled);
+        scheduled = null;
+      }
+      model = next;
+      const identities = new Set([...next.nodes, ...next.edges].map(element => element.id));
+      cy.batch(() => {
+        cy.elements().filter(element => !identities.has(element.id())).remove();
+        for (const node of next.nodes) {
+          const element = cy.getElementById(node.id);
+          if (element.empty()) continue;
+          element.data(node);
+          nodeClasses(element, node);
+        }
+        reconcileEdges(cy, next.edges.filter(edge => !cy.getElementById(edge.id).empty()));
+        cy.elements('.inspected').removeClass('inspected');
+        if (next.selectedId) cy.getElementById(next.selectedId).addClass('inspected');
+      });
+      pendingNodes = next.nodes.filter(node => !Object.hasOwn(positions, node.id)).map(node => node.id);
+      const known = new Set(next.nodes.map(node => node.id));
+      pendingEdges = next.edges.filter(edge => cy.getElementById(edge.id).empty() && known.has(edge.source) && known.has(edge.target));
+      if (pendingNodes.length === 0 && pendingEdges.length === 0) {
+        report();
+        callbacks.idle?.();
+      }
+      schedule();
+    },
+    flyTo: fly,
+    restoreViewport(viewport) {
+      settled.cancel();
+      cy.stop();
+      moving = false;
+      fitting = true;
+      cy.viewport({ pan: viewport.pan, zoom: viewport.zoom });
+      fitting = false;
+    },
+    dispose() {
+      disposed = true;
+      cy.stop();
+      settled.cancel();
+      if (scheduled !== null) cancelFrame(scheduled);
+      scheduled = null;
+    },
+    get pending() {
+      return pendingNodes.length + pendingEdges.length;
+    },
+    get positions() {
+      return positions;
+    }
+  };
+}
+
+// Labels smaller than this many CSS pixels on screen are not drawn (B11). The label stays in each
+// element's data, so text reappears as the reader zooms back in. Cytoscape compares the threshold
+// with font-size × 2^ceil(log2(zoom × devicePixelRatio)), in device pixels, so it is scaled by the
+// pixel ratio to hide labels at the same zoom on standard and high-density screens (0.5 and below
+// for whole-number ratios).
+export const minReadableFontSize = 8;
+
+export function diagramStyles(ink, paper, pixelRatio = 1) {
+  const minZoomedFontSize = minReadableFontSize * pixelRatio;
+  return [
+    { selector: 'node', style: {
+      'background-color': paper, 'border-color': ink, 'border-width': 2, color: ink,
+      label: 'data(label)', shape: 'round-rectangle', width: 120, height: 50,
+      'text-valign': 'center', 'text-wrap': 'wrap', 'text-max-width': '108px',
+      'font-family': 'system-ui', 'font-size': 11, 'min-zoomed-font-size': minZoomedFontSize
+    } },
+    { selector: 'node.focus', style: {
+      'background-color': ink, color: paper, 'font-weight': 'bold'
+    } },
+    { selector: 'edge', style: {
+      width: 2, 'line-color': ink, 'target-arrow-color': ink, 'target-arrow-shape': 'triangle',
+      'curve-style': 'straight', 'control-point-step-size': 65, 'arrow-scale': 1.2,
+      label: 'data(label)', color: ink, 'font-family': 'system-ui', 'font-size': 10,
+      'min-zoomed-font-size': minZoomedFontSize,
+      'text-background-color': paper, 'text-background-opacity': 1, 'text-background-padding': '3px'
+    } },
+    { selector: 'edge[?parallel]', style: { 'curve-style': 'bezier' } },
+    { selector: 'node.busy', style: {
+      'background-image': badgeImage(ink, paper), 'background-width': badge.width, 'background-height': badge.height,
+      'background-position-x': '100%', 'background-position-y': '0%', 'background-clip': 'none', 'background-fit': 'none'
+    } },
+    { selector: 'node.failed', style: { 'border-style': 'dashed' } },
+    { selector: 'edge.workspace', style: {
+      'line-style': 'dashed'
+    } },
+    { selector: 'node.inspected', style: { 'border-color': '#2676de', 'border-width': 4 } },
+    { selector: 'edge.inspected', style: {
+      'line-color': '#2676de', 'target-arrow-color': '#2676de', width: 4
+    } }
+  ];
+}
+
 export function mount(host, dotNetCallbacks) {
   const styles = getComputedStyle(host);
   const ink = styles.getPropertyValue('--graph-ink').trim();
@@ -61,76 +425,81 @@ export function mount(host, dotNetCallbacks) {
     autoungrabify: true,
     minZoom: 0.08,
     maxZoom: 3,
-    style: [
-      { selector: 'node', style: {
-        'background-color': paper, 'border-color': ink, 'border-width': 2, color: ink,
-        label: 'data(label)', shape: 'round-rectangle', width: 120, height: 50,
-        'text-valign': 'center', 'text-wrap': 'wrap', 'text-max-width': '108px',
-        'font-family': 'system-ui', 'font-size': 11
-      } },
-      { selector: 'node.focus', style: {
-        'background-color': ink, color: paper, 'font-weight': 'bold'
-      } },
-      { selector: 'edge', style: {
-        width: 2, 'line-color': ink, 'target-arrow-color': ink, 'target-arrow-shape': 'triangle',
-        'curve-style': 'bezier', 'control-point-step-size': 65, 'arrow-scale': 1.2,
-        label: 'data(label)', color: ink, 'font-family': 'system-ui', 'font-size': 10,
-        'text-background-color': paper, 'text-background-opacity': 1, 'text-background-padding': '3px'
-      } },
-      { selector: 'edge.workspace', style: {
-        'line-style': 'dashed'
-      } },
-      { selector: 'node.inspected', style: { 'border-color': '#2676de', 'border-width': 4 } },
-      { selector: 'edge.inspected', style: {
-        'line-color': '#2676de', 'target-arrow-color': '#2676de', width: 4
-      } }
-    ]
+    style: diagramStyles(ink, paper, window.devicePixelRatio || 1)
   });
-  let focus;
-  let positions = {};
+  let disposed = false;
+  const metrics = createGraphMetrics();
+  let stopRequest = null;
+  const publish = () => { if (!disposed) currentMetrics = { owner: metrics, read: () => metrics.snapshot() }; };
+  const flushStop = () => {
+    if (!stopRequest || renderer.pending > 0 || !metrics.drawn) return;
+    metrics.stop(stopRequest.reason, stopRequest.count);
+    stopRequest = null;
+  };
+  const record = event => metrics.input(event.timeStamp);
+  const recordDrag = event => { if (event.buttons) metrics.input(event.timeStamp); };
+  // Cytoscape caches the canvas's page position until the window scrolls or resizes, so a status line
+  // or banner above the diagram changing height would aim clicks at the wrong place. Clear the cache
+  // before Cytoscape reads a press or wheel (capture runs first).
+  const refreshOrigin = () => cy.renderer()?.invalidateContainerClientCoordsCache?.();
+  host.addEventListener('pointerdown', refreshOrigin, { capture: true, passive: true });
+  host.addEventListener('wheel', refreshOrigin, { capture: true, passive: true });
+  host.addEventListener('wheel', record, { passive: true });
+  host.addEventListener('pointerdown', record, { passive: true });
+  host.addEventListener('pointermove', recordDrag, { passive: true });
+  const call = (name, ...args) => disposed ? undefined : dotNetCallbacks.invokeMethodAsync(name, ...args)
+    .catch(error => { if (!disposed) throw error; });
+  const renderer = createRenderer(cy, {
+    explorationStarted: () => {
+      metrics.open(takeNavigationMark());
+      stopRequest = null;
+      publish();
+    },
+    idle: () => {
+      if (!metrics.drawn && Object.keys(renderer.positions).length > 0) metrics.firstDraw(renderer.positions);
+      flushStop();
+    },
+    candidates: (generation, revision, ids, fullyDrawn) => call('ExpansionCandidates', generation, revision, ids, fullyDrawn)
+  });
   bindGraphActions(cy, {
-    inspect: id => dotNetCallbacks.invokeMethodAsync('InspectGraphItem', id),
-    follow: id => dotNetCallbacks.invokeMethodAsync('FollowGraphNode', id)
+    inspect: id => call('InspectGraphItem', id),
+    follow: id => call('FollowGraphNode', id),
+    loadMore: id => call('LoadMoreForNode', id)
   });
 
   const diagram = {
     render(model) {
-      const newFocus = model.focus !== focus;
-      if (newFocus) {
-        focus = model.focus;
-        positions = {};
-      }
-      positions = placeNeighbours(model.nodes.filter(node => node.id !== focus).map(node => node.id), positions);
-      const identities = new Set([...model.nodes, ...model.edges].map(element => element.id));
+      renderer.render(model);
+    },
 
-      cy.batch(() => {
-        cy.elements().filter(element => !identities.has(element.id())).remove();
-        for (const node of model.nodes) {
-          const position = node.id === focus ? { x: 0, y: 0 } : positions[node.id];
-          const existing = cy.getElementById(node.id);
-          if (existing.empty()) cy.add({ group: 'nodes', data: node, position });
-          else existing.data(node).position(position);
-          cy.getElementById(node.id).toggleClass('focus', node.id === focus);
-        }
-        reconcileEdges(cy, model.edges);
-        cy.elements('.inspected').removeClass('inspected');
-        if (model.selectedId) cy.getElementById(model.selectedId).addClass('inspected');
-      });
-      if (newFocus) cy.fit(cy.elements(), 34);
+    inspectState() {
+      const extent = cy.extent();
+      return {
+        zoom: cy.zoom(), pan: cy.pan(), extent, area: expansionArea(extent),
+        nodes: cy.nodes().map(node => ({ id: node.id(), label: node.data('label'), expansion: node.data('expansion'), ...node.position() }))
+      };
+    },
+
+    markStop(reason, count) {
+      if (reason === 'None') return;
+      stopRequest = { reason, count };
+      flushStop();
+    },
+
+    modelPositions() {
+      return { ...renderer.positions };
     },
 
     captureViewport() {
-      return { pan: cy.pan(), zoom: cy.zoom(), positions: { ...positions } };
+      return { pan: cy.pan(), zoom: cy.zoom() };
     },
 
     restoreViewport(viewport) {
-      positions = { ...viewport.positions };
-      cy.batch(() => {
-        for (const [id, position] of Object.entries(positions)) {
-          cy.getElementById(id).position(position);
-        }
-      });
-      cy.viewport({ pan: viewport.pan, zoom: viewport.zoom });
+      renderer.restoreViewport(viewport);
+    },
+
+    flyTo(id) {
+      renderer.flyTo(id);
     },
 
     zoomBy(factor) {
@@ -151,6 +520,14 @@ export function mount(host, dotNetCallbacks) {
     },
 
     dispose() {
+      disposed = true;
+      host.removeEventListener('wheel', record);
+      host.removeEventListener('pointerdown', record);
+      host.removeEventListener('pointermove', recordDrag);
+      host.removeEventListener('pointerdown', refreshOrigin, { capture: true });
+      host.removeEventListener('wheel', refreshOrigin, { capture: true });
+      if (currentMetrics?.owner === metrics) currentMetrics = null;
+      renderer.dispose();
       diagrams.delete(host);
       cy.destroy();
     }

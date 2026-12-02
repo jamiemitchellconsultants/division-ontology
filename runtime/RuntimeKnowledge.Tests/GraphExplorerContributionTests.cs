@@ -105,7 +105,7 @@ public sealed class GraphExplorerContributionTests
             var inspector = graph.FindComponent<RuntimeKnowledge.Web.Components.GraphInspector>();
             Assert.Equal($"r:{EdgeId:D}", inspector.Instance.SelectedId);
             Assert.Contains("Recent handoff", inspector.Markup);
-            Assert.DoesNotContain("out of date", graph.Markup);
+            Assert.DoesNotContain("These graph results have changed.", graph.Markup);
         });
     }
 

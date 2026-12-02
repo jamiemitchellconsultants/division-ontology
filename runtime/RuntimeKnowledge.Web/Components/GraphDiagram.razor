@@ -4,7 +4,6 @@
 
 @if (failed)
 {
-    <p role="status">The diagram could not start; use the neighbour list.</p>
     <button type="button" @onclick="OnRetry">Retry diagram</button>
 }
 else
@@ -13,28 +12,35 @@ else
 }
 
 @code {
-    [Parameter, EditorRequired] public GraphNeighbourhood Neighbourhood { get; set; } = default!;
+    [Parameter, EditorRequired] public GraphExploration Exploration { get; set; } = default!;
+    [Parameter, EditorRequired] public PublishedKey Focus { get; set; } = default!;
     [Parameter] public string? SelectedId { get; set; }
-    [Parameter] public GraphViewport? Viewport { get; set; }
     [Parameter, EditorRequired] public string ModulePath { get; set; } = "";
     [Parameter] public EventCallback OnRetry { get; set; }
     [Parameter] public EventCallback<PublishedKey> OnFollow { get; set; }
     [Parameter] public EventCallback<string> OnInspect { get; set; }
     [Parameter] public EventCallback<bool> OnAvailability { get; set; }
+    [Parameter] public EventCallback<GraphCandidates> OnCandidates { get; set; }
+    [Parameter] public EventCallback<PublishedKey> OnLoadMore { get; set; }
+    [Parameter] public string StopReason { get; set; } = "None";
 
     public sealed record GraphPoint(double X, double Y);
-    public sealed record GraphViewport(GraphPoint Pan, double Zoom, Dictionary<string, GraphPoint> Positions);
+    public sealed record GraphViewport(GraphPoint Pan, double Zoom);
+    public sealed record GraphCandidates(long Generation, long Revision, PublishedKey[] Nodes, bool FullyDrawn);
 
-    private sealed record DiagramNode(string Id, string Label);
-    private sealed record DiagramEdge(string Id, string Source, string Target, string Label, string Origin);
-    private sealed record DiagramModel(string Focus, string? SelectedId, DiagramNode[] Nodes, DiagramEdge[] Edges);
+    private sealed record DiagramNode(string Id, string Label, string Expansion, bool Busy);
+    private sealed record DiagramEdge(string Id, string Source, string Target, string Label, string Origin, bool Parallel);
+    private sealed record DiagramModel(long Generation, long Revision, string Focus, string? SelectedId, DiagramNode[] Nodes, DiagramEdge[] Edges);
 
     private ElementReference host;
     private DotNetObjectReference<GraphDiagram>? callbacks;
     private IJSObjectReference? module, diagram;
-    private GraphNeighbourhood? rendered;
+    private GraphExploration? rendered;
+    private long renderedRevision;
+    private PublishedKey? renderedFocus;
     private string? renderedSelection;
-    private GraphViewport? restored;
+    private string renderedStop = "None";
+    private long renderedStopGeneration = -1;
     private Task? update;
     private bool failed, disposed, updating;
 
@@ -67,17 +73,23 @@ else
                 await OnAvailability.InvokeAsync(true);
             }
 
-            while (!disposed && !failed && (rendered != Neighbourhood || renderedSelection != SelectedId || restored != Viewport))
+            while (!disposed && !failed && (rendered != Exploration || renderedRevision != Exploration.Revision ||
+                renderedFocus != Focus || renderedSelection != SelectedId ||
+                renderedStop != StopReason || renderedStopGeneration != Exploration.Generation))
             {
-                var view = Neighbourhood;
+                var view = Exploration;
+                var revision = view.Revision;
+                var focus = Focus;
                 var selection = SelectedId;
-                var viewport = Viewport;
-                await diagram.InvokeVoidAsync("render", Model(view, selection));
-                if (!disposed && viewport is not null && viewport != restored)
-                    await RestoreViewportAsync(viewport);
+                var stop = StopReason;
+                await diagram.InvokeVoidAsync("render", Model(view, focus, selection));
+                if (stop != "None") await diagram.InvokeVoidAsync("markStop", stop, view.Nodes.Count);
+                renderedStop = stop;
+                renderedStopGeneration = view.Generation;
                 rendered = view;
+                renderedRevision = revision;
+                renderedFocus = focus;
                 renderedSelection = selection;
-                restored = viewport;
             }
         }
         catch (JSException)
@@ -97,28 +109,57 @@ else
         StateHasChanged();
     }
 
-    private static DiagramModel Model(GraphNeighbourhood view, string? selection)
+    private static DiagramModel Model(GraphExploration view, PublishedKey focus, string? selection)
     {
-        var focus = WorkspaceLinks.GraphNodeId(view.Query.Focus);
-        var nodes = view.Nodes.Values.Select(entity => new DiagramNode(WorkspaceLinks.GraphNodeId(entity.Key),
-            $"{entity.Label}\n{entity.Key.SourceId}")).ToArray();
+        var nodes = view.Arrival.Where(view.Nodes.ContainsKey).Select(key =>
+        {
+            var entity = view.Nodes[key];
+            var state = view.Expansion[key];
+            return new DiagramNode(WorkspaceLinks.GraphNodeId(key), $"{entity.Label}\n{key.SourceId}",
+                state.ToString(), state == NodeExpansion.Busy);
+        }).ToArray();
+        var pairs = view.Edges
+            .GroupBy(edge => PairKey(edge.Step.From, edge.Step.To), StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
         var edges = view.Edges.Select(edge => new DiagramEdge(edge.Id, WorkspaceLinks.GraphNodeId(edge.Step.From),
             WorkspaceLinks.GraphNodeId(edge.Step.To),
-            $"{edge.Step.Label} · {(edge.Step.RuntimeId is null ? "Published" : "Workspace")}", edge.Step.Origin)).ToArray();
-        return new(focus, selection, nodes, edges);
+            $"{edge.Step.Label} · {(edge.Step.RuntimeId is null ? "Published" : "Workspace")}", edge.Step.Origin,
+            edge.Step.From == edge.Step.To || pairs[PairKey(edge.Step.From, edge.Step.To)] > 1)).ToArray();
+        return new(view.Generation, view.Revision, WorkspaceLinks.GraphNodeId(focus), selection, nodes, edges);
+    }
+
+    private static string PairKey(PublishedKey from, PublishedKey to)
+    {
+        var a = WorkspaceLinks.GraphNodeId(from);
+        var b = WorkspaceLinks.GraphNodeId(to);
+        return string.CompareOrdinal(a, b) <= 0 ? $"{a}\n{b}" : $"{b}\n{a}";
     }
 
     [JSInvokable]
     public Task InspectGraphItem(string id) =>
-        !disposed && (Node(id) is not null || Neighbourhood.Edges.Any(edge => edge.Id == id))
+        !disposed && (Node(id) is not null || Exploration.Edges.Any(edge => edge.Id == id))
             ? OnInspect.InvokeAsync(id) : Task.CompletedTask;
 
     [JSInvokable]
     public Task FollowGraphNode(string id) =>
-        !disposed && Node(id) is { } key && key != Neighbourhood.Query.Focus && WorkspaceLinks.CanGraph(key)
+        !disposed && Node(id) is { } key && key != Focus && WorkspaceLinks.CanGraph(key)
             ? OnFollow.InvokeAsync(key) : Task.CompletedTask;
 
-    private PublishedKey? Node(string id) => Neighbourhood.Nodes.Keys.FirstOrDefault(key => WorkspaceLinks.GraphNodeId(key) == id);
+    [JSInvokable]
+    public Task LoadMoreForNode(string id) =>
+        !disposed && Node(id) is { } key && Exploration.BusyCursors.ContainsKey(key)
+            ? OnLoadMore.InvokeAsync(key) : Task.CompletedTask;
+
+    [JSInvokable]
+    public Task ExpansionCandidates(long generation, long revision, string[] ids, bool fullyDrawn)
+    {
+        if (disposed || generation != Exploration.Generation) return Task.CompletedTask;
+        var wanted = ids.ToHashSet(StringComparer.Ordinal);
+        var nodes = Exploration.Nodes.Keys.Where(key => wanted.Contains(WorkspaceLinks.GraphNodeId(key))).ToArray();
+        return OnCandidates.InvokeAsync(new GraphCandidates(generation, revision, nodes, fullyDrawn));
+    }
+
+    private PublishedKey? Node(string id) => Exploration.Nodes.Keys.FirstOrDefault(key => WorkspaceLinks.GraphNodeId(key) == id);
 
     public async ValueTask<GraphViewport?> CaptureViewportAsync()
     {
@@ -134,6 +175,7 @@ else
     public ValueTask RestoreViewportAsync(GraphViewport viewport) => CallDiagram("restoreViewport", viewport);
     public ValueTask ZoomByAsync(double factor) => CallDiagram("zoomBy", factor);
     public ValueTask ResetZoomAsync() => CallDiagram("resetZoom");
+    public ValueTask FlyToAsync(string id) => CallDiagram("flyTo", id);
 
     private async ValueTask CallDiagram(string action, params object?[] arguments)
     {
