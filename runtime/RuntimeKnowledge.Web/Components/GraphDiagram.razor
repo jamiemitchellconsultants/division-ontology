@@ -22,6 +22,7 @@ else
     [Parameter] public EventCallback<bool> OnAvailability { get; set; }
     [Parameter] public EventCallback<GraphCandidates> OnCandidates { get; set; }
     [Parameter] public EventCallback<PublishedKey> OnLoadMore { get; set; }
+    [Parameter] public string StopReason { get; set; } = "None";
 
     public sealed record GraphPoint(double X, double Y);
     public sealed record GraphViewport(GraphPoint Pan, double Zoom);
@@ -38,6 +39,8 @@ else
     private long renderedRevision;
     private PublishedKey? renderedFocus;
     private string? renderedSelection;
+    private string renderedStop = "None";
+    private long renderedStopGeneration = -1;
     private Task? update;
     private bool failed, disposed, updating;
 
@@ -71,13 +74,18 @@ else
             }
 
             while (!disposed && !failed && (rendered != Exploration || renderedRevision != Exploration.Revision ||
-                renderedFocus != Focus || renderedSelection != SelectedId))
+                renderedFocus != Focus || renderedSelection != SelectedId ||
+                renderedStop != StopReason || renderedStopGeneration != Exploration.Generation))
             {
                 var view = Exploration;
                 var revision = view.Revision;
                 var focus = Focus;
                 var selection = SelectedId;
+                var stop = StopReason;
                 await diagram.InvokeVoidAsync("render", Model(view, focus, selection));
+                if (stop != "None") await diagram.InvokeVoidAsync("markStop", stop, view.Nodes.Count);
+                renderedStop = stop;
+                renderedStopGeneration = view.Generation;
                 rendered = view;
                 renderedRevision = revision;
                 renderedFocus = focus;

@@ -320,3 +320,50 @@ test('restoring a viewport sets pan and zoom and offers no candidates', async ()
     cy.destroy();
   }
 });
+
+test('metrics include the earliest pending input and first completed page', async () => {
+  const { createGraphMetrics } = await import(new URL('graph-diagram.mjs', web));
+  const frames = [];
+  let now = 125;
+  const m = createGraphMetrics(() => now, callback => frames.push(callback));
+  m.open(100);
+  m.firstDraw({ a: { x: 0, y: 0 }, b: { x: 180, y: 0 } });
+  m.input(130);
+  m.input(150);
+  now = 172;
+  frames.splice(0).forEach(fn => fn());
+  now = 200;
+  m.stop('Covered', 5);
+  const view = m.snapshot();
+  assert.equal(view.firstViewMs, 25);
+  assert.equal(view.expansionStoppedMs, 100);
+  assert.equal(view.longestInputGapMs, 42);
+  assert.equal(view.loadedNodes, 5);
+  assert.equal(view.stopReason, 'Covered');
+  assert.deepEqual(view.firstPagePositions.b, { x: 180, y: 0 });
+});
+
+test('metrics keep the maximum gap across pauses, copy positions and ignore a second first draw', async () => {
+  const { createGraphMetrics } = await import(new URL('graph-diagram.mjs', web));
+  const frames = [];
+  let now = 10;
+  const m = createGraphMetrics(() => now, callback => frames.push(callback));
+  m.open(0);
+  const spots = { a: { x: 1, y: 2 } };
+  m.firstDraw(spots);
+  spots.a.x = 99;
+  now = 20;
+  m.firstDraw({ z: { x: 0, y: 0 } });
+  m.input(12);
+  now = 50;
+  frames.splice(0).forEach(fn => fn());
+  m.input(60);
+  now = 70;
+  frames.splice(0).forEach(fn => fn());
+  const view = m.snapshot();
+  assert.equal(view.firstViewMs, 10);
+  assert.deepEqual(view.firstPagePositions, { a: { x: 1, y: 2 } });
+  assert.equal(view.longestInputGapMs, 38);
+  assert.ok(Object.isFrozen(view));
+  assert.equal(view.expansionStoppedMs, null);
+});

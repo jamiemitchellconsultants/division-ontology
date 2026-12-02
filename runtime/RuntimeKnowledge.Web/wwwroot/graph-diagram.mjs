@@ -9,6 +9,16 @@ const frameBudget = 60;
 const badge = { width: 28, height: 22 };
 const nodeSize = { width: 120, height: 50 };
 
+let currentMetrics = null;
+if (typeof window !== 'undefined') {
+  Object.defineProperty(window, '__graphMetrics', { configurable: true, get: () => currentMetrics?.read() });
+}
+
+function takeNavigationMark() {
+  const marks = typeof window === 'undefined' ? null : window.__graphNavigation;
+  return marks?.take(location.href) ?? performance.now();
+}
+
 export function diagramFor(host) {
   return diagrams.get(host) ?? null;
 }
@@ -134,6 +144,48 @@ export function reconcileEdges(cy, edges) {
   }
 }
 
+export function createGraphMetrics(clock = () => performance.now(), nextFrame = callback => requestAnimationFrame(callback)) {
+  let start = null, firstViewMs = null, stoppedMs = null, firstPage = null, longest = 0;
+  let pending = null, queued = false, loadedNodes = null, stopReason = null;
+  const copy = positions => Object.fromEntries(Object.entries(positions).map(([id, spot]) => [id, { x: spot.x, y: spot.y }]));
+  return {
+    open(at = clock()) {
+      start = at; firstViewMs = null; stoppedMs = null; firstPage = null; longest = 0;
+      pending = null; loadedNodes = null; stopReason = null;
+    },
+    get opened() { return start !== null; },
+    get drawn() { return firstViewMs !== null; },
+    firstDraw(positions) {
+      if (start === null || firstViewMs !== null) return;
+      firstViewMs = clock() - start;
+      firstPage = copy(positions);
+    },
+    input(at = clock()) {
+      if (pending === null) pending = at;
+      if (queued) return;
+      queued = true;
+      nextFrame(() => {
+        queued = false;
+        if (pending === null) return;
+        longest = Math.max(longest, clock() - pending);
+        pending = null;
+      });
+    },
+    stop(reason, count) {
+      if (start === null) return;
+      stoppedMs = clock() - start;
+      stopReason = reason;
+      loadedNodes = count;
+    },
+    snapshot() {
+      return Object.freeze({
+        firstViewMs, expansionStoppedMs: stoppedMs, longestInputGapMs: longest, loadedNodes, stopReason,
+        firstPagePositions: firstPage ? copy(firstPage) : null
+      });
+    }
+  };
+}
+
 export function createRenderer(cy, callbacks, options = {}) {
   const requestFrame = options.requestFrame ?? (callback => requestAnimationFrame(callback));
   const cancelFrame = options.cancelFrame ?? (handle => cancelAnimationFrame(handle));
@@ -198,6 +250,7 @@ export function createRenderer(cy, callbacks, options = {}) {
     }
     report();
     schedule();
+    if (pendingNodes.length === 0 && pendingEdges.length === 0) callbacks.idle?.();
   };
 
   const addNode = node => {
@@ -242,6 +295,7 @@ export function createRenderer(cy, callbacks, options = {}) {
       if (disposed) return;
       if (next.generation !== generation) {
         generation = next.generation;
+        callbacks.explorationStarted?.(generation);
         cy.elements().remove();
         positions = {};
         occupancy = new Set();
@@ -273,7 +327,10 @@ export function createRenderer(cy, callbacks, options = {}) {
       pendingNodes = next.nodes.filter(node => !Object.hasOwn(positions, node.id)).map(node => node.id);
       const known = new Set(next.nodes.map(node => node.id));
       pendingEdges = next.edges.filter(edge => cy.getElementById(edge.id).empty() && known.has(edge.source) && known.has(edge.target));
-      if (pendingNodes.length === 0 && pendingEdges.length === 0) report();
+      if (pendingNodes.length === 0 && pendingEdges.length === 0) {
+        report();
+        callbacks.idle?.();
+      }
       schedule();
     },
     flyTo: fly,
@@ -344,9 +401,31 @@ export function mount(host, dotNetCallbacks) {
     ]
   });
   let disposed = false;
+  const metrics = createGraphMetrics();
+  let stopRequest = null;
+  const publish = () => { if (!disposed) currentMetrics = { owner: metrics, read: () => metrics.snapshot() }; };
+  const flushStop = () => {
+    if (!stopRequest || renderer.pending > 0 || !metrics.drawn) return;
+    metrics.stop(stopRequest.reason, stopRequest.count);
+    stopRequest = null;
+  };
+  const record = event => metrics.input(event.timeStamp);
+  const recordDrag = event => { if (event.buttons) metrics.input(event.timeStamp); };
+  host.addEventListener('wheel', record, { passive: true });
+  host.addEventListener('pointerdown', record, { passive: true });
+  host.addEventListener('pointermove', recordDrag, { passive: true });
   const call = (name, ...args) => disposed ? undefined : dotNetCallbacks.invokeMethodAsync(name, ...args)
     .catch(error => { if (!disposed) throw error; });
   const renderer = createRenderer(cy, {
+    explorationStarted: () => {
+      metrics.open(takeNavigationMark());
+      stopRequest = null;
+      publish();
+    },
+    idle: () => {
+      if (!metrics.drawn && Object.keys(renderer.positions).length > 0) metrics.firstDraw(renderer.positions);
+      flushStop();
+    },
     candidates: (generation, revision, ids, fullyDrawn) => call('ExpansionCandidates', generation, revision, ids, fullyDrawn)
   });
   bindGraphActions(cy, {
@@ -366,6 +445,12 @@ export function mount(host, dotNetCallbacks) {
         zoom: cy.zoom(), pan: cy.pan(), extent, area: expansionArea(extent),
         nodes: cy.nodes().map(node => ({ id: node.id(), label: node.data('label'), expansion: node.data('expansion'), ...node.position() }))
       };
+    },
+
+    markStop(reason, count) {
+      if (reason === 'None') return;
+      stopRequest = { reason, count };
+      flushStop();
     },
 
     modelPositions() {
@@ -403,6 +488,10 @@ export function mount(host, dotNetCallbacks) {
 
     dispose() {
       disposed = true;
+      host.removeEventListener('wheel', record);
+      host.removeEventListener('pointerdown', record);
+      host.removeEventListener('pointermove', recordDrag);
+      if (currentMetrics?.owner === metrics) currentMetrics = null;
       renderer.dispose();
       diagrams.delete(host);
       cy.destroy();

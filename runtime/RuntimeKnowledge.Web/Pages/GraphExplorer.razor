@@ -131,7 +131,7 @@ else
         <GraphDiagram @key="diagramAttempt" @ref="diagram" Exploration="view" Focus="focus" SelectedId="@current.SelectedId"
             ModulePath="@DiagramModulePath" OnRetry="RetryDiagram" OnFollow="Follow" OnInspect="Inspect"
             OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; }"
-            OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" />
+            OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()" />
         <GraphNeighbourList @ref="neighbours" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnInspect="InspectNeighbour" />
         @if (current.InspectorOpen)
         {
