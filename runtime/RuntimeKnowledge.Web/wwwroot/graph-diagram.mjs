@@ -119,13 +119,27 @@ export function badgeImage(ink, paper) {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
+// Cytoscape's hit test lets an edge within 8 screen pixels win over a node, which covers whole
+// nodes when zoomed far out. A pointer inside a node's box always means that node (B11).
+function tapTarget(event) {
+  const { target, position, cy } = event;
+  if (target.isNode() || !position) return target;
+  const inside = cy.nodes().filter(node => {
+    const centre = node.position();
+    return Math.abs(position.x - centre.x) <= nodeSize.width / 2 && Math.abs(position.y - centre.y) <= nodeSize.height / 2;
+  });
+  return inside.empty() ? target : inside[inside.length - 1];
+}
+
 export function bindGraphActions(cy, callbacks) {
   cy.on('tap', 'node, edge', event => {
-    if (event.target.isNode() && badgeHit(event.target, event.position)) callbacks.loadMore?.(event.target.id());
-    else callbacks.inspect(event.target.id());
+    const target = tapTarget(event);
+    if (target.isNode() && badgeHit(target, event.position)) callbacks.loadMore?.(target.id());
+    else callbacks.inspect(target.id());
   });
-  cy.on('dbltap', 'node', event => {
-    if (!event.target.hasClass('focus') && !badgeHit(event.target, event.position)) callbacks.follow(event.target.id());
+  cy.on('dbltap', 'node, edge', event => {
+    const target = tapTarget(event);
+    if (target.isNode() && !target.hasClass('focus') && !badgeHit(target, event.position)) callbacks.follow(target.id());
   });
 }
 
@@ -411,6 +425,12 @@ export function mount(host, dotNetCallbacks) {
   };
   const record = event => metrics.input(event.timeStamp);
   const recordDrag = event => { if (event.buttons) metrics.input(event.timeStamp); };
+  // Cytoscape caches the canvas's page position until the window scrolls or resizes, so a status line
+  // or banner above the diagram changing height would aim clicks at the wrong place. Clear the cache
+  // before Cytoscape reads a press or wheel (capture runs first).
+  const refreshOrigin = () => cy.renderer()?.invalidateContainerClientCoordsCache?.();
+  host.addEventListener('pointerdown', refreshOrigin, { capture: true, passive: true });
+  host.addEventListener('wheel', refreshOrigin, { capture: true, passive: true });
   host.addEventListener('wheel', record, { passive: true });
   host.addEventListener('pointerdown', record, { passive: true });
   host.addEventListener('pointermove', recordDrag, { passive: true });
@@ -491,6 +511,8 @@ export function mount(host, dotNetCallbacks) {
       host.removeEventListener('wheel', record);
       host.removeEventListener('pointerdown', record);
       host.removeEventListener('pointermove', recordDrag);
+      host.removeEventListener('pointerdown', refreshOrigin, { capture: true });
+      host.removeEventListener('wheel', refreshOrigin, { capture: true });
       if (currentMetrics?.owner === metrics) currentMetrics = null;
       renderer.dispose();
       diagrams.delete(host);

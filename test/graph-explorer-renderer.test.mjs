@@ -103,9 +103,11 @@ test('diagram actions use stable identities and the badge only loads more', asyn
       inspect: id => actions.push(['inspect', id]),
       loadMore: id => actions.push(['more', id])
     });
-    for (const id of ['n:b', 'p:assertion', 'r:contribution']) cy.getElementById(id).emit({ type: 'tap', position: { x: 300, y: 0 } });
+    cy.getElementById('n:b').emit({ type: 'tap', position: { x: 300, y: 0 } });
+    for (const id of ['p:assertion', 'r:contribution']) cy.getElementById(id).emit({ type: 'tap', position: { x: 150, y: 0 } });
     cy.getElementById('n:b').emit({ type: 'tap', position: { x: 355, y: -20 } });
-    for (const id of ['n:b', 'p:assertion']) cy.getElementById(id).emit({ type: 'dbltap', position: { x: 300, y: 0 } });
+    cy.getElementById('n:b').emit({ type: 'dbltap', position: { x: 300, y: 0 } });
+    cy.getElementById('p:assertion').emit({ type: 'dbltap', position: { x: 150, y: 0 } });
     assert.deepEqual(actions, [
       ['inspect', 'n:b'], ['inspect', 'p:assertion'], ['inspect', 'r:contribution'], ['more', 'n:b'], ['follow', 'n:b']
     ]);
@@ -366,4 +368,31 @@ test('metrics keep the maximum gap across pauses, copy positions and ignore a se
   assert.equal(view.longestInputGapMs, 38);
   assert.ok(Object.isFrozen(view));
   assert.equal(view.expansionStoppedMs, null);
+});
+
+test('a tap inside a node selects the node even when an edge is nearer the pointer', async () => {
+  // When zoomed far out Cytoscape's edge tolerance (8 screen pixels) covers whole nodes, so its
+  // hit test can return an edge for a tap on a node (B11: nodes remain selectable).
+  const { bindGraphActions } = await import(new URL('graph-diagram.mjs', web));
+  const { default: cytoscape } = await import(new URL('cytoscape.esm.min.mjs', vendor));
+  const cy = cytoscape({ headless: true, layout: { name: 'preset' }, elements: [
+    { data: { id: 'n:a' }, position: { x: 0, y: 0 } }, { data: { id: 'n:b' }, position: { x: 0, y: 180 } },
+    { data: { id: 'n:c' }, position: { x: 0, y: 360 } },
+    { data: { id: 'p:long', source: 'n:a', target: 'n:c' } }
+  ] });
+  const actions = [];
+  try {
+    bindGraphActions(cy, {
+      follow: id => actions.push(['follow', id]),
+      inspect: id => actions.push(['inspect', id]),
+      loadMore: id => actions.push(['more', id])
+    });
+    cy.getElementById('p:long').emit({ type: 'tap', position: { x: 10, y: 190 } });
+    cy.getElementById('p:long').emit({ type: 'dbltap', position: { x: 10, y: 190 } });
+    cy.getElementById('p:long').emit({ type: 'tap', position: { x: 0, y: 90 } });
+    cy.getElementById('p:long').emit({ type: 'dbltap', position: { x: 0, y: 90 } });
+    assert.deepEqual(actions, [['inspect', 'n:b'], ['follow', 'n:b'], ['inspect', 'p:long']]);
+  } finally {
+    cy.destroy();
+  }
 });
