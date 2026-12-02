@@ -101,6 +101,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [91](#entry-analyst-behaviours-amendment-incremental-graph-expansion) | 2026-12-01 | [Analyst] Behaviours amendment: incremental graph expansion | product | - B5 is retired for B18: the expansion area is covered when every loaded node inside it is expanded, busy or failed; empty patches can remain until the reader zooms out or pans. |
 | [92](#entry-architect-structure-incremental-graph-expansion) | 2026-12-01 | [Architect] Structure: incremental graph expansion | product | - [ADR 0045](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/incremental-graph-expansion/architect/docs/adr/0045-drive-wide-expansion-from-the-browser-with-one-hop-traversal.md): the browser owns the expansion… |
 | [93](#entry-plan-incremental-graph-expansion-277) | 2026-12-01 | Plan incremental graph expansion (#277) | product | Build progressive opening first, followed by viewport-driven expansion, fly navigation, acceptance measurements and label visibility. Use generation and draw-revision acknowledgements to prevent stale geometry from declaring coverage. |
+| [94](#entry-build-incremental-graph-expansion-277) | 2026-12-02 | Build incremental graph expansion (#277) | product | - Scale the threshold by the device pixel ratio, so labels hide at the same zoom (0.5 and below) on standard and high-density screens. The plan's value of 8 still applies at a pixel ratio of 1. |
 
 ---
 
@@ -2533,3 +2534,38 @@ Build progressive opening first, followed by viewport-driven expansion, fly navi
 Each increment has its own build and review checkpoint. The build executor must capture an observed pre-feature baseline and measure the large graph on a pinned fixture. The plan retains the 1,500-node default soft cap, four-request ceiling and 500 ms input-response limit.
 
 AI-Fingerprint: sha256:4a8ba6b6232e
+
+---
+
+<a id="entry-build-incremental-graph-expansion-277"></a>
+
+## Entry 94 — 2026-12-02 — Build incremental graph expansion (#277)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+B11 asks for labels to hide when they are too small to read, while nodes stay selectable and the neighbour list stays the text route. The plan set `min-zoomed-font-size: 8` and assumed it compares font size × zoom. The pinned Cytoscape 3.35.0 compares the threshold against font size × 2^ceil(log2(zoom × devicePixelRatio)), in device pixels. With a fixed 8, a high-density screen would keep drawing labels of about 3 CSS pixels down to zoom 0.25.
+
+Browser case E11 also showed that a node could not be clicked when zoomed far out, for two reasons:
+- Cytoscape gives edges an 8-screen-pixel hit tolerance, which covers a node about 10 × 4 px.
+- It caches the canvas's page position until the window scrolls or resizes, so when the expansion status line changed the page layout, clicks landed about 35 px off.
+
+## Decision
+
+- Scale the threshold by the device pixel ratio, so labels hide at the same zoom (0.5 and below) on standard and high-density screens. The plan's value of 8 still applies at a pixel ratio of 1. Drawing labels ourselves for an exact CSS-pixel threshold was rejected: it would add rendering code for a P2 behaviour.
+- A tap inside a node's box selects that node even when Cytoscape's hit test returns an edge.
+- Clear Cytoscape's cached container position before each pointer press or wheel event, using its renderer's `invalidateContainerClientCoordsCache`. This is a renderer method on the pinned version, called defensively. Calling `cy.resize()` was rejected because it forces a redraw on every press.
+
+## Consequences
+
+- Because of Cytoscape's power-of-two steps, labels between about 5.5 and 8 CSS pixels are still drawn. The threshold works in steps, not as a continuous cut-off.
+- Clicks on the diagram now hit the right element after any layout change above it, at every zoom. This affects selection and the false-click measure, not only B11.
+- `invalidateContainerClientCoordsCache` is a renderer method rather than documented core API. If a future Cytoscape upgrade removes it, the optional call does nothing and the offset bug returns. E11 would catch that.
+- The intermittent E19 failure (#297) remains open and predates this increment.
+
+---
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+AI-Fingerprint: sha256:2852b87bd952
