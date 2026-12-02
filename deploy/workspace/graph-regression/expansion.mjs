@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 
 const ecommerceNode = id => ({ sourceId: 'fixture/ecommerce', kind: 'node', identifier: 'https://example.test/ecommerce/graph#' + id });
 const encode = key => Buffer.from(JSON.stringify(key)).toString('base64url');
@@ -356,4 +357,155 @@ export async function e19({ origin, snapshot, login, stage, pass }) {
   assert.equal(await direction.inputValue(), 'outgoing');
   pass('E19', 'Following flies to the node, Back restores each view without requests, and a direction change makes Back reload',
     'three hops and three Backs with no request; the direction change reloaded with the notice');
+}
+
+const minReadableFontSize = 8;
+
+// Reads the drawn diagram: the zoom, the target's label data, its on-screen font sizes, whether
+// Cytoscape's rule draws labels (font size × 2^ceil(log2(zoom × pixel ratio)) against the threshold
+// scaled by the pixel ratio), and how many pixels inside the target's box differ from its fill colour
+// (its drawn text) across the diagram's canvas layers.
+const drawn = (page, id) => page.evaluate(async ({ id, min }) => {
+  const host = document.querySelector('[data-graph-diagram]');
+  const bridge = await import(new URL(host.dataset.graphModule, document.baseURI));
+  const diagram = bridge.diagramFor(host);
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const { zoom } = diagram.captureViewport();
+  const node = diagram.inspectState().nodes.find(candidate => candidate.id === id);
+  const at = diagram.renderedPosition(id);
+  const half = { x: 60 * zoom * 0.7, y: 25 * zoom * 0.6 };
+  let textPixels = 0;
+  for (const canvas of host.querySelectorAll('canvas')) {
+    if (!canvas.clientWidth) continue;
+    const scale = canvas.width / canvas.clientWidth;
+    const x = Math.max(0, Math.round((at.x - half.x) * scale));
+    const y = Math.max(0, Math.round((at.y - half.y) * scale));
+    const width = Math.min(canvas.width - x, Math.round(2 * half.x * scale));
+    const height = Math.min(canvas.height - y, Math.round(2 * half.y * scale));
+    if (width < 1 || height < 1) continue;
+    const data = canvas.getContext('2d').getImageData(x, y, width, height).data;
+    const counts = new Map();
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 250) continue;
+      const colour = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+      counts.set(colour, (counts.get(colour) ?? 0) + 1);
+    }
+    if (!counts.size) continue;
+    const fill = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    const [fr, fg, fb] = [fill >> 16, (fill >> 8) & 255, fill & 255];
+    let differing = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 250) continue;
+      if (Math.abs(data[i] - fr) + Math.abs(data[i + 1] - fg) + Math.abs(data[i + 2] - fb) > 96) differing++;
+    }
+    textPixels = Math.max(textPixels, differing);
+  }
+  const ratio = window.devicePixelRatio || 1;
+  const scale = 2 ** Math.ceil(Math.log2(zoom * ratio));
+  return { zoom, ratio, label: node?.label ?? null, nodeFont: 11 * zoom, edgeFont: 10 * zoom,
+    readable: 11 * scale >= min * ratio, edgeReadable: 10 * scale >= min * ratio, textPixels, at };
+}, { id, min: minReadableFontSize });
+
+export async function e11({ evidenceDirectory, login, stage, pass }) {
+  const page = await login('reader');
+  page.setDefaultTimeout(45000);
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const details = page.getByRole('region', { name: 'Graph details', exact: true });
+  const diagramHost = page.locator('[data-graph-diagram]');
+  stage('E11 open Order processing and wait for expansion to stop');
+  await openProcess(page);
+  await page.locator('[data-graph-edge]').first().waitFor();
+  await waitForStop(page);
+  const inspectButton = page.locator('[data-graph-inspect-node]').first();
+  const id = await inspectButton.getAttribute('data-graph-inspect-node');
+  const name = (await inspectButton.getAttribute('aria-label')).replace(/^Inspect /, '');
+  const centreOn = async zoom => page.evaluate(async ({ id, zoom }) => {
+    const host = document.querySelector('[data-graph-diagram]');
+    const bridge = await import(new URL(host.dataset.graphModule, document.baseURI));
+    const diagram = bridge.diagramFor(host);
+    const spot = diagram.modelPositions()[id];
+    diagram.restoreViewport({ zoom, pan: { x: host.clientWidth / 2 - spot.x * zoom, y: host.clientHeight / 2 - spot.y * zoom } });
+  }, { id, zoom });
+  const zoomOut = async () => {
+    const before = (await drawn(page, id)).zoom;
+    await button('Zoom out').click();
+    await page.waitForTimeout(150);
+    return { before, after: (await drawn(page, id)).zoom };
+  };
+
+  stage('E11 draw ' + name + ' at a readable zoom');
+  await centreOn(1);
+  const readable = await drawn(page, id);
+  assert.ok(readable.readable && readable.edgeReadable);
+  assert.ok(readable.textPixels > 20, 'The label must be drawn at a readable zoom; saw ' + readable.textPixels + ' text pixels');
+  await diagramHost.screenshot({ path: join(evidenceDirectory, 'e11-readable.png') });
+
+  stage('E11 zoom out with the native control until labels fall below the threshold');
+  let hidden = readable;
+  for (let step = 0; step < 10 && hidden.readable; step++) {
+    await zoomOut();
+    hidden = await drawn(page, id);
+  }
+  assert.ok(!hidden.readable && !hidden.edgeReadable, 'Node and edge text must fall below the threshold');
+  assert.ok(hidden.nodeFont < minReadableFontSize && hidden.edgeFont < minReadableFontSize);
+  assert.ok(hidden.textPixels <= 2, 'No label may be drawn below the threshold; saw ' + hidden.textPixels + ' text pixels');
+  assert.equal(hidden.label, readable.label, 'The label data stays on the node');
+  await diagramHost.screenshot({ path: join(evidenceDirectory, 'e11-just-below.png') });
+
+  stage('E11 zoom out to the minimum with the native control');
+  for (let step = 0; step < 40; step++) {
+    const { before, after } = await zoomOut();
+    if (after >= before - 1e-9) break;
+  }
+  const minimum = await drawn(page, id);
+  assert.ok(minimum.zoom <= 0.081, 'Zoom out must reach the minimum; stopped at ' + minimum.zoom);
+  assert.ok(!minimum.readable && !minimum.edgeReadable && minimum.textPixels <= 2);
+  assert.equal(minimum.label, readable.label);
+  await diagramHost.screenshot({ path: join(evidenceDirectory, 'e11-minimum.png') });
+
+  stage('E11 click ' + name + ' at its drawn position at the minimum zoom');
+  // Zooming out exposes more of the graph; let expansion stop so the status line and list stop
+  // changing the page layout before the click is aimed.
+  await page.waitForTimeout(600);
+  await waitForStop(page);
+  const box = await diagramHost.boundingBox();
+  const where = await page.evaluate(async id => {
+    const host = document.querySelector('[data-graph-diagram]');
+    const bridge = await import(new URL(host.dataset.graphModule, document.baseURI));
+    const position = bridge.diagramFor(host).renderedPosition(id);
+    return { x: position.x + host.clientLeft, y: position.y + host.clientTop };
+  }, id);
+  assert.ok(where.x > 0 && where.y > 0 && where.x < box.width && where.y < box.height, 'The node must be on screen');
+  await page.mouse.click(box.x + where.x, box.y + where.y);
+  await details.getByRole('heading', { level: 3, name, exact: true }).waitFor();
+  assert.equal(await inspectButton.getAttribute('aria-pressed'), 'true');
+
+  stage('E11 the neighbour list still names the connections and inspects one by keyboard');
+  await button('Close details').click();
+  const neighbours = page.getByRole('region', { name: 'Graph neighbours', exact: true });
+  const rows = await neighbours.locator('[data-graph-edge]').count();
+  assert.ok(rows > 0);
+  const other = neighbours.locator('[data-graph-inspect-node]').nth(rows > 1 ? 1 : 0);
+  const otherName = (await other.getAttribute('aria-label')).replace(/^Inspect /, '');
+  await other.focus();
+  await page.keyboard.press('Enter');
+  await details.getByRole('heading', { level: 3, name: otherName, exact: true }).waitFor();
+
+  stage('E11 zoom back in until labels are drawn again');
+  await centreOn((await drawn(page, id)).zoom);
+  let again = await drawn(page, id);
+  for (let step = 0; step < 40 && (!again.readable || !again.edgeReadable); step++) {
+    await button('Zoom in').click();
+    await page.waitForTimeout(150);
+    again = await drawn(page, id);
+  }
+  assert.ok(again.readable && again.edgeReadable);
+  assert.ok(again.textPixels > 20, 'The label must reappear; saw ' + again.textPixels + ' text pixels');
+  assert.equal(again.label, readable.label);
+  assert.ok(again.label.endsWith('\n' + name.split(' · ').at(-1)), 'The label keeps its source line');
+  await diagramHost.screenshot({ path: join(evidenceDirectory, 'e11-zoomed-back.png') });
+  pass('E11', 'Labels too small to read are hidden and return on zoom-in; nodes stay selectable and the list stays usable',
+    `pixel ratio ${readable.ratio}; text pixels ${readable.textPixels} at zoom ${readable.zoom.toFixed(2)}, ${hidden.textPixels} at ${hidden.zoom.toFixed(2)}, ` +
+    `${again.textPixels} back at ${again.zoom.toFixed(2)}; clicked ${name} at zoom ${minimum.zoom.toFixed(2)}; ${rows} neighbour rows`);
 }

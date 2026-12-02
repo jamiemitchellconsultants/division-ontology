@@ -370,6 +370,23 @@ test('metrics keep the maximum gap across pauses, copy positions and ignore a se
   assert.equal(view.expansionStoppedMs, null);
 });
 
+test('node and edge text uses the same minimum on-screen size', async () => {
+  const { diagramStyles } = await import(new URL('graph-diagram.mjs', web));
+  const sheet = diagramStyles('#222', '#fff');
+  for (const selector of ['node', 'edge']) {
+    const rule = sheet.find(row => row.selector === selector);
+    assert.equal(rule.style['min-zoomed-font-size'], 8);
+    assert.equal(rule.style.label, 'data(label)');
+  }
+});
+
+test('the label threshold scales with the device pixel ratio', async () => {
+  const { diagramStyles } = await import(new URL('graph-diagram.mjs', web));
+  for (const selector of ['node', 'edge']) {
+    assert.equal(diagramStyles('#222', '#fff', 2).find(row => row.selector === selector).style['min-zoomed-font-size'], 16);
+  }
+});
+
 test('a tap inside a node selects the node even when an edge is nearer the pointer', async () => {
   // When zoomed far out Cytoscape's edge tolerance (8 screen pixels) covers whole nodes, so its
   // hit test can return an edge for a tap on a node (B11: nodes remain selectable).

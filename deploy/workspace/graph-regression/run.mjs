@@ -13,11 +13,11 @@ import { measure } from './measure-run.mjs';
 import { runFalseClicks } from './false-clicks.mjs';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { e1, e4, e6, e7, e8, e9, e14, e17, e19 } from './expansion.mjs';
+import { e1, e4, e6, e7, e8, e9, e11, e14, e17, e19 } from './expansion.mjs';
 
 const cases = { B1: [b1], B2: [b2], B3: [b3, b33], B4: [b4, b43], B5: [b5], B6: [b6], B7: [b7],
   B8: [b8], B9: [b9], B10: [b10], B11: [b11], B12: [b12], B13: [b13], B14: [b14], B15: [],
-  E1: [e1], E4: [e4], E6: [e6], E7: [e7], E8: [e8], E9: [e9], E14: [e14], E17: [e17], E19: [e19] };
+  E1: [e1], E4: [e4], E6: [e6], E7: [e7], E8: [e8], E9: [e9], E11: [e11], E14: [e14], E17: [e17], E19: [e19] };
 const writes = new Set(['B3', 'B4', 'B5', 'B7', 'B8', 'B10', 'B11', 'B12', 'B13', 'B14', 'B15', 'E9']);
 const paging = new Set(['B3', 'B4', 'B5', 'B8', 'B10', 'B11', 'B12', 'B14', 'E9']);
 const digest = /^[a-f0-9]{64}$/;
@@ -164,7 +164,7 @@ async function main() {
       contexts.push(page.context());
       return page;
     };
-    const context = { origin, snapshot, run, lateRelationship, savedRecords, login: caseLogin, enterCredentials,
+    const context = { origin, snapshot, run, lateRelationship, savedRecords, evidenceDirectory: directory, login: caseLogin, enterCredentials,
       track: ledger.track, stage, pass };
     await withFinalChecks(async () => {
       for (const scenario of cases[id]) {

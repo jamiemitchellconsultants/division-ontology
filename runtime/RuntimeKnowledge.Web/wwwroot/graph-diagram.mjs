@@ -372,6 +372,48 @@ export function createRenderer(cy, callbacks, options = {}) {
   };
 }
 
+// Labels smaller than this many CSS pixels on screen are not drawn (B11). The label stays in each
+// element's data, so text reappears as the reader zooms back in. Cytoscape compares the threshold
+// with font-size × 2^ceil(log2(zoom × devicePixelRatio)), in device pixels, so it is scaled by the
+// pixel ratio to hide labels at the same zoom on standard and high-density screens (0.5 and below
+// for whole-number ratios).
+export const minReadableFontSize = 8;
+
+export function diagramStyles(ink, paper, pixelRatio = 1) {
+  const minZoomedFontSize = minReadableFontSize * pixelRatio;
+  return [
+    { selector: 'node', style: {
+      'background-color': paper, 'border-color': ink, 'border-width': 2, color: ink,
+      label: 'data(label)', shape: 'round-rectangle', width: 120, height: 50,
+      'text-valign': 'center', 'text-wrap': 'wrap', 'text-max-width': '108px',
+      'font-family': 'system-ui', 'font-size': 11, 'min-zoomed-font-size': minZoomedFontSize
+    } },
+    { selector: 'node.focus', style: {
+      'background-color': ink, color: paper, 'font-weight': 'bold'
+    } },
+    { selector: 'edge', style: {
+      width: 2, 'line-color': ink, 'target-arrow-color': ink, 'target-arrow-shape': 'triangle',
+      'curve-style': 'straight', 'control-point-step-size': 65, 'arrow-scale': 1.2,
+      label: 'data(label)', color: ink, 'font-family': 'system-ui', 'font-size': 10,
+      'min-zoomed-font-size': minZoomedFontSize,
+      'text-background-color': paper, 'text-background-opacity': 1, 'text-background-padding': '3px'
+    } },
+    { selector: 'edge[?parallel]', style: { 'curve-style': 'bezier' } },
+    { selector: 'node.busy', style: {
+      'background-image': badgeImage(ink, paper), 'background-width': badge.width, 'background-height': badge.height,
+      'background-position-x': '100%', 'background-position-y': '0%', 'background-clip': 'none', 'background-fit': 'none'
+    } },
+    { selector: 'node.failed', style: { 'border-style': 'dashed' } },
+    { selector: 'edge.workspace', style: {
+      'line-style': 'dashed'
+    } },
+    { selector: 'node.inspected', style: { 'border-color': '#2676de', 'border-width': 4 } },
+    { selector: 'edge.inspected', style: {
+      'line-color': '#2676de', 'target-arrow-color': '#2676de', width: 4
+    } }
+  ];
+}
+
 export function mount(host, dotNetCallbacks) {
   const styles = getComputedStyle(host);
   const ink = styles.getPropertyValue('--graph-ink').trim();
@@ -383,36 +425,7 @@ export function mount(host, dotNetCallbacks) {
     autoungrabify: true,
     minZoom: 0.08,
     maxZoom: 3,
-    style: [
-      { selector: 'node', style: {
-        'background-color': paper, 'border-color': ink, 'border-width': 2, color: ink,
-        label: 'data(label)', shape: 'round-rectangle', width: 120, height: 50,
-        'text-valign': 'center', 'text-wrap': 'wrap', 'text-max-width': '108px',
-        'font-family': 'system-ui', 'font-size': 11
-      } },
-      { selector: 'node.focus', style: {
-        'background-color': ink, color: paper, 'font-weight': 'bold'
-      } },
-      { selector: 'edge', style: {
-        width: 2, 'line-color': ink, 'target-arrow-color': ink, 'target-arrow-shape': 'triangle',
-        'curve-style': 'straight', 'control-point-step-size': 65, 'arrow-scale': 1.2,
-        label: 'data(label)', color: ink, 'font-family': 'system-ui', 'font-size': 10,
-        'text-background-color': paper, 'text-background-opacity': 1, 'text-background-padding': '3px'
-      } },
-      { selector: 'edge[?parallel]', style: { 'curve-style': 'bezier' } },
-      { selector: 'node.busy', style: {
-        'background-image': badgeImage(ink, paper), 'background-width': badge.width, 'background-height': badge.height,
-        'background-position-x': '100%', 'background-position-y': '0%', 'background-clip': 'none', 'background-fit': 'none'
-      } },
-      { selector: 'node.failed', style: { 'border-style': 'dashed' } },
-      { selector: 'edge.workspace', style: {
-        'line-style': 'dashed'
-      } },
-      { selector: 'node.inspected', style: { 'border-color': '#2676de', 'border-width': 4 } },
-      { selector: 'edge.inspected', style: {
-        'line-color': '#2676de', 'target-arrow-color': '#2676de', width: 4
-      } }
-    ]
+    style: diagramStyles(ink, paper, window.devicePixelRatio || 1)
   });
   let disposed = false;
   const metrics = createGraphMetrics();
