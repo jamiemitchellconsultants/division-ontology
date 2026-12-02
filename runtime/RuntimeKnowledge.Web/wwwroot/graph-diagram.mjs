@@ -140,7 +140,7 @@ export function createRenderer(cy, callbacks, options = {}) {
   const extent = options.extent ?? (() => cy.extent());
   let generation, model, positions = {}, occupancy = new Set(), parents = {};
   let pendingNodes = [], pendingEdges = [], scheduled = null, needsFit = false, disposed = false, lastReport = null;
-  let moving = false, fitting = false;
+  let moving = false, fitting = false, pendingFly = null;
 
   const nodeClasses = (element, node) => {
     element.toggleClass('focus', node.id === model.focus);
@@ -187,6 +187,7 @@ export function createRenderer(cy, callbacks, options = {}) {
         drawn = result.placed;
       }
     });
+    if (pendingFly && !cy.getElementById(pendingFly.id).empty()) fly(pendingFly.id, pendingFly.duration);
     const placedSet = new Set(drawn);
     pendingNodes = pendingNodes.filter(id => !placedSet.has(id));
     if (needsFit && pendingNodes.length === 0 && pendingEdges.length === 0) {
@@ -215,6 +216,17 @@ export function createRenderer(cy, callbacks, options = {}) {
     callbacks.candidates?.(generation, model.revision, ids, fullyDrawn);
   };
 
+  const fly = (id, duration = 400) => {
+    const node = cy.getElementById(id);
+    if (node.empty()) {
+      pendingFly = { id, duration };
+      return;
+    }
+    pendingFly = null;
+    cy.stop();
+    cy.animate({ center: { eles: node }, duration });
+  };
+
   const settled = settle(() => {
     moving = false;
     report();
@@ -239,6 +251,7 @@ export function createRenderer(cy, callbacks, options = {}) {
         needsFit = true;
         lastReport = null;
         moving = false;
+        pendingFly = null;
         settled.cancel();
         if (scheduled !== null) cancelFrame(scheduled);
         scheduled = null;
@@ -263,8 +276,18 @@ export function createRenderer(cy, callbacks, options = {}) {
       if (pendingNodes.length === 0 && pendingEdges.length === 0) report();
       schedule();
     },
+    flyTo: fly,
+    restoreViewport(viewport) {
+      settled.cancel();
+      cy.stop();
+      moving = false;
+      fitting = true;
+      cy.viewport({ pan: viewport.pan, zoom: viewport.zoom });
+      fitting = false;
+    },
     dispose() {
       disposed = true;
+      cy.stop();
       settled.cancel();
       if (scheduled !== null) cancelFrame(scheduled);
       scheduled = null;
@@ -354,7 +377,11 @@ export function mount(host, dotNetCallbacks) {
     },
 
     restoreViewport(viewport) {
-      cy.viewport({ pan: viewport.pan, zoom: viewport.zoom });
+      renderer.restoreViewport(viewport);
+    },
+
+    flyTo(id) {
+      renderer.flyTo(id);
     },
 
     zoomBy(factor) {

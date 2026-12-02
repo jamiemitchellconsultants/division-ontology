@@ -153,15 +153,14 @@ else
     [Parameter, SupplyParameterFromQuery(Name = "editor")] public string? ResumeAction { get; set; }
     [Parameter, SupplyParameterFromQuery(Name = "contributionId")] public string? ResumeId { get; set; }
 
-    private enum ReadKind { First, Direction, Follow, Back, Reload }
+    private enum ReadKind { First, Direction, Back, Reload }
     private sealed record GraphRead(GraphQuery Query, ReadKind Kind);
-    private sealed record Frame(GraphExploration View, string SelectedId, bool InspectorOpen = false, bool InspectedFromList = false,
-        GraphEditorRequest? ResumeEditor = null, Guid? DetachedRelationshipId = null, long FocusRequest = 0)
-    {
-        public PublishedKey Focus => View.Entry;
-    }
+    private sealed record Frame(GraphExploration View, PublishedKey Focus, string SelectedId, bool InspectorOpen = false,
+        bool InspectedFromList = false, GraphEditorRequest? ResumeEditor = null, Guid? DetachedRelationshipId = null, long FocusRequest = 0);
+    private sealed record BackEntry(PublishedKey Focus, string Direction, long Generation,
+        GraphDiagram.GraphViewport? Viewport, string SelectedId, bool InspectorOpen);
 
-    private readonly Stack<GraphQuery> history = new();
+    private readonly Stack<BackEntry> history = new();
     private GraphExpansionScheduler scheduler = default!;
     private long generation;
     private bool diagramFailed;
@@ -248,9 +247,21 @@ else
             ? Read(new(new GraphQuery(frame.Focus, direction), ReadKind.Direction))
             : Task.CompletedTask;
 
-    private Task Follow(PublishedKey key) => frame is not null && key != frame.Focus && WorkspaceLinks.CanGraph(key)
-        ? Read(new(new GraphQuery(key, frame.View.Direction), ReadKind.Follow))
-        : Task.CompletedTask;
+    private async Task Follow(PublishedKey key)
+    {
+        if (frame is not { } before || key == before.Focus || !WorkspaceLinks.CanGraph(key) || !before.View.Nodes.ContainsKey(key)) return;
+        var viewport = diagram is not null ? await diagram.CaptureViewportAsync() : null;
+        if (frame != before) return;
+        history.Push(new BackEntry(before.Focus, before.View.Direction, before.View.Generation, viewport,
+            before.SelectedId, before.InspectorOpen));
+        var id = WorkspaceLinks.GraphNodeId(key);
+        frame = before with { Focus = key, SelectedId = id, InspectorOpen = false, InspectedFromList = false,
+            ResumeEditor = null, DetachedRelationshipId = null, FocusRequest = 0 };
+        refreshed = false;
+        scheduler.SetFocus(key);
+        _ = scheduler.Expand(key);
+        if (diagram is not null) await diagram.FlyToAsync(id);
+    }
 
     private void InspectFocus()
     {
@@ -316,7 +327,23 @@ else
 
     private Task Reload() => frame is null ? Task.CompletedTask : Read(new(new GraphQuery(frame.Focus, frame.View.Direction), ReadKind.Reload));
 
-    private Task Back() => history.TryPeek(out var previous) ? Read(new(previous, ReadKind.Back)) : Task.CompletedTask;
+    private async Task Back()
+    {
+        if (!history.TryPeek(out var previous) || frame is not { } current) return;
+        if (previous.Generation != current.View.Generation || current.View.OutOfDate)
+        {
+            await Read(new(new GraphQuery(previous.Focus, previous.Direction), ReadKind.Back));
+            return;
+        }
+        history.Pop();
+        CancelRead();
+        DismissError();
+        refreshed = false;
+        frame = current with { Focus = previous.Focus, SelectedId = previous.SelectedId, InspectorOpen = previous.InspectorOpen,
+            InspectedFromList = false, ResumeEditor = null, FocusRequest = 0 };
+        scheduler.SetFocus(previous.Focus);
+        if (diagram is not null && previous.Viewport is { } viewport) await diagram.RestoreViewportAsync(viewport);
+    }
 
     private async Task Read(GraphRead read)
     {
@@ -369,8 +396,6 @@ else
     {
         var focus = read.Query.Focus;
         var selection = WorkspaceLinks.GraphNodeId(focus);
-        if (read.Kind == ReadKind.Follow && frame is not null)
-            history.Push(new GraphQuery(frame.Focus, frame.View.Direction));
         if (read.Kind == ReadKind.Back)
         {
             history.Pop();
@@ -394,11 +419,11 @@ else
             entryResume = null;
             var relationshipId = resume.IsRelationship ? resume.ContributionId : null;
             var selected = relationshipId is { } runtime ? WorkspaceLinks.GraphRuntimeId(runtime) : selection;
-            frame = new(view, selected, InspectorOpen: true, ResumeEditor: resume, DetachedRelationshipId: relationshipId);
+            frame = new(view, focus, selected, InspectorOpen: true, ResumeEditor: resume, DetachedRelationshipId: relationshipId);
         }
         else
         {
-            frame = new(view, selection);
+            frame = new(view, focus, selection);
         }
         _ = scheduler.Start(view, focus);
     }

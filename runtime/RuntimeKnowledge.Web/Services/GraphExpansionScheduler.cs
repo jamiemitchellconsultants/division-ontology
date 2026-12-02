@@ -114,6 +114,22 @@ public sealed class GraphExpansionScheduler(GraphExpansionOptions options,
         return Task.CompletedTask;
     }
 
+    public Task Expand(PublishedKey node)
+    {
+        Run? current;
+        lock (gate)
+        {
+            if ((current = run) is null || current.OutOfDate ||
+                !current.Exploration.Expansion.TryGetValue(node, out var state) || state != NodeExpansion.Unexpanded ||
+                current.Active.Contains(node) || current.Manual.Any(operation => operation.Node == node))
+                return Task.CompletedTask;
+            current.Manual.Enqueue(new Operation(node, null));
+            Advance(current);
+        }
+        Raise(current);
+        return Task.CompletedTask;
+    }
+
     public void Cancel()
     {
         lock (gate)

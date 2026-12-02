@@ -139,6 +139,22 @@ public sealed class GraphExpansionSchedulerTests
     }
 
     [Fact]
+    public async Task ExpandLoadsAnUnexpandedNodeOnceWithoutGeometry()
+    {
+        var api = new FakeApi();
+        var scheduler = Scheduler(api);
+        var graph = new GraphExploration(A, "outgoing", 1);
+        graph.Merge(A, Page(A, B));
+        await scheduler.Start(graph, A);
+        await scheduler.Expand(B);
+        await scheduler.Expand(B);
+        Assert.Equal(B, api.Pending.Single().Request.Start);
+        api.Reply(B, Page(B));
+        await scheduler.Expand(B);
+        Assert.Single(api.Started);
+    }
+
+    [Fact]
     public async Task AStartWithTheEntryAlreadyMergedSendsNoEntryRequest()
     {
         var api = new FakeApi();

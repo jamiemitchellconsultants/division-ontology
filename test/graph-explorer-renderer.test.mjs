@@ -281,3 +281,42 @@ test('panning reports newly exposed nodes once after the viewport settles', asyn
     cy.destroy();
   }
 });
+
+test('flying to a node pans without moving any node and completes after the node draws', async () => {
+  const { cy, renderer, flush } = await headlessRenderer({ extent: () => ({ x1: -9000, y1: -9000, w: 18000, h: 18000 }) });
+  try {
+    const ids = ['a', 'b', 'c'];
+    renderer.render(modelOf(1, 1, ids, [['a', 'b'], ['b', 'c']]));
+    flush();
+    const before = Object.fromEntries(cy.nodes().map(node => [node.id(), { ...node.position() }]));
+    renderer.flyTo('c', 0);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    for (const [id, spot] of Object.entries(before)) assert.deepEqual(cy.getElementById(id).position(), spot);
+    renderer.render(modelOf(1, 2, [...ids, 'd'], [['a', 'b'], ['b', 'c'], ['c', 'd']]));
+    renderer.flyTo('d', 0);
+    flush();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(cy.getElementById('d').empty(), false);
+    for (const [id, spot] of Object.entries(before)) assert.deepEqual(cy.getElementById(id).position(), spot);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('restoring a viewport sets pan and zoom and offers no candidates', async () => {
+  const { cy, renderer, reports, flush } = await headlessRenderer({ settleMs: 20 });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    const before = reports.length;
+    renderer.restoreViewport({ pan: { x: 30, y: 50 }, zoom: 1.5 });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.deepEqual(cy.pan(), { x: 30, y: 50 });
+    assert.equal(cy.zoom(), 1.5);
+    assert.equal(reports.length, before);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});

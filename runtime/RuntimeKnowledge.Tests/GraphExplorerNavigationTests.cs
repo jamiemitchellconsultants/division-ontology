@@ -127,28 +127,76 @@ public sealed class GraphExplorerNavigationTests
     }
 
     [Fact]
-    public void BackReloadsThePreviousEntryAndDirection()
+    public void FollowFliesAndBackRestoresTheViewWithoutAnyRequest()
     {
         var api = new ReadHandler((request, _) => Task.FromResult(Json(request.Start == Warehouse
             ? Page(Warehouse)
             : Page(Ecommerce, label: "First"))));
         using var context = GraphTestContext.Create(api);
+        var diagram = GraphTestContext.SetupDiagram(context);
+        var savedViewport = new GraphDiagram.GraphViewport(new(30, 50), 1.75);
+        diagram.Setup<GraphDiagram.GraphViewport>("captureViewport").SetResult(savedViewport);
         var graph = Render(context);
         graph.WaitForElement("select").Change("incoming");
         graph.WaitForAssertion(() => Assert.Single(graph.FindAll("li[data-graph-edge]")));
+        graph.FindAll("button[data-graph-inspect-edge]")[0].Click();
         graph.Find("button[data-graph-follow]").Click();
         graph.WaitForAssertion(() => Assert.Contains(Warehouse.SourceId, graph.Find("h1").TextContent));
-        var beforeBack = api.Requests.Count;
+        Assert.Equal(WorkspaceLinks.GraphNodeId(Warehouse), Assert.Single(diagram.VerifyInvoke("flyTo").Arguments));
+        graph.WaitForAssertion(() => Assert.Equal(new TraversalRequest(Warehouse, "incoming", 1, false), api.Requests.Last()));
+        var beforeBack = api.Requests.ToArray();
         Button(graph, "Back").Click();
         graph.WaitForAssertion(() =>
         {
             Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent);
             Assert.Equal("incoming", graph.Find("select").GetAttribute("value"));
             Assert.Single(graph.FindAll("li[data-graph-edge]"));
-            Assert.Equal(beforeBack + 1, api.Requests.Count);
-            Assert.Equal(new TraversalRequest(Ecommerce, "incoming", 1, false), api.Requests.Last());
+            Assert.Equal("true", graph.FindAll("button[data-graph-inspect-edge]")[0].GetAttribute("aria-pressed"));
+            Assert.Equal(savedViewport, Assert.Single(diagram.VerifyInvoke("restoreViewport").Arguments));
             Assert.DoesNotContain(graph.FindAll("button"), button => button.TextContent.Trim() == "Back");
         });
+        Assert.Equal(beforeBack, api.Requests.ToArray());
+    }
+
+    [Fact]
+    public void BackAfterADirectionChangeReloadsTheOldFocusAndDirection()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(request.Start == Warehouse
+            ? Page(Warehouse)
+            : Page(Ecommerce, label: request.Direction))));
+        using var context = GraphTestContext.Create(api);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Single(graph.FindAll("li[data-graph-edge]")));
+        graph.Find("button[data-graph-follow]").Click();
+        graph.WaitForAssertion(() => Assert.Contains(Warehouse.SourceId, graph.Find("h1").TextContent));
+        graph.Find("select").Change("outgoing");
+        graph.WaitForAssertion(() => Assert.Equal("outgoing", api.Requests.Last().Direction));
+        var before = api.Requests.Count;
+        Button(graph, "Back").Click();
+        graph.WaitForAssertion(() =>
+        {
+            Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent);
+            Assert.Equal("both", graph.Find("select").GetAttribute("value"));
+            Assert.Equal(new TraversalRequest(Ecommerce, "both", 1, false), api.Requests.Last());
+            Assert.True(api.Requests.Count > before);
+            Assert.Contains("The view was reloaded.", graph.Markup);
+        });
+    }
+
+    [Fact]
+    public void SelectingAnEdgeChangesNeitherTheFocusNorAnyRead()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(Page(request.Start, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        var diagram = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Single(graph.FindAll("li[data-graph-edge]")));
+        var reads = api.Requests.Count;
+        graph.Find("button[data-graph-inspect-edge]").Click();
+        graph.WaitForAssertion(() => Assert.NotNull(graph.Find("section[aria-label='Graph details']")));
+        Assert.Equal(reads, api.Requests.Count);
+        Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent);
+        Assert.Empty(diagram.Invocations.Where(invocation => invocation.Identifier is "flyTo" or "restoreViewport"));
     }
 
     [Fact]
@@ -200,7 +248,7 @@ public sealed class GraphExplorerNavigationTests
         var graph = Render(context);
         graph.WaitForElement("select").Change("incoming");
         graph.WaitForElement("button[data-graph-follow]").Click();
-        graph.WaitForAssertion(() => Assert.Contains("Old", graph.Find("li[data-graph-edge]").TextContent));
+        graph.WaitForAssertion(() => Assert.Contains("Old", graph.Markup));
         Button(graph, "Load more").Click();
         graph.WaitForAssertion(() =>
         {
@@ -307,10 +355,10 @@ public sealed class GraphExplorerNavigationTests
         Assert.DoesNotContain(graph.FindAll("button"), button => button.TextContent.Trim() == "Back");
 
         graph.Find("button[data-graph-follow]").Click();
-        graph.WaitForAssertion(() => Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent));
+        graph.WaitForAssertion(() => Assert.Equal("Some of the graph could not be loaded.", graph.Find("[data-graph-expansion]").TextContent));
         failFollow = false;
         Button(graph, "Retry").Click();
-        graph.WaitForAssertion(() => Assert.Contains(Warehouse.SourceId, graph.Find("h1").TextContent));
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Requests.Count(request => request.Start == Warehouse)));
         Button(graph, "Back").Click();
         graph.WaitForAssertion(() => Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent));
     }

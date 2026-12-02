@@ -167,6 +167,7 @@ else
     public ValueTask RestoreViewportAsync(GraphViewport viewport) => CallDiagram("restoreViewport", viewport);
     public ValueTask ZoomByAsync(double factor) => CallDiagram("zoomBy", factor);
     public ValueTask ResetZoomAsync() => CallDiagram("resetZoom");
+    public ValueTask FlyToAsync(string id) => CallDiagram("flyTo", id);
 
     private async ValueTask CallDiagram(string action, params object?[] arguments)
     {
