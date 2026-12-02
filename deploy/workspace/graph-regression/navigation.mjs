@@ -143,7 +143,12 @@ export async function b3({ origin, snapshot, run, login, stage, pass }) {
   const response = () => page.waitForResponse(r =>
     r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/traverse');
   async function read(action, target, sense, cursor = null, status = 200) {
-    const [reply] = await Promise.all([response(), action()]);
+    const [reply] = await Promise.all([page.waitForResponse(r => {
+      if (r.request().method() !== 'POST' || new URL(r.url()).pathname !== '/api/traverse') return false;
+      const body = r.request().postDataJSON();
+      return body.start?.identifier === target.identifier && body.start?.sourceId === target.sourceId &&
+        body.direction === sense && (body.cursor ?? null) === cursor;
+    }), action()]);
     const request = reply.request().postDataJSON();
     assert.equal(request.start.sourceId, target.sourceId);
     assert.equal(request.start.identifier, target.identifier);
@@ -238,7 +243,12 @@ export async function b33({ origin, snapshot, run, login, stage, pass }) {
   const response = path => page.waitForResponse(r =>
     r.request().method() === 'POST' && new URL(r.url()).pathname === path);
   async function read(action, focus, direction, cursor = null, status = 200) {
-    const [reply] = await Promise.all([response('/api/traverse'), action()]);
+    const [reply] = await Promise.all([page.waitForResponse(r => {
+      if (r.request().method() !== 'POST' || new URL(r.url()).pathname !== '/api/traverse') return false;
+      const body = r.request().postDataJSON();
+      return body.start?.identifier === focus.identifier && body.start?.sourceId === focus.sourceId &&
+        body.direction === direction && (body.cursor ?? null) === cursor;
+    }), action()]);
     const request = reply.request().postDataJSON();
     assert.equal(request.start.identifier, focus.identifier);
     assert.equal(request.start.sourceId, focus.sourceId);
