@@ -221,7 +221,7 @@ export async function b3({ origin, snapshot, run, login, stage, pass }) {
 
   stage('B3.2 Back restores the previous focus, direction and loaded rows');
   let requested = 0;
-  const count = r => { if (r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/traverse') requested++; };
+  const count = r => { if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/traverse') requested++; };
   page.on('request', count);
   await button('Back').click();
   await heading(ecommerce).waitFor();
