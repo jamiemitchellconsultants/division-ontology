@@ -44,7 +44,7 @@ Run the walkthroughs first on the disposable Mac Docker build and then on the ho
 
 ## Results
 
-Codex ran the scripted browser walkthroughs and automated checks on the Mac on 2 December 2026. The full local browser regression passed all 62 checks. The home lab was deployed and verified healthy on the same date. Jamie ran the deployed browser regression on 2 December 2026. All 63 checks passed. The deployed responsiveness check Q2 failed at 702 ms against the 500 ms limit. On 2 December 2026, Jamie deferred the responsiveness investigation and directed the remaining User acceptance to continue. Human walkthroughs and executable-test approval are pending. [User acceptance draft](https://github.com/jamiemitchellconsultants/division-ontology/pull/302)
+Codex ran the scripted browser walkthroughs and automated checks on the Mac on 2 December 2026. The full local browser regression passed all 62 checks. The home lab was deployed and verified healthy on the same date. Jamie ran the deployed browser regression on 2 December 2026. All 63 checks passed. The deployed responsiveness check Q2 failed at 702 ms against the 500 ms limit. On 2 December 2026, Jamie deferred the responsiveness investigation and directed the remaining User acceptance to continue. Jamie completed both visual walkthroughs in each environment and approved the executable-test coverage. Jamie deferred the manual VoiceOver check. The deployed pass criterion remains open for Q2. [User acceptance draft](https://github.com/jamiemitchellconsultants/division-ontology/pull/302)
 
 | Environment | Revision | Standard fixture | Reference large fixture |
 | --- | --- | --- | --- |
@@ -63,7 +63,7 @@ Codex ran the scripted browser walkthroughs and automated checks on the Mac on 2
 | B11 | E11 at 1× and 2× display scale found zero label pixels at zoom 0.41, labels returned at 0.60, and a node remained selectable at zoom 0.08. |
 | B12 | E12 retried a failed automatic hop and preserved drawn positions. The existing B10 stale-cursor case kept the first page and reloaded at the same focus. |
 | B14, B17 | E14 preserved focus, footprint and request count on selection. E17 followed and returned with the keyboard. |
-| B15, B16 | After moving its pan gesture to the canvas background, the runner reached all four frozen targets with zero follows and zero Back actions. All four excess-count differences were zero. Business and technical readers still need to perform the visual walkthrough. |
+| B15, B16 | After moving its pan gesture to the canvas background, the runner reached all four frozen targets with zero follows and zero Back actions. All four excess-count differences were zero. Jamie completed the two visual walkthroughs below. |
 | B19 | E19 twice observed zero requests on three Back actions and a reload notice when returning after a direction change. |
 
 ### Local measurements
@@ -81,7 +81,7 @@ The Covered sample occupied nine of nine cells with zero unexpanded nodes in the
 
 With the settings check routed through the browser, a second Mac run drew the Covered sample in 388 ms and stopped in 1,968 ms at 353 nodes. Its cap sample drew in 392 ms and stopped in 27,675 ms at 1,513 nodes with a 255.8 ms longest frame gap and no subsequent traversal requests.
 
-Q5 uses the baseline fixed to the same snapshot and task digest. Q7's automated live-region and keyboard checks ran locally. A screen reader announcement walkthrough is pending. Q8's local reader permission and unavailable-endpoint checks ran. The fixtures' four source checkouts and seven Turtle hashes were unchanged.
+Q5 uses the baseline fixed to the same snapshot and task digest. Q7's automated live-region and keyboard checks ran locally. Jamie deferred the screen reader listening walkthrough. Q8's local reader permission and unavailable-endpoint checks ran. The fixtures' four source checkouts and seven Turtle hashes were unchanged.
 
 ### Deployed browser checks
 
@@ -105,10 +105,10 @@ Use the reader account in each environment and the standard Order Fulfilment fix
 
 | Check | Scenario | Mac local | Windows home lab |
 | --- | --- | --- | --- |
-| B16, technical reader | Start at **Fulfilment processing · fixture/warehouse**. Find **Accounting · fixture/warehouse** three hops away. | Pass, Jamie, 2 December 2026. Found Accounting by eye and opened its details without following an intermediate node. The browser verified the exact entity. | Accounting details opened against the deployed workspace from Mac Chromium on 2 December 2026. Reader confirmation of the visual route is pending. |
-| B16, business reader | Start at **Order processing · fixture/ecommerce**. Find **Warehouse fulfilment · fixture/ecommerce** three hops away. | Pass, Jamie acting as the business reader, 2 December 2026. Found the target by eye and opened its details without following an intermediate node. | Pending |
-| Q7, screen reader | Record the screen reader and browser versions. Listen for the expansion, cap, retry and reload announcements and confirm the keyboard route. | A controlled browser run verified the four polite live regions. Listening walkthrough pending. | Pending |
-| Executable-test review | Review the plain-language executable checks above and record the reviewer’s approval. | Pending | Pending |
+| B16, technical reader | Start at **Fulfilment processing · fixture/warehouse**. Find **Accounting · fixture/warehouse** three hops away. | Pass, Jamie, 2 December 2026. Found Accounting by eye and opened its details without following an intermediate node. The browser verified the exact entity. | Pass, Jamie, 2 December 2026, using Mac Chromium against the deployed build. Found Accounting by eye and opened its details without following an intermediate node. Jamie also reported that the graph and details scroll area stays fixed in height as the browser window gets taller. [Viewport follow-up #304](https://github.com/jamiemitchellconsultants/division-ontology/issues/304) |
+| B16, business reader | Start at **Order processing · fixture/ecommerce**. Find **Warehouse fulfilment · fixture/ecommerce** three hops away. | Pass, Jamie acting as the business reader, 2 December 2026. Found the target by eye and opened its details without following an intermediate node. | Pass, Jamie acting as the business reader, 2 December 2026, using Mac Chromium against the deployed build. Found the target by eye and opened its details without following an intermediate node. |
+| Q7, screen reader | Record the screen reader and browser versions. Listen for the expansion, cap, retry and reload announcements and confirm the keyboard route. | Browser and keyboard checks passed. A controlled run exposed all four statuses in a polite live region. Jamie deferred VoiceOver listening on 2 December 2026. | Deployed live-region and keyboard checks passed. Jamie could not start VoiceOver on the Mac client and deferred the listening walkthrough on 2 December 2026. |
+| Executable-test review | Review the plain-language executable checks above and record the reviewer’s approval. | Approved by Jamie on 2 December 2026. | Approved by Jamie on 2 December 2026. Deployed Q2 remains failed. |
 
 ### Repository tests
 
