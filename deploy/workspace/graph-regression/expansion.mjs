@@ -220,9 +220,12 @@ export async function e7({ origin, snapshot, login, stage, pass }) {
   const from = { x: box.x + box.width - 20, y: box.y + 20 };
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
-  const direction = Math.sign(target.x) || 1;
-  for (let step = 0; step < 60 && !inside(await state(page), target); step++) {
-    await page.mouse.move(from.x - direction * (step + 1) * 8, from.y, { steps: 2 });
+  for (let step = 0; step < 200; step++) {
+    const now = await state(page);
+    if (inside(now, target)) break;
+    const dx = target.x > now.area.x2 ? 1 : target.x < now.area.x1 ? -1 : 0;
+    const dy = target.y > now.area.y2 ? 1 : target.y < now.area.y1 ? -1 : 0;
+    await page.mouse.move(from.x - dx * (step + 1) * 6, from.y - dy * (step + 1) * 6, { steps: 2 });
     assert.equal(requestedCount(log, target.label), 0, 'No request for newly exposed nodes while moving');
   }
   await page.mouse.up();

@@ -69,7 +69,11 @@ export async function b2({ origin, snapshot, login, stage, pass }) {
   const direction = page.getByLabel('Direction', { exact: true });
   async function read(target, expectedDirection, action) {
     const [reply] = await Promise.all([
-      page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/traverse'),
+      page.waitForResponse(r => {
+        if (r.request().method() !== 'POST' || new URL(r.url()).pathname !== '/api/traverse') return false;
+        const body = r.request().postDataJSON();
+        return same(body.start, target.key) && body.direction === expectedDirection && !body.cursor;
+      }),
       action()
     ]);
     assert.equal(reply.status(), 200);
@@ -202,21 +206,22 @@ export async function b3({ origin, snapshot, run, login, stage, pass }) {
   pass('B3.1', 'Load more after zoom and pan, inspect an edge, and follow Warehouse Order',
     '100 to ' + beforeBack.ids.length + ' connections, 105 seed IDs, then Order \u00b7 fixture/warehouse');
 
-  stage('B3.2 restore the cached graph with Back');
-  await button('Back').click();
+  stage('B3.2 Back reloads the previous focus and direction');
+  const [back] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/traverse' &&
+      r.request().postDataJSON().start?.identifier === ecommerce.identifier &&
+      r.request().postDataJSON().direction === 'outgoing' && !r.request().postDataJSON().cursor),
+    button('Back').click()
+  ]);
+  assert.equal(back.status(), 200);
   await heading(ecommerce).waitFor();
-  await inspected.waitFor();
+  await page.getByText('The view was reloaded.', { exact: true }).waitFor();
   assert.equal(await direction.inputValue(), 'outgoing');
-  assert.deepEqual(await ids(), beforeBack.ids);
-  assert.equal(await inspect(late.runtimeId).getAttribute('aria-pressed'), 'true');
-  const restored = await viewport();
-  for (const [a, b] of [[restored.zoom, beforeBack.viewport.zoom],
-    [restored.pan.x, beforeBack.viewport.pan.x], [restored.pan.y, beforeBack.viewport.pan.y]]) {
-    assert.ok(Math.abs(a - b) < 1e-6, 'Back changed the viewport');
-  }
+  await rows.nth(99).waitFor();
+  assert.equal(await page.locator('[data-graph-edge]').count(), 100);
   assert.equal(await page.locator('[data-graph-close-inspector]:focus').count(), 0);
-  pass('B3.2', 'Back restores focus, direction, rows, viewport and inspector without moving focus into it',
-    'Ecommerce Order, Outgoing, ' + restored.zoom.toFixed(3) + ' zoom, same pan, rows and selection');
+  pass('B3.2', 'Back reloads the previous focus and direction from page one without moving focus into the inspector',
+    'Ecommerce Order, Outgoing, 100 rows and the reloaded-view message');
 }
 
 export async function b33({ origin, snapshot, run, login, stage, pass }) {
