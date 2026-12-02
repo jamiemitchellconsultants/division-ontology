@@ -105,9 +105,9 @@ Use the reader account in each environment and the standard Order Fulfilment fix
 
 | Check | Scenario | Mac local | Windows home lab |
 | --- | --- | --- | --- |
-| B16, technical reader | Start at **Fulfilment processing · fixture/warehouse**. Find **Accounting · fixture/warehouse** three hops away. | Accounting details opened in the walkthrough browser on 2 December 2026. Reader confirmation of the visual route is pending. | Pending |
-| B16, business reader | Start at **Order processing · fixture/ecommerce**. Find **Warehouse fulfilment · fixture/ecommerce** three hops away. | Pending | Pending |
-| Q7, screen reader | Record the screen reader and browser versions. Listen for the expansion, cap, retry and reload announcements and confirm the keyboard route. | Pending | Pending |
+| B16, technical reader | Start at **Fulfilment processing · fixture/warehouse**. Find **Accounting · fixture/warehouse** three hops away. | Pass, Jamie, 2 December 2026. Found Accounting by eye and opened its details without following an intermediate node. The browser verified the exact entity. | Accounting details opened against the deployed workspace from Mac Chromium on 2 December 2026. Reader confirmation of the visual route is pending. |
+| B16, business reader | Start at **Order processing · fixture/ecommerce**. Find **Warehouse fulfilment · fixture/ecommerce** three hops away. | Pass, Jamie acting as the business reader, 2 December 2026. Found the target by eye and opened its details without following an intermediate node. | Pending |
+| Q7, screen reader | Record the screen reader and browser versions. Listen for the expansion, cap, retry and reload announcements and confirm the keyboard route. | A controlled browser run verified the four polite live regions. Listening walkthrough pending. | Pending |
 | Executable-test review | Review the plain-language executable checks above and record the reviewer’s approval. | Pending | Pending |
 
 ### Repository tests
