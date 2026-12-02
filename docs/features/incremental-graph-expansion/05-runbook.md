@@ -58,7 +58,7 @@ bash deploy/workspace/local/graph-measure.sh
 bash deploy/workspace/database/test-db.sh run dotnet test runtime/RuntimeKnowledge.Tests/RuntimeKnowledge.Tests.csproj
 ```
 
-On `ai-mcp-server`, from the pinned checkout with Node dependencies and Chromium installed, use the standard fixture first.
+On `ai-mcp-server`, run from a checkout containing the acceptance harness in [PR #302](https://github.com/jamiemitchellconsultants/division-ontology/pull/302), with Node dependencies and Chromium installed. Use the standard fixture first. `$Revision` is the installed application revision from `deployment-evidence.json`. The acceptance harness checkout can be newer than that revision.
 
 ```powershell
 $FixtureRunRoot = '<retained Order Fulfilment fixture root>'
@@ -68,7 +68,29 @@ $Snapshot = '<active 64-character snapshot>'
     -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision -Snapshot $Snapshot -AllowFixtureWrites
 ```
 
-For false clicks and large-fixture measurements, invoke `deploy/workspace/graph-regression/run.mjs` with the same deployment, revision, HTTPS origin and fixture pins. Use `--false-clicks` with the retained Order Fulfilment fixture. For `--measure`, generate the large bundle with `seed-large-graph-fixture.mjs` and `--seed 17`, put the digest and seed in `large-fixture.json` as `snapshot` and `seed`, and activate the bundle before the run. Restore the standard snapshot and verify it afterwards. The [acceptance walkthrough](05-acceptance.md) lists the required evidence.
+For the read-only false-click comparison, use the same revision and standard fixture pins. On the operator host, `--local-ingress` sends the browser to local Caddy while preserving the HTTPS host.
+
+```powershell
+$WorkspaceRoot = 'C:\mcp\division-workspace'
+$Origin = 'https://division.tqaentry.com'
+$EvidenceRoot = $FixtureRunRoot
+$Reader = 'readknowledgegraph'
+$Runner = 'deploy/workspace/graph-regression/run.mjs'
+$Deployment = Join-Path $WorkspaceRoot 'deployment-evidence.json'
+$secret = Read-Host "Keycloak password for $Reader" -AsSecureString
+try {
+    $env:WORKSPACE_VERIFY_READER_USERNAME = $Reader
+    $env:WORKSPACE_VERIFY_READER_PASSWORD = [Net.NetworkCredential]::new('', $secret).Password
+    node $Runner --deployment $Deployment --expected-revision $Revision --origin $Origin `
+        --local-ingress --fixture-root $FixtureRunRoot --snapshot $Snapshot --evidence-dir $EvidenceRoot --false-clicks
+    if ($LASTEXITCODE -ne 0) { throw "False-click comparison failed with exit code $LASTEXITCODE." }
+} finally {
+    Remove-Item Env:/WORKSPACE_VERIFY_READER_USERNAME, Env:/WORKSPACE_VERIFY_READER_PASSWORD -ErrorAction SilentlyContinue
+    $secret.Dispose()
+}
+```
+
+For the large-fixture run, generate the bundle with `seed-large-graph-fixture.mjs` and `--seed 17`. Put the bundle in the large fixture root under `bundle/` and write `large-fixture.json` in that root with `snapshot` set to the generated digest and `seed` set to 17. Activate that bundle. Run the same fragment with the large fixture root and digest as `$FixtureRunRoot` and `$Snapshot`, and replace `--false-clicks` with `--measure`. Keep the installed application revision pin and save both run reports in the evidence directory. Restore the standard snapshot and verify it afterwards.
 
 Keep `run.json`, `expansion-report.json`, `false-clicks-wide.json`, and the relevant accessibility and label screenshots with the acceptance record. The runner records temporary graph writes in `records.jsonl` and removes the live records on completion. Inspect every unconfirmed cleanup ID in the workspace history before retrying.
 

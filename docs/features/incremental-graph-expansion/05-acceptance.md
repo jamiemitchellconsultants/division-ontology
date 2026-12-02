@@ -19,7 +19,7 @@ Run the walkthroughs first on the disposable Mac Docker build and then on the ho
 4. **B6 — Zoom out.** After a covered stop, zoom out until a previously unexpanded node is inside the expansion area. Expect additional requests and another stop. **Executable check** E6 records the new requests and verifies the exposed node is requested once.
 5. **B7 — Pan and pause.** Drag toward the graph edge, keep dragging, then release and wait. Expect expansion to resume after settling and request the newly exposed node once. **Executable check** E7 records request timing and counts.
 6. **B8 — Revisit.** Zoom in and pan back to previously covered territory. Expect the loaded nodes to remain in place and no repeat requests. **Executable checks** E8 and E19 compare requests and view state.
-7. **B9 — Page a busy node.** Open Ecommerce Order with the fixture's temporary busy-node relationships. Expect a **more to load** badge and no automatic continuation. Activate the badge. Expect the next page for that node with focus and viewport preserved. **Executable check** E9 watches the initial and continuation requests.
+7. **B9 — Page a busy node.** Open Ecommerce Order with the fixture's temporary busy-node relationships. Expect a **+** badge at the top right of the node and no automatic continuation. Activate the badge. Expect the next page for that node with focus and viewport preserved. **Executable check** E9 watches the initial and continuation requests.
 8. **B10 — Reach the cap.** Pan and zoom on the large graph until the cap status appears. Expect further movement to start no new requests. Inspect or follow a loaded node, then change direction or reload and expect a fresh view. **Executable checks** use the CapReached sample and the scheduler cap and in-flight page tests.
 9. **B11 — Read wide labels.** On the standard fixture, zoom out until small labels disappear, then zoom in until they return. Expect a node to remain selectable at the low zoom and the focus connections to remain readable in the neighbour list. Repeat at display scale 2. **Executable check** E11 compares rendered label pixels and checks canvas selection and keyboard neighbour inspection.
 10. **B12 — Retry or reload.** With a controlled temporary failure on an expansion request, expect the loaded graph to stay and **Retry** to resume. With a changed snapshot or stale continuation, expect the out-of-date message and **Reload** to open the same focus afresh. **Executable checks** use E12 for an automatic-hop retry, the original explorer’s B10 for a live stale cursor, and `GraphExplorerExpansionTests` for snapshot changes.
@@ -55,6 +55,16 @@ On 2 December 2026, Jamie directed the User phase to close with two exceptions. 
 | Mac Docker demo | `53bb1eac1ba3d2b6c91554d41221fcda43ac220c` | `5ba1cdfd4dbd15574d6f5d20df31a47d0f52a4cd206bf12ffca9727bc035113d` | Seed 17, `135dedd8b3d2a924d17aeeb2f502a6ef9ae006cb2a5420d1dab9ba6bc6b3a6b9` |
 | Windows home lab | `53bb1eac1ba3d2b6c91554d41221fcda43ac220c` | Same digest, deployed and active | Same digest, indexed and available for acceptance |
 
+### Evidence and runtime pins
+
+The installed application revision is in the table above. The separate browser harness is in [PR #302](https://github.com/jamiemitchellconsultants/division-ontology/pull/302). The runs used Playwright 1.63.0 and Chromium 153.0.8010.12. Browser contexts used display scale 1, with E11 repeated at scale 2. The graph cap was 1,500 and expansion concurrency was 4.
+
+| Run | Web image digest | Retained evidence directory |
+| --- | --- | --- |
+| Mac standard browser and false-click runs | Local image manifest `sha256:94021b3f0b3ff74bf538c1562777279bc551ac85340054daa251a5dd6d8bdd35` | `/private/tmp/issue-277-acceptance-evidence/evidence` on the Mac |
+| Mac large-fixture runs | Local image indexes `sha256:9a161621d87b7f5b3d7f5ea53df230ccaea78b79d492c90fa2ec65ba4235bff5` and `sha256:e1b3ec24d2a1699a927f5cd80f0ef470945efbee5c0f5810f30c7ea2f035de29` | Same Mac evidence directory |
+| Home lab | Deployed web image `sha256:9226d50108327583fc164e950944d0b4cd3ddef78260af2c20285c322b70a138` | `C:\mcp\division-277-acceptance` on ai-mcp-server |
+
 ### Local browser checks
 
 | Behaviour | Automated local walkthrough and executable check |
@@ -85,7 +95,7 @@ The Covered sample occupied nine of nine cells with zero unexpanded nodes in the
 
 With the settings check routed through the browser, a second Mac run drew the Covered sample in 388 ms and stopped in 1,968 ms at 353 nodes. Its cap sample drew in 392 ms and stopped in 27,675 ms at 1,513 nodes with a 255.8 ms longest frame gap and no subsequent traversal requests.
 
-Q5 uses the baseline fixed to the same snapshot and task digest. Q7's automated live-region and keyboard checks ran locally. Jamie deferred the screen reader listening walkthrough. Q8's local reader permission and unavailable-endpoint checks ran. The fixtures' four source checkouts and seven Turtle hashes were unchanged.
+Q5 uses the baseline fixed to the same snapshot and task digest. Q7's automated live-region and keyboard checks ran locally. Jamie deferred the screen reader listening walkthrough. Q8 passed the local reader permission and unavailable-endpoint checks. Browser B1.2 left the first graph and opened another graph from its entity page. It verified a fresh traversal against the pinned snapshot in both environments. The fixtures' four source checkouts and seven Turtle hashes were unchanged.
 
 ### Deployed browser checks
 
@@ -103,6 +113,17 @@ The first false-click comparison stopped because Windows changed the frozen task
 
 Q2 failed. The longest input-to-frame gap was 702 ms over 42 gestures, 40 during expansion. The Covered sample occupied nine of nine cells, had zero unexpanded nodes in the area and kept all five first-page positions. The cap sample reported 43.6 MiB of browser heap and no subsequent automatic requests. Polling first observed the crossing at 1,597 nodes with zero requests still in flight. The evidence records end-to-end browser responsiveness. Traversal, layout and rendering contributions to the delay are unmeasured. [Deployed timing evidence on #289](https://github.com/jamiemitchellconsultants/division-ontology/issues/289#issuecomment-7356251217)
 
+### False-click comparison (B15 and Q5)
+
+Each row gives the Follow presses, Back presses, and excess actions. The excess difference is the wide-view excess minus the baseline excess. The Mac and home-lab runs produced identical counts and reached every target.
+
+| Frozen task | Baseline Follow / Back / excess | Mac wide Follow / Back / excess | Home lab wide Follow / Back / excess | Excess difference in each environment |
+| --- | --- | --- | --- | ---: |
+| `business-ecommerce-system` | 2 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 |
+| `business-warehouse-external` | 3 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 |
+| `technical-warehouse-system` | 2 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 |
+| `technical-accounting-external` | 3 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 |
+
 ### Human walkthroughs and test review
 
 Use the reader account in each environment and the standard Order Fulfilment fixture for the visual walkthroughs. Record the operator and date with each result. For the visual walkthrough, find the exact label and source in the graph, pan or zoom, and open its details without following an intermediate node.
@@ -117,4 +138,5 @@ Use the reader account in each environment and the standard Order Fulfilment fix
 ### Repository tests
 
 - `npm test` passed 388 tests with loopback available.
+- The read-only Mac B9 regression passed three times after the comparison fixture was scoped to the opt-in request.
 - The PostgreSQL-backed .NET run with a two-minute inactivity limit completed 640 tests before the timeout. Two older wide paging cases were active at that point. The first full run completed 668 of 669 tests. Codex interrupted it while its final impact test was still active, and that test failed during host disposal. The uninterrupted full rerun with disposable PostgreSQL passed all 669 tests with zero skipped, including both wide paging cases. An isolated scheduler run passed all 21 tests after an intermittent ordering assertion in a broader run. [Scheduler test follow-up #303](https://github.com/jamiemitchellconsultants/division-ontology/issues/303)

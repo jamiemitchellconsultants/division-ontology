@@ -19,7 +19,7 @@ Zoom out to reveal more nearby nodes. Drag the canvas to pan, then pause to let 
 
 ## Open a busy node's next page (B9)
 
-Choose the **more to load** badge on a busy node to load its next page. You can also use **Load more** in the node's controls. The explorer keeps the current view and focus.
+Choose the **+** badge at the top right of a busy node to load its next page. You can also select the node and choose **Load more connections for …** in its details. The explorer keeps the current view and focus.
 
 ## Keep exploring after the cap (B10)
 

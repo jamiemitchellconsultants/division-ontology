@@ -252,10 +252,13 @@ export async function b9({ origin, snapshot, login, stage, pass }) {
   await page.route(routePattern, async route => {
     try {
       const query = route.request().postDataJSON();
-      if (query.includeUnavailable !== true) { await route.abort(); return; }
+      if (query.includeUnavailable !== true) {
+        // Automatic hops must reach the live API while the comparison is installed.
+        return await route.continue();
+      }
       await route.fulfill({ status: 200, json: { ...defaults.body, paths: [{ steps: [sample] }, ...defaults.body.paths] } });
     } catch { await route.abort().catch(() => {}); }
-  }, { times: 1 });
+  });
   const comparison = await page.evaluate(async body => {
     const response = await fetch('/api/traverse', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
