@@ -44,7 +44,11 @@ Run the walkthroughs first on the disposable Mac Docker build and then on the ho
 
 ## Results
 
-Codex ran the scripted browser walkthroughs and automated checks on the Mac on 2 December 2026. The full local browser regression passed all 62 checks. The home lab was deployed and verified healthy on the same date. Jamie ran the deployed browser regression on 2 December 2026. All 63 checks passed. The deployed responsiveness check Q2 failed at 702 ms against the 500 ms limit. On 2 December 2026, Jamie deferred the responsiveness investigation and directed the remaining User acceptance to continue. Jamie completed both visual walkthroughs in each environment and approved the executable-test coverage. Jamie deferred the manual VoiceOver check. The deployed pass criterion remains open for Q2. [User acceptance draft](https://github.com/jamiemitchellconsultants/division-ontology/pull/302)
+Codex ran the scripted browser walkthroughs and automated checks on the Mac on 2 December 2026. The full local browser regression passed all 62 checks. The home lab was deployed and verified healthy on the same date. Jamie ran the deployed browser regression on 2 December 2026. All 63 checks passed. The deployed responsiveness check Q2 failed at 702 ms against the 500 ms limit. On 2 December 2026, Jamie deferred the responsiveness investigation and directed the remaining User acceptance to continue. Jamie completed both visual walkthroughs in each environment and approved the executable-test coverage. Jamie deferred the manual VoiceOver check. [User acceptance PR](https://github.com/jamiemitchellconsultants/division-ontology/pull/302)
+
+### Completion decision
+
+On 2 December 2026, Jamie directed the User phase to close with two exceptions. Deployed Q2 failed at 702 ms against the 500 ms limit and the investigation was deferred. The manual VoiceOver listening check was deferred after the automated live-region and keyboard checks passed. The deployed pass checkbox records the unmet criterion. The 500 ms limit remains in force, and Build #282 retains the responsiveness investigation. [User checklist #283](https://github.com/jamiemitchellconsultants/division-ontology/issues/283) · [Build #282](https://github.com/jamiemitchellconsultants/division-ontology/issues/282)
 
 | Environment | Revision | Standard fixture | Reference large fixture |
 | --- | --- | --- | --- |
