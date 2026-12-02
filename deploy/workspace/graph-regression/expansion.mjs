@@ -318,6 +318,17 @@ export async function e17({ origin, snapshot, login, stage, pass }) {
   pass('E17', 'The whole follow and Back route works from the keyboard', 'Follow with Enter opened /1, Back with Enter returned to the root');
 }
 
+// Waits until no traversal request has been sent for longer than a fly and its settle delay.
+async function quiet(log, ms = 1000) {
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const last = log.at(-1)?.at ?? 0;
+    if (Date.now() - last >= ms) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new assert.AssertionError({ message: 'Timed out: traversal requests did not go quiet' });
+}
+
 export async function e19({ origin, snapshot, login, stage, pass }) {
   const page = await login('reader');
   page.setDefaultTimeout(45000);
@@ -329,7 +340,7 @@ export async function e19({ origin, snapshot, login, stage, pass }) {
     await followButton(page, path).click();
     await treeHeading(page, path).waitFor();
     await settleStop(page);
-    await page.waitForTimeout(600);
+    await quiet(log);
   }
   assert.notDeepEqual(await viewport(page), start, 'The view should have flown to the followed node');
   const requests = log.length;
