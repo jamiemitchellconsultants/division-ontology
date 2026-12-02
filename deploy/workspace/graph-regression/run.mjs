@@ -10,6 +10,7 @@ import { b1, b2, b3, b33, b4, b43, b5, b6 } from './navigation.mjs';
 import { b8, b9, b10 } from './paging.mjs';
 import { b7, b11, b12, b13, b14 } from './contributions.mjs';
 import { measure } from './measure-run.mjs';
+import { runFalseClicks } from './false-clicks.mjs';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { e1, e4, e6, e7, e8, e9, e14, e17, e19 } from './expansion.mjs';
@@ -56,7 +57,7 @@ async function main() {
     deployment: { type: 'string' }, 'expected-revision': { type: 'string' }, origin: { type: 'string' },
     'local-origin': { type: 'string' }, 'local-ingress': { type: 'boolean' }, headed: { type: 'boolean' },
     case: { type: 'string', multiple: true }, operator: { type: 'string' },
-    'allow-fixture-writes': { type: 'boolean' }, help: { type: 'boolean' }, measure: { type: 'boolean' }
+    'allow-fixture-writes': { type: 'boolean' }, help: { type: 'boolean' }, measure: { type: 'boolean' }, 'false-clicks': { type: 'boolean' }, baseline: { type: 'boolean' }
   } });
   if (options.help) {
     console.log(usage);
@@ -65,7 +66,7 @@ async function main() {
 
   const snapshot = options.snapshot;
   assert.ok(digest.test(snapshot) && options['fixture-root'] && options['evidence-dir']);
-  const requested = new Set(options.measure ? [] : (options.case ?? Object.keys(cases)).map(id => id.toUpperCase()));
+  const requested = new Set((options.measure || options['false-clicks']) ? [] : (options.case ?? Object.keys(cases)).map(id => id.toUpperCase()));
   assert.ok([...requested].every(id => Object.hasOwn(cases, id)), 'Unknown Graph Explorer behaviour');
   const selected = new Set(requested);
   if (selected.has('B15')) selected.add('B13');
@@ -208,6 +209,23 @@ async function main() {
         if (revision) pass('preflight deployed revision', revision, revision);
         await measure({ page, origin, snapshot, revision, seed: fixture.seed, stage, pass, result, evidence, errors });
         if (errors.length) throw new AggregateError(errors, 'Graph Explorer measurements failed');
+        return;
+      }
+      if (options['false-clicks']) {
+        const standard = await captureInputs(options['fixture-root'], snapshot);
+        await evidence('inputs-before.json', standard);
+        await launchBrowser();
+        stage('authenticate and verify the live fixture');
+        const page = await login('reader');
+        pass('preflight snapshot', snapshot, snapshot);
+        if (revision) pass('preflight deployed revision', revision, revision);
+        const here = new URL('.', import.meta.url);
+        const baselineFile = 'false-click-baseline.json';
+        await runFalseClicks({ page, origin, snapshot, revision, baseline: options.baseline, baselineFile,
+          tasksBytes: await readFile(new URL('false-click-tasks.json', here)),
+          readBaseline: options.baseline ? null : () => readJson(new URL(baselineFile, here)),
+          stage, pass, result, evidence, errors });
+        if (errors.length) throw new AggregateError(errors, 'Graph Explorer task runs failed');
         return;
       }
       baseline = await captureInputs(options['fixture-root'], snapshot);

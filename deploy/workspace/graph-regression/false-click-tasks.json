@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "fixture": "standard",
+  "direction": "both",
+  "tasks": [
+    {
+      "id": "business-ecommerce-system",
+      "reader": "Business",
+      "start": {
+        "key": {
+          "sourceId": "fixture/ecommerce",
+          "kind": "node",
+          "identifier": "https://example.test/ecommerce/graph#component"
+        },
+        "label": "Order processing",
+        "source": "fixture/ecommerce"
+      },
+      "target": {
+        "key": {
+          "sourceId": "fixture/ecommerce",
+          "kind": "node",
+          "identifier": "https://example.test/ecommerce/graph#system"
+        },
+        "label": "Ecommerce",
+        "source": "fixture/ecommerce"
+      },
+      "distance": 2,
+      "choices": [
+        {
+          "label": "Storefront API",
+          "sourceId": "fixture/ecommerce"
+        },
+        {
+          "label": "Ecommerce",
+          "sourceId": "fixture/ecommerce"
+        }
+      ]
+    },
+    {
+      "id": "business-warehouse-external",
+      "reader": "Business",
+      "start": {
+        "key": {
+          "sourceId": "fixture/ecommerce",
+          "kind": "node",
+          "identifier": "https://example.test/ecommerce/graph#component"
+        },
+        "label": "Order processing",
+        "source": "fixture/ecommerce"
+      },
+      "target": {
+        "key": {
+          "sourceId": "fixture/ecommerce",
+          "kind": "node",
+          "identifier": "https://example.test/ecommerce/graph#external"
+        },
+        "label": "Warehouse fulfilment",
+        "source": "fixture/ecommerce"
+      },
+      "distance": 3,
+      "choices": [
+        {
+          "label": "Storefront API",
+          "sourceId": "fixture/ecommerce"
+        },
+        {
+          "label": "Ecommerce",
+          "sourceId": "fixture/ecommerce"
+        },
+        {
+          "label": "Warehouse fulfilment",
+          "sourceId": "fixture/ecommerce"
+        }
+      ]
+    },
+    {
+      "id": "technical-warehouse-system",
+      "reader": "Technical",
+      "start": {
+        "key": {
+          "sourceId": "fixture/warehouse",
+          "kind": "node",
+          "identifier": "https://example.test/warehouse/graph#component"
+        },
+        "label": "Fulfilment processing",
+        "source": "fixture/warehouse"
+      },
+      "target": {
+        "key": {
+          "sourceId": "fixture/warehouse",
+          "kind": "node",
+          "identifier": "https://example.test/warehouse/graph#system"
+        },
+        "label": "Warehouse fulfilment",
+        "source": "fixture/warehouse"
+      },
+      "distance": 2,
+      "choices": [
+        {
+          "label": "Warehouse service",
+          "sourceId": "fixture/warehouse"
+        },
+        {
+          "label": "Warehouse fulfilment",
+          "sourceId": "fixture/warehouse"
+        }
+      ]
+    },
+    {
+      "id": "technical-accounting-external",
+      "reader": "Technical",
+      "start": {
+        "key": {
+          "sourceId": "fixture/warehouse",
+          "kind": "node",
+          "identifier": "https://example.test/warehouse/graph#component"
+        },
+        "label": "Fulfilment processing",
+        "source": "fixture/warehouse"
+      },
+      "target": {
+        "key": {
+          "sourceId": "fixture/warehouse",
+          "kind": "node",
+          "identifier": "https://example.test/warehouse/graph#external"
+        },
+        "label": "Accounting",
+        "source": "fixture/warehouse"
+      },
+      "distance": 3,
+      "choices": [
+        {
+          "label": "Warehouse service",
+          "sourceId": "fixture/warehouse"
+        },
+        {
+          "label": "Warehouse fulfilment",
+          "sourceId": "fixture/warehouse"
+        },
+        {
+          "label": "Accounting",
+          "sourceId": "fixture/warehouse"
+        }
+      ]
+    }
+  ]
+}
