@@ -164,6 +164,9 @@ else
     private GraphExpansionScheduler scheduler = default!;
     private long generation;
     private bool diagramFailed;
+    // Set by Follow until the diagram reports the view it flew to: the last Covered stop describes the
+    // view the reader left, so the status must not say the visible area is loaded yet.
+    private bool awaitingFlight;
     private GraphDiagram? diagram;
     private GraphNeighbourList? neighbours;
     private ElementReference focusDetails;
@@ -197,6 +200,7 @@ else
         : frame?.View.OutOfDate == true ? "These graph results have changed."
         : scheduler.Stop switch
         {
+            ExpansionStop.Covered when awaitingFlight => "Filling in the graph…",
             ExpansionStop.Covered => "The visible area is loaded. Zoom out or pan to see more.",
             ExpansionStop.AllReachable => "Everything reachable from here is loaded.",
             ExpansionStop.CapReached => "The graph has reached its size limit.",
@@ -205,10 +209,12 @@ else
             _ => "Filling in the graph…"
         };
 
-    private Task OfferCandidates(GraphDiagram.GraphCandidates candidates) =>
-        frame?.View.Generation == candidates.Generation
-            ? scheduler.OfferCandidates(candidates.Generation, candidates.Revision, candidates.Nodes, candidates.FullyDrawn)
-            : Task.CompletedTask;
+    private Task OfferCandidates(GraphDiagram.GraphCandidates candidates)
+    {
+        if (frame?.View.Generation != candidates.Generation) return Task.CompletedTask;
+        awaitingFlight = false;
+        return scheduler.OfferCandidates(candidates.Generation, candidates.Revision, candidates.Nodes, candidates.FullyDrawn);
+    }
 
     private Task LoadMoreNode(PublishedKey node) => scheduler.LoadMore(node);
     private Task RetryExpansion() => scheduler.Retry();
@@ -258,6 +264,7 @@ else
         frame = before with { Focus = key, SelectedId = id, InspectorOpen = false, InspectedFromList = false,
             ResumeEditor = null, DetachedRelationshipId = null, FocusRequest = 0 };
         refreshed = false;
+        awaitingFlight = diagram is not null && !diagramFailed;
         scheduler.SetFocus(key);
         _ = scheduler.Expand(key);
         if (diagram is not null) await diagram.FlyToAsync(id);
@@ -330,6 +337,7 @@ else
     private async Task Back()
     {
         if (!history.TryPeek(out var previous) || frame is not { } current) return;
+        awaitingFlight = false;
         if (previous.Generation != current.View.Generation || current.View.OutOfDate)
         {
             await Read(new(new GraphQuery(previous.Focus, previous.Direction), ReadKind.Back));
@@ -353,6 +361,7 @@ else
         request = cancellation;
         pending = read;
         refreshed = false;
+        awaitingFlight = false;
         DismissError();
         try
         {
