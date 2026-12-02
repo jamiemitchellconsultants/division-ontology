@@ -413,3 +413,21 @@ test('a tap inside a node selects the node even when an edge is nearer the point
     cy.destroy();
   }
 });
+
+test('a fly always ends with one report after the view settles, even when nothing new is in the area', async () => {
+  const { cy, renderer, reports, flush } = await headlessRenderer({ settleMs: 20 });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['b', 'c']]));
+    flush();
+    const before = reports.length;
+    renderer.flyTo('a', 0);
+    renderer.flyTo('a', 0);
+    assert.equal(reports.length, before, 'no report until the view settles');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(reports.length, before + 1);
+    assert.deepEqual(reports.at(-1), reports[before - 1]);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});

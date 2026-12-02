@@ -206,7 +206,7 @@ export function createRenderer(cy, callbacks, options = {}) {
   const extent = options.extent ?? (() => cy.extent());
   let generation, model, positions = {}, occupancy = new Set(), parents = {};
   let pendingNodes = [], pendingEdges = [], scheduled = null, needsFit = false, disposed = false, lastReport = null;
-  let moving = false, fitting = false, pendingFly = null;
+  let moving = false, fitting = false, pendingFly = null, forceReport = false;
 
   const nodeClasses = (element, node) => {
     element.toggleClass('focus', node.id === model.focus);
@@ -278,8 +278,9 @@ export function createRenderer(cy, callbacks, options = {}) {
     const drawn = model.nodes.filter(node => Object.hasOwn(positions, node.id) && node.expansion === 'Unexpanded').map(node => node.id);
     const ids = insideArea(expansionArea(extent()), positions, drawn);
     const key = `${generation}|${model.revision}|${fullyDrawn}|${ids.join(',')}`;
-    if (key === lastReport) return;
+    if (key === lastReport && !forceReport) return;
     lastReport = key;
+    forceReport = false;
     callbacks.candidates?.(generation, model.revision, ids, fullyDrawn);
   };
 
@@ -291,6 +292,11 @@ export function createRenderer(cy, callbacks, options = {}) {
     }
     pendingFly = null;
     cy.stop();
+    // The explorer waits for a report of the view it flew to, so always send one once the view
+    // settles, even if the fly moved nothing or exposed nothing new.
+    moving = true;
+    forceReport = true;
+    settled();
     cy.animate({ center: { eles: node }, duration });
   };
 
@@ -320,6 +326,7 @@ export function createRenderer(cy, callbacks, options = {}) {
         lastReport = null;
         moving = false;
         pendingFly = null;
+        forceReport = false;
         settled.cancel();
         if (scheduled !== null) cancelFrame(scheduled);
         scheduled = null;
@@ -352,6 +359,7 @@ export function createRenderer(cy, callbacks, options = {}) {
       settled.cancel();
       cy.stop();
       moving = false;
+      forceReport = false;
       fitting = true;
       cy.viewport({ pan: viewport.pan, zoom: viewport.zoom });
       fitting = false;

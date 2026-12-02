@@ -144,6 +144,51 @@ public sealed class GraphExplorerExpansionTests
         Assert.Single(api.Requests);
     }
 
+    [Fact]
+    public async Task AfterFollowTheStatusSaysFillingUntilTheNewViewReports()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(request.Start == Ecommerce
+            ? Chain(Ecommerce, (Ecommerce, Warehouse))
+            : Chain(Warehouse, (Ecommerce, Warehouse), (Warehouse, Carrier)))));
+        using var context = GraphTestContext.Create(api);
+        var diagram = GraphTestContext.SetupDiagram(context);
+        diagram.Setup<GraphDiagram.GraphViewport>("captureViewport").SetResult(new(new(0, 0), 1));
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Single(graph.FindAll("li[data-graph-edge]")));
+        await Offer(graph, Warehouse);
+        graph.WaitForAssertion(() => Assert.Contains(api.Requests, request => request.Start == Warehouse));
+        await Offer(graph);
+        graph.WaitForAssertion(() => Assert.Equal("The visible area is loaded. Zoom out or pan to see more.", Status(graph)));
+        var requests = api.Requests.Count;
+
+        graph.Find($"button[data-graph-follow='{WorkspaceLinks.GraphNodeId(Warehouse)}']").Click();
+        graph.WaitForAssertion(() => Assert.Contains(Warehouse.SourceId, graph.Find("h1").TextContent));
+        Assert.Equal("Filling in the graph…", Status(graph));
+        await Offer(graph);
+        graph.WaitForAssertion(() => Assert.Equal("The visible area is loaded. Zoom out or pan to see more.", Status(graph)));
+
+        graph.Find($"button[data-graph-follow='{WorkspaceLinks.GraphNodeId(Ecommerce)}']").Click();
+        graph.WaitForAssertion(() => Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent));
+        Assert.Equal("Filling in the graph…", Status(graph));
+        Button(graph, "Back").Click();
+        graph.WaitForAssertion(() => Assert.Contains(Warehouse.SourceId, graph.Find("h1").TextContent));
+        Assert.Equal("The visible area is loaded. Zoom out or pan to see more.", Status(graph));
+        Assert.Equal(requests, api.Requests.Count);
+    }
+
+    private static readonly PublishedKey Carrier = new("fixture/carrier", "node", "https://example.test/carrier#Parcel");
+
+    private static TraversalResult Chain(PublishedKey start, params (PublishedKey From, PublishedKey To)[] links) =>
+        new("snapshot", [.. links.Select(link => new TraversalPath([new TraversalStep(
+                new PublishedKey(link.From.SourceId, "assertion", $"https://example.test/edges/{link.From.SourceId}-{link.To.SourceId}"),
+                null, link.From, link.To, "Handoff", link.From == start ? "outgoing" : "incoming", "published",
+                Origin(link.From))]))],
+            [], false,
+            [.. links.SelectMany(link => new[] { link.From, link.To }).Prepend(start).Distinct()
+                .Select(key => new TraversalEntity(key, key.SourceId, Origin(key), true, ContributionPage.Empty))], null);
+
+    private static Provenance Origin(PublishedKey key) => new(key, "commit", "snapshot", null, []);
+
     private static string Status(IRenderedComponent<GraphExplorer> graph) => graph.Find("[data-graph-expansion]").TextContent;
 
     private static async Task Offer(IRenderedComponent<GraphExplorer> graph, params PublishedKey[] inside)
