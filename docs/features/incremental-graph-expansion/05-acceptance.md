@@ -1,0 +1,87 @@
+---
+feature: 277
+slug: incremental-graph-expansion
+phase: user
+sources: [01-vision.md, 02-behaviours.md, 03-architecture.md]
+---
+
+# Incremental graph expansion acceptance
+
+[User phase #283](https://github.com/jamiemitchellconsultants/division-ontology/issues/283) · [Runbook](05-runbook.md) · [User guide](05-user-guide.md)
+
+Run the walkthroughs first on the disposable Mac Docker build and then on the home lab at `https://division.tqaentry.com`. Use the retained Order Fulfilment fixture for the reader walkthroughs and the seed 17 large graph for area, cap and responsiveness checks. The regression runner drives repeatable browser steps and records failures in `run.json`. Record the operator and date for each environment and reviewer for steps requiring human judgement.
+
+## Behaviour walkthroughs and executable checks
+
+1. **B1, B2, B3 — Open and wait.** Search for **Order processing** and choose its graph link. Expect that entity in focus with its direct neighbours while the status says **Filling in the graph…**. Leave the controls alone. Expect more hops to arrive, nearest first, followed by a stop reason. Repeat from the entity page. Change between **Incoming**, **Outgoing**, and **Both** and confirm the added hops respect the selected direction. **Executable checks** use browser E1 and the existing navigation cases, plus `GraphExplorerExpansionTests` and `GraphExpansionSchedulerTests` for first-page order, direction and status transitions.
+2. **B4 — Keep your place.** Observe a first-page node while more nodes arrive. Expect the node and viewport to hold their positions and new nodes to appear beside connected nodes. **Executable checks** use browser E4 and the large-fixture comparison of recorded coordinates.
+3. **B18 — Stop when covered.** On the large fixture, wait at the initial narrow view. Expect **The visible area is loaded** and every loaded node inside the three-by-three expansion area to be expanded, busy, or failed. On the small graph, expect the reachable stop when no further node is available. **Executable checks** use E1, the Covered sample in `--measure`, and the scheduler's reachability and coverage cases.
+4. **B6 — Zoom out.** After a covered stop, zoom out until a previously unexpanded node is inside the expansion area. Expect additional requests and another stop. **Executable check** E6 records the new requests and verifies the exposed node is requested once.
+5. **B7 — Pan and pause.** Drag toward the graph edge, keep dragging, then release and wait. Expect expansion to resume after settling and request the newly exposed node once. **Executable check** E7 records request timing and counts.
+6. **B8 — Revisit.** Zoom in and pan back to previously covered territory. Expect the loaded nodes to remain in place and no repeat requests. **Executable checks** E8 and E19 compare requests and view state.
+7. **B9 — Page a busy node.** Open Ecommerce Order with the fixture's temporary busy-node relationships. Expect a **more to load** badge and no automatic continuation. Activate the badge. Expect the next page for that node with focus and viewport preserved. **Executable check** E9 watches the initial and continuation requests.
+8. **B10 — Reach the cap.** Pan and zoom on the large graph until the cap status appears. Expect further movement to start no new requests. Inspect or follow a loaded node, then change direction or reload and expect a fresh view. **Executable checks** use the CapReached sample and the scheduler cap and in-flight page tests.
+9. **B11 — Read wide labels.** On the standard fixture, zoom out until small labels disappear, then zoom in until they return. Expect a node to remain selectable at the low zoom and the focus connections to remain readable in the neighbour list. Repeat at display scale 2. **Executable check** E11 compares rendered label pixels and checks canvas selection and keyboard neighbour inspection.
+10. **B12 — Retry or reload.** With a controlled temporary failure on an expansion request, expect the loaded graph to stay and **Retry** to resume. With a changed snapshot or stale continuation, expect the out-of-date message and **Reload** to open the same focus afresh. **Executable checks** use E12 for an automatic-hop retry, the original explorer’s B10 for a live stale cursor, and `GraphExplorerExpansionTests` for snapshot changes.
+11. **B19 — Follow and return.** Follow three nodes. Expect each to become the focus and expansion to continue around it. Use **Back** three times. Expect focus, viewport and selection to restore without a new traversal. Follow again and change direction, then use **Back**. Expect the earlier direction and focus to reload and the workspace to explain it. **Executable check** E19 waits for each followed view to settle before counting Back requests.
+12. **B14 — Inspect in place.** Select a drawn node and then a relationship. Expect the correct details, the same focus and viewport, and the same loaded graph. **Executable checks** E14 and the component edge-selection test cover the two selections.
+13. **B15 — Compare false clicks.** Run the four frozen Order Fulfilment tasks and compare with `false-click-baseline.json` from pre-feature revision `27146782b6aa63c2291f06ce26bff597e6490c26`. Expect every target to be reached. Record follows and Back presses above the shortest path and the difference from the baseline for each task. **Executable check** `--false-clicks` verifies the task and snapshot digests, target and counts.
+14. **B16 — Find by eye.** Have a business reader and a technical reader each start at the search result in their selected task and find a target two or three hops away by label and source. Zoom to it and open its details. Expect the right source and entity without following intermediate nodes. **Executable check** the wide-view task runner pans and zooms to each target, opens details and records the destination and navigation counts. Record the human readers separately.
+15. **B17 — Use the keyboard.** Open **Neighbour list** with Tab and Enter. Expect only the focus's direct connections. Use the keyboard to inspect one, follow it and return with **Back**. **Executable check** E17 drives the keyboard route.
+
+## Quality checks
+
+| ID | Walkthrough or executable check | Evidence |
+| --- | --- | --- |
+| Q1 | Open the graph from the **Order processing** search result. Record first draw and expansion stop from the navigation mark. Record the large-fixture entry samples separately. Report elapsed times and node counts to #289. | Search-entry timings and `expansion-report.json`. |
+| Q2 | Pan and zoom during expansion on the large graph. The longest input-to-drawn-frame gap must be 500 ms or less. | CapReached gesture count and longest gap. |
+| Q9 | Inspect the Covered stop. Expect zero unexpanded loaded nodes in the area. Report occupied cells out of nine. | Covered sample. |
+| Q10 | Watch the cap crossing and let in-flight pages finish. Expect the full responses already in flight, followed by zero further automatic requests. Record final count and browser heap. | CapReached sample and scheduler's controlled cap case. |
+| Q5 | Compare the four fixed tasks and their digests. Expect business and technical tasks with both two- and three-hop targets and every target reached. | `false-clicks-wide.json` and the committed baseline. |
+| Q6 | Compare first-page positions before and after expansion. Expect identical model positions. | E4 and Covered sample. |
+| Q7 | With the screen reader active, open the explorer, tab through its controls and listen to the filling, cap, retry and reload states. Expect the messages to be announced and the keyboard actions to work. | Screen reader and browser versions, announcement notes, and E17 keyboard result. |
+| Q8 | Sign in as the fixture reader, open available connections, and check that unavailable endpoints are omitted. Leave the explorer and reopen it. Expect a fresh first-page read. | Browser navigation and permission results, the E1 request flags, and the reopen observation. |
+
+## Results
+
+Codex ran the scripted browser walkthroughs and automated checks on the Mac on 2 December 2026. The full local browser regression passed all 62 checks. The home lab was deployed and verified healthy on the same date. Human walkthroughs, executable-test approval, and deployed browser results are pending.
+
+| Environment | Revision | Standard fixture | Reference large fixture |
+| --- | --- | --- | --- |
+| Mac Docker demo | `53bb1eac1ba3d2b6c91554d41221fcda43ac220c` | `5ba1cdfd4dbd15574d6f5d20df31a47d0f52a4cd206bf12ffca9727bc035113d` | Seed 17, `135dedd8b3d2a924d17aeeb2f502a6ef9ae006cb2a5420d1dab9ba6bc6b3a6b9` |
+| Windows home lab | `53bb1eac1ba3d2b6c91554d41221fcda43ac220c` | Same digest, deployed and active | Same digest, staged for indexing |
+
+### Local browser checks
+
+| Behaviour | Automated local walkthrough and executable check |
+| --- | --- |
+| B1, B2, B3 | E1 displayed the first page, sent two background one-hop requests and reported Covered. The status exposed a polite live region. |
+| B4 | E4 confirmed first-page node positions were unchanged. |
+| B6, B7, B8 | E6 and E7 requested newly exposed nodes once. E8 kept all 103 positions and did not repeat requests when revisiting. |
+| B9 | E9 made one continuation request on badge activation with the original focus and viewport. |
+| B10, B18 | The large-fixture samples reached Covered and CapReached. See the measurements below. |
+| B11 | E11 at 1× and 2× display scale found zero label pixels at zoom 0.41, labels returned at 0.60, and a node remained selectable at zoom 0.08. |
+| B12 | E12 retried a failed automatic hop and preserved drawn positions. The existing B10 stale-cursor case kept the first page and reloaded at the same focus. |
+| B14, B17 | E14 preserved focus, footprint and request count on selection. E17 followed and returned with the keyboard. |
+| B15, B16 | After moving its pan gesture to the canvas background, the runner reached all four frozen targets with zero follows and zero Back actions. All four excess-count differences were zero. Business and technical readers still need to perform the visual walkthrough. |
+| B19 | E19 twice observed zero requests on three Back actions and a reload notice when returning after a direction change. |
+
+### Local measurements
+
+| Sample | First view | Expansion stop | Nodes at stop |
+| --- | ---: | ---: | ---: |
+| Q1, chose **Order processing** in the Order Fulfilment search results, focused run | 159 ms | 244 ms | 4 |
+| Q1, chose the same search result, full browser run | 152 ms | 247 ms | 4 |
+| Q9 and Q6, seed 17 direct entry at 900 × 700 | 525 ms | 2,395 ms | 345 |
+| Q2 and Q10, seed 17 direct entry at 1,440 × 1,000 with pan and zoom | 432 ms | 43,574 ms | 1,509 |
+
+The cap sample recorded 27 gestures, 26 during expansion. The longest input-to-frame gap was 263.5 ms, within the 500 ms limit. The browser heap was 67 MiB. No automatic requests started after the cap. The polling sample first observed the crossing at 1,509 nodes with zero requests still in flight. The controlled scheduler test exercises keeping full in-flight pages.
+
+The Covered sample occupied nine of nine cells with zero unexpanded nodes in the area and five unchanged first-page positions. The large measurements used the earlier Mac demo with the exact fixture already indexed and the web image rebuilt from the pinned revision. [Timing evidence posted to #289](https://github.com/jamiemitchellconsultants/division-ontology/issues/289#issuecomment-7355873485)
+
+Q5 uses the baseline fixed to the same snapshot and task digest. Q7's automated live-region and keyboard checks ran locally. A screen reader announcement walkthrough is pending. Q8's local reader permission and unavailable-endpoint checks ran. The fixtures' four source checkouts and seven Turtle hashes were unchanged.
+
+### Repository tests
+
+- `npm test` passed 388 tests with loopback available.
+- The PostgreSQL-backed .NET run with a two-minute inactivity limit completed 640 tests before the timeout. Two older wide paging cases were active at that point. The first full run completed 668 of 669 tests. I interrupted it while its final impact test was still active, and that test failed during host disposal. A full rerun with per-test output is in progress. An isolated scheduler run passed all 21 tests after an intermittent ordering assertion in a broader run.
