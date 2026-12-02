@@ -51,7 +51,13 @@ function listen(page) {
 
 export async function measure({ page, origin, snapshot, revision, seed, stage, pass, result, evidence, errors }) {
   const url = origin + '/graph/' + encode(start) + '?direction=outgoing';
-  const config = await (await page.request.get(origin + '/appsettings.json')).json();
+  stage('read expansion configuration through the browser origin');
+  const config = await page.evaluate(async () => {
+    const response = await fetch('/appsettings.json');
+    if (!response.ok) throw new Error('The workspace settings could not be loaded');
+    return response.json();
+  });
+  stage('start Chromium heap measurements');
   const cap = config.GraphExpansion?.LoadedNodeCap ?? 1500;
   const concurrency = config.GraphExpansion?.Concurrency ?? 4;
   const cdp = await page.context().newCDPSession(page);

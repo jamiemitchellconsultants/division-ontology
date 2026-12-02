@@ -44,12 +44,12 @@ Run the walkthroughs first on the disposable Mac Docker build and then on the ho
 
 ## Results
 
-Codex ran the scripted browser walkthroughs and automated checks on the Mac on 2 December 2026. The full local browser regression passed all 62 checks. The home lab was deployed and verified healthy on the same date. Human walkthroughs, executable-test approval, and deployed browser results are pending.
+Codex ran the scripted browser walkthroughs and automated checks on the Mac on 2 December 2026. The full local browser regression passed all 62 checks. The home lab was deployed and verified healthy on the same date. Jamie ran the deployed browser regression on 2 December 2026. All 63 checks passed. The deployed responsiveness check Q2 failed at 702 ms against the 500 ms limit. Human walkthroughs and executable-test approval are pending.
 
 | Environment | Revision | Standard fixture | Reference large fixture |
 | --- | --- | --- | --- |
 | Mac Docker demo | `53bb1eac1ba3d2b6c91554d41221fcda43ac220c` | `5ba1cdfd4dbd15574d6f5d20df31a47d0f52a4cd206bf12ffca9727bc035113d` | Seed 17, `135dedd8b3d2a924d17aeeb2f502a6ef9ae006cb2a5420d1dab9ba6bc6b3a6b9` |
-| Windows home lab | `53bb1eac1ba3d2b6c91554d41221fcda43ac220c` | Same digest, deployed and active | Same digest, staged for indexing |
+| Windows home lab | `53bb1eac1ba3d2b6c91554d41221fcda43ac220c` | Same digest, deployed and active | Same digest, indexed and available for acceptance |
 
 ### Local browser checks
 
@@ -79,9 +79,27 @@ The cap sample recorded 27 gestures, 26 during expansion. The longest input-to-f
 
 The Covered sample occupied nine of nine cells with zero unexpanded nodes in the area and five unchanged first-page positions. The large measurements used the earlier Mac demo with the exact fixture already indexed and the web image rebuilt from the pinned revision. [Timing evidence posted to #289](https://github.com/jamiemitchellconsultants/division-ontology/issues/289#issuecomment-7355873485)
 
+With the settings check routed through the browser, a second Mac run drew the Covered sample in 388 ms and stopped in 1,968 ms at 353 nodes. Its cap sample drew in 392 ms and stopped in 27,675 ms at 1,513 nodes with a 255.8 ms longest frame gap and no subsequent traversal requests.
+
 Q5 uses the baseline fixed to the same snapshot and task digest. Q7's automated live-region and keyboard checks ran locally. A screen reader announcement walkthrough is pending. Q8's local reader permission and unavailable-endpoint checks ran. The fixtures' four source checkouts and seven Turtle hashes were unchanged.
+
+### Deployed browser checks
+
+The standard run passed E11 at 1× and 2× display scale, E12 retry, E19 Back with zero requests, and all the original explorer regressions. It removed all 111 test records and verified the standard fixture and source hashes afterwards. The unthrottled Q1 search sample drew in 204 ms and stopped in 326 ms with four nodes.
+
+The first false-click comparison stopped because Windows changed the frozen task bytes to CRLF. The harness now preserves the committed LF bytes. The first large-fixture run verified its live snapshot and revision, then failed to reach the settings through system DNS. The harness now fetches settings through the same browser origin as the pinned ingress. The rerun reached all four frozen targets with zero follows and zero Back actions. All excess-count differences from the baseline were zero. The standard snapshot was restored after each large-fixture run.
+
+### Deployed measurements
+
+| Sample | First view | Expansion stop | Nodes at stop |
+| --- | ---: | ---: | ---: |
+| Q1, chose **Order processing** in the Order Fulfilment search results | 204 ms | 326 ms | 4 |
+| Q9 and Q6, seed 17 direct entry at 900 × 700 | 668 ms | 4,093 ms | 345 |
+| Q2 and Q10, seed 17 direct entry at 1,440 × 1,000 with pan and zoom | 648 ms | 150,208 ms | 1,597 |
+
+Q2 failed. The longest input-to-frame gap was 702 ms over 42 gestures, 40 during expansion. The Covered sample occupied nine of nine cells, had zero unexpanded nodes in the area and kept all five first-page positions. The cap sample reported 43.6 MiB of browser heap and no subsequent automatic requests. Polling first observed the crossing at 1,597 nodes with zero requests still in flight. The evidence records end-to-end browser responsiveness. Traversal, layout and rendering contributions to the delay are unmeasured. [Deployed timing evidence on #289](https://github.com/jamiemitchellconsultants/division-ontology/issues/289#issuecomment-7356251217)
 
 ### Repository tests
 
 - `npm test` passed 388 tests with loopback available.
-- The PostgreSQL-backed .NET run with a two-minute inactivity limit completed 640 tests before the timeout. Two older wide paging cases were active at that point. The first full run completed 668 of 669 tests. I interrupted it while its final impact test was still active, and that test failed during host disposal. A full rerun with per-test output is in progress. An isolated scheduler run passed all 21 tests after an intermittent ordering assertion in a broader run.
+- The PostgreSQL-backed .NET run with a two-minute inactivity limit completed 640 tests before the timeout. Two older wide paging cases were active at that point. The first full run completed 668 of 669 tests. Codex interrupted it while its final impact test was still active, and that test failed during host disposal. The uninterrupted full rerun with disposable PostgreSQL passed all 669 tests with zero skipped, including both wide paging cases. An isolated scheduler run passed all 21 tests after an intermittent ordering assertion in a broader run. [Scheduler test follow-up #303](https://github.com/jamiemitchellconsultants/division-ontology/issues/303)
