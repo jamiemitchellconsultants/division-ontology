@@ -186,7 +186,7 @@ const outside = ({ area, nodes }) => nodes
   .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))[0];
 
 const inside = ({ area }, node) => node.x >= area.x1 && node.x <= area.x2 && node.y >= area.y1 && node.y <= area.y2;
-const requestedCount = (log, identifier) => log.filter(entry => entry.start === identifier).length;
+const requestedCount = (log, label) => log.filter(entry => entry.start === label.split('\n')[0]).length;
 
 async function canvasCentre(page) {
   const box = await page.locator('[data-graph-diagram]').boundingBox();
@@ -200,7 +200,7 @@ export async function e6({ origin, snapshot, login, stage, pass }) {
   const target = outside(await state(page));
   assert.ok(target, 'The synthetic tree must leave an unexpanded node outside the area');
   const before = log.length;
-  stage('E6 zoom out until the area admits ' + target.label);
+  stage('E6 zoom out until the area admits ' + target.label.split('\n')[0]);
   const { x, y } = await canvasCentre(page);
   await page.mouse.move(x, y);
   for (let step = 0; step < 30 && !inside(await state(page), target); step++) await page.mouse.wheel(0, 200);
