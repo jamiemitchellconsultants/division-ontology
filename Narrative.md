@@ -115,6 +115,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [105](#entry-docs-feature-rearrange-and-save-graph-layout-behaviours-307) | 2026-12-03 | docs(feature): rearrange and save graph layout behaviours (#307) | product | - An arrangement holds every entity drawn at save time, plus the viewport and direction. Entities are referenced by published identity, never copied, and never matched by label. |
 | [106](#entry-docs-feature-rearrange-and-save-graph-layout-architecture-308) | 2026-12-03 | docs(feature): rearrange and save graph layout architecture (#308) | product | - [ADR 0049](docs/adr/0049-keep-graph-arrangements-in-the-workspace-journal.md): arrangements are workspace journal events with rebuildable projections, so they come back after a rebuild (the user's choice). |
 | [107](#entry-docs-feature-amend-graph-layout-behaviours-for-architect-pushback-307) | 2026-12-03 | docs(feature): amend graph layout behaviours for architect pushback (#307) | product | - The notice appears only when the arrangement's own entities change: a saved entity is no longer available, or a relationship a saved entity has in the arrangement's direction is added or removed, including a link to a newly published… |
+| [108](#entry-docs-feature-amend-graph-layout-architecture-for-b30-and-q9-308) | 2026-12-03 | docs(feature): amend graph layout architecture for B30 and Q9 (#308) | product | - The relationship fingerprint covers every relationship a held entity has in the arrangement's direction, published or contributed, under the default unavailable-endpoint rule. |
 
 ---
 
@@ -2950,5 +2951,35 @@ The architecture (ADR 0050) narrowed when "the graph has changed" appears, after
 ---
 
 AI-Fingerprint: sha256:b0f1a19a0604
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-docs-feature-amend-graph-layout-architecture-for-b30-and-q9-308"></a>
+
+## Entry 108 — 2026-12-03 — docs(feature): amend graph layout architecture for B30 and Q9 (#308)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+B30 shows the change notice when a saved entity is gone or a relationship a saved entity has in the arrangement's direction is added or removed, including links to newly published neighbours. ADR 0050 fingerprinted only relationships between saved entities. Q9 defines a saved viewport as the centre point and zoom, which ADR 0049 and the architecture didn't say. ADR 0050 also claimed it could leave missing entities out of a saved hash, which a single hash can't do.
+
+## Decision
+
+- The relationship fingerprint covers every relationship a held entity has in the arrangement's direction, published or contributed, under the default unavailable-endpoint rule. It's compared on the last open page only when every held entity is still available. Otherwise the change is reported without comparing.
+- A saved viewport is the graph point at the centre and the zoom, restored the same way at any window size, normal or maximised.
+- Rejected: keeping the fingerprint to relationships between held entities, because it misses new neighbours that Outcome 4 requires the notice to report.
+
+## Consequences
+
+- Saving and the last open page run one aggregate over every held entity's relationships. A hub can add thousands. The acceptance harness times both on the large fixture, and the developer may store a fingerprint per entity if either is slow.
+- Hub-centred arrangements may show the change notice often, which is accepted.
+- The plan can now be written against B30 and Q9.
+
+---
+
+AI-Fingerprint: sha256:c1750a32170b
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
