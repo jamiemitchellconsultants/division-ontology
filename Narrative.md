@@ -102,6 +102,8 @@ This document records what was asked, what was decided, why, and what followed.
 | [92](#entry-architect-structure-incremental-graph-expansion) | 2026-12-01 | [Architect] Structure: incremental graph expansion | product | - [ADR 0045](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/incremental-graph-expansion/architect/docs/adr/0045-drive-wide-expansion-from-the-browser-with-one-hop-traversal.md): the browser owns the expansion… |
 | [93](#entry-plan-incremental-graph-expansion-277) | 2026-12-01 | Plan incremental graph expansion (#277) | product | Build progressive opening first, followed by viewport-driven expansion, fly navigation, acceptance measurements and label visibility. Use generation and draw-revision acknowledgements to prevent stale geometry from declaring coverage. |
 | [94](#entry-build-incremental-graph-expansion-277) | 2026-12-02 | Build incremental graph expansion (#277) | product | - Scale the threshold by the device pixel ratio, so labels hide at the same zoom (0.5 and below) on standard and high-density screens. The plan's value of 8 still applies at a pixel ratio of 1. |
+| [95](#entry-say-the-graph-is-filling-until-a-followed-view-reports-297) | 2026-12-02 | Say the graph is filling until a followed view reports (#297) | product | - Treat a Covered stop as provisional after a Follow: say "Filling in the graph…" until the diagram reports the view it flew to. - Guarantee that report by having every fly arm the settle timer and force one report. |
+| [96](#entry-fix-let-the-graph-diagram-grow-with-the-window-height) | 2026-12-03 | fix: let the graph diagram grow with the window height | product | - Grow the diagram with the window and keep the stacked layout. - Rejected: moving Details into a column beside the diagram on wide windows. It would keep graph and details on screen together, but it is a larger layout change. |
 
 ---
 
@@ -2569,3 +2571,64 @@ Browser case E11 also showed that a node could not be clicked when zoomed far ou
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
 AI-Fingerprint: sha256:2852b87bd952
+
+---
+
+<a id="entry-say-the-graph-is-filling-until-a-followed-view-reports-297"></a>
+
+## Entry 95 — 2026-12-02 — Say the graph is filling until a followed view reports (#297)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The status region is the reader's only signal that expansion is still running (B18), and the browser suite's waits rely on it. Right after a Follow, the scheduler's last Covered stop still described the previous view. So for about 650 ms the explorer said the visible area was loaded while the new view had not been checked yet. That made E19 fail intermittently, as if B19's Back were fetching.
+
+## Decision
+
+- Treat a Covered stop as provisional after a Follow: say "Filling in the graph…" until the diagram reports the view it flew to.
+- Guarantee that report by having every fly arm the settle timer and force one report.
+- Keep the scheduler unchanged: the stop still comes from the last report, and the explorer decides what to say about a view it knows is changing.
+- Retrying or quarantining E19 was rejected, because it would also hide a real B19 regression.
+
+## Consequences
+
+- The status line is accurate across a Follow, and tests that wait for a stop message after a Follow now wait for the real one.
+- One extra candidate report is sent after each fly, even when nothing changed. This is cheap and idempotent in the scheduler.
+- Still undecided: a Follow's expansion can continue after a quick Back, depending on whether the settle fired before Back. Those reads belong to the Follow, so B19's "nothing is fetched" on Back holds. Whether Back should cancel a Follow's pending expansion is a question for the analyst.
+
+---
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+AI-Fingerprint: sha256:5975542baec7
+
+---
+
+<a id="entry-fix-let-the-graph-diagram-grow-with-the-window-height"></a>
+
+## Entry 96 — 2026-12-03 — fix: let the graph diagram grow with the window height
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+#304 was observed during the #277 deployed walkthrough. On a taller window the diagram stopped at 38rem, so extra vertical space went unused. The page has no inner scroll area: the diagram, Neighbours and Details are stacked and the page scrolls.
+
+## Decision
+
+- Grow the diagram with the window and keep the stacked layout.
+- Rejected: moving Details into a column beside the diagram on wide windows. It would keep graph and details on screen together, but it is a larger layout change.
+- Report expansion candidates on resize, because the expansion area is derived from the diagram's extent.
+
+## Consequences
+
+- Tall windows show more of the graph, and automatic expansion loads more nodes before it stops. The 1,500-node cap still bounds it.
+- At 1,440 × 1,000, the size used for Q2 measurements, the diagram grows from 550 px to 584 px.
+- On tall windows Details sits further down the page. A side-by-side layout remains open if that becomes a problem.
+
+---
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+AI-Fingerprint: sha256:8f9976e6389f

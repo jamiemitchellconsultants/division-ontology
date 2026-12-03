@@ -9,7 +9,7 @@ param(
     [string] $Reader = 'readknowledgegraph',
     [string] $Manager = 'manageknowledgegraph',
     [string] $Operator = [Environment]::UserName,
-    [ValidatePattern('^(B([1-9]|1[0-5])|E(1|4|6|7|8|9|11|14|17|19))$')] [string[]] $Behaviour,
+    [ValidatePattern('^(B([1-9]|1[0-5])|E(1|4|6|7|8|9|11|12|14|17|19))$')] [string[]] $Behaviour,
     [switch] $AllowFixtureWrites,
     [switch] $UseSystemDns
 )
@@ -33,7 +33,7 @@ if ($Fixture.manifestId -cne $Snapshot) {
     throw 'FAIL | retained fixture | expected: the requested snapshot | actual: fixture-state.json differs'
 }
 
-$NeedsManager = -not $Behaviour -or @($Behaviour | Where-Object { $_ -notin @('B1', 'B2', 'B6', 'B9', 'E1', 'E4', 'E6', 'E7', 'E8', 'E11', 'E14', 'E17', 'E19') }).Count -gt 0
+$NeedsManager = -not $Behaviour -or @($Behaviour | Where-Object { $_ -notin @('B1', 'B2', 'B6', 'B9', 'E1', 'E4', 'E6', 'E7', 'E8', 'E11', 'E12', 'E14', 'E17', 'E19') }).Count -gt 0
 if ($NeedsManager -and -not $AllowFixtureWrites) {
     throw 'FAIL | write approval | expected: -AllowFixtureWrites for cases with temporary records | actual: missing'
 }
