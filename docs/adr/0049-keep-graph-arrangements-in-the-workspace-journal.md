@@ -16,7 +16,7 @@ A saved arrangement must survive restarts, deployments and new published snapsho
 
 Arrangement changes are journal events, committed in the same transaction as their projections:
 
-- `arrangementSaved` carries the whole arrangement: id, version, name, scope (personal or shared), owner, focus key, direction, viewport, the held positions keyed by published identity, the active snapshot id at save, and the relationship fingerprint (ADR 0050).
+- `arrangementSaved` carries the whole arrangement: id, version, name, scope (personal or shared), owner, focus key, direction, viewport (the graph point at the centre of the view and the zoom, so it can be restored at any window size), the held positions keyed by published identity, the active snapshot id at save, and the relationship fingerprint (ADR 0050).
 - `arrangementDeleted` carries the id and version.
 - `arrangementDefaultMarked` and `arrangementDefaultCleared` carry the focus key and the arrangement id.
 
