@@ -130,9 +130,14 @@ export async function runFalseClicks({ page, origin, snapshot, revision, tasksBy
             await page.mouse.move(centre.x, centre.y);
             await page.mouse.wheel(0, 300);
           } else {
-            await page.mouse.move(centre.x, centre.y);
+            // A drag that starts on a node does not pan the canvas.
+            const from = {
+              x: dx > 0 ? box.x + 20 : box.x + box.width - 20,
+              y: dy > 0 ? box.y + 20 : box.y + box.height - 20
+            };
+            await page.mouse.move(from.x, from.y);
             await page.mouse.down();
-            await page.mouse.move(centre.x + dx, centre.y + dy, { steps: 8 });
+            await page.mouse.move(from.x + dx, from.y + dy, { steps: 8 });
             await page.mouse.up();
           }
           await pause(150);

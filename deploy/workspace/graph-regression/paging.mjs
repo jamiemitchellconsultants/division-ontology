@@ -197,8 +197,9 @@ export async function b9({ origin, snapshot, login, stage, pass }) {
   const elsewhere = gaps.length - relevant.length;
   assert.ok(relevant.length > 0 && elsewhere > 0);
   await coverage.waitFor();
-  const summary = page.locator('summary').filter({ hasText: /^Coverage gaps \(/ });
-  assert.equal(await summary.innerText(), 'Coverage gaps (' + relevant.length + ')');
+  const expectedSummary = new RegExp('^Coverage gaps \\(' + relevant.length + '\\)$');
+  const summary = page.locator('summary').filter({ hasText: expectedSummary });
+  await summary.waitFor();
   await summary.click();
   const listed = summary.locator('..').locator('li');
   await listed.first().waitFor();
@@ -240,7 +241,8 @@ export async function b9({ origin, snapshot, login, stage, pass }) {
     partial.paths.length + ' rows remained, incomplete-results message appeared and Load more was absent');
 
   stage('B9.3c compare live default with a browser-only unavailable endpoint fixture');
-  const defaults = await open(order, 'Order');
+  const orderProcessing = { sourceId: 'fixture/ecommerce', kind: 'node', identifier: 'https://example.test/ecommerce/graph#component' };
+  const defaults = await open(orderProcessing, 'Order processing');
   const available = defaults.body.paths.flatMap(path => path.steps);
   assert.ok(available.length > 0);
   assert.ok(available.every(step => step.endpointUnavailable !== true));
@@ -250,10 +252,13 @@ export async function b9({ origin, snapshot, login, stage, pass }) {
   await page.route(routePattern, async route => {
     try {
       const query = route.request().postDataJSON();
-      if (query.includeUnavailable !== true) { await route.abort(); return; }
+      if (query.includeUnavailable !== true) {
+        // Automatic hops must reach the live API while the comparison is installed.
+        return await route.continue();
+      }
       await route.fulfill({ status: 200, json: { ...defaults.body, paths: [{ steps: [sample] }, ...defaults.body.paths] } });
     } catch { await route.abort().catch(() => {}); }
-  }, { times: 1 });
+  });
   const comparison = await page.evaluate(async body => {
     const response = await fetch('/api/traverse', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
