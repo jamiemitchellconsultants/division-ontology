@@ -248,8 +248,12 @@ public sealed class GraphQueries(Db db)
                 new TraversalResume(refs, pendingEncoded, encodedCurrent)), maxCursorChars);
         }
 
+        // A restored path must be a walk the forward traversal could have queued: each step touches the node
+        // reached so far in the requested direction, reaches an unvisited node, stays in scope, and the path is
+        // still shorter than maxDepth. Anything else is not a continuation the caller could have requested.
         async Task<WalkNode> RebuildAsync(IReadOnlyList<int> path, IReadOnlyList<string> refs)
         {
+            if (path.Count >= request.MaxDepth) throw InvalidResume();
             var steps = new List<TraversalStep>();
             var references = new List<string>();
             var visited = new HashSet<string>(StringComparer.Ordinal) { request.Start.StorageKey };
@@ -276,14 +280,20 @@ public sealed class GraphQueries(Db db)
                     var from = await ResolveAsync(relationship.From) ?? throw InvalidResume();
                     var to = await ResolveAsync(relationship.To) ?? throw InvalidResume();
                     var unavailable = !from.Available || !to.Available;
+                    if (unavailable && !request.IncludeUnavailable) throw InvalidResume();
                     step = new TraversalStep(null, runtime.Id, relationship.From, relationship.To,
                         relationship.Label, DirectionOf(relationship.From, at), "runtime", null, unavailable,
                         !from.Available ? from.Provenance.SnapshotId : !to.Available ? to.Provenance.SnapshotId : null,
                         Contribution: runtime, FromEndpoint: from, ToEndpoint: to);
                 }
+                var outgoing = step.From.StorageKey == at;
+                var incoming = step.To.StorageKey == at;
+                if (request.Direction == "outgoing" ? !outgoing : request.Direction == "incoming" ? !incoming : !outgoing && !incoming)
+                    throw InvalidResume();
+                var next = outgoing ? step.To.StorageKey : step.From.StorageKey;
+                if (!visited.Add(next)) throw InvalidResume();
                 steps.Add(step);
-                at = step.From.StorageKey == at ? step.To.StorageKey : step.From.StorageKey;
-                visited.Add(at);
+                at = next;
             }
             return new WalkNode(at, steps, references, visited);
         }
