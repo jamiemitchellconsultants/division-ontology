@@ -46,14 +46,19 @@ Run the walkthroughs first on the disposable Mac Docker build and then on the ho
 
 Codex ran the scripted browser walkthroughs and automated checks on the Mac on 2 December 2026. The full local browser regression passed all 62 checks. The home lab was deployed and verified healthy on the same date. Jamie ran the deployed browser regression on 2 December 2026. All 63 checks passed. The deployed responsiveness check Q2 failed at 702 ms against the 500 ms limit. On 2 December 2026, Jamie deferred the responsiveness investigation and directed the remaining User acceptance to continue. Jamie completed both visual walkthroughs in each environment and approved the executable-test coverage. Jamie deferred the manual VoiceOver check. [User acceptance PR](https://github.com/jamiemitchellconsultants/division-ontology/pull/302)
 
+On 3 December 2026 the home lab was redeployed at `7e3a56a94d88d00aeee39c1f2489f89b036056c0`, which includes the Q2 build amendment from [#282](https://github.com/jamiemitchellconsultants/division-ontology/issues/282). Jamie ran the large-fixture measurement again on ai-mcp-server. Q2 passed with a longest input-to-frame gap of 106 ms. [Build amendment PR](https://github.com/jamiemitchellconsultants/division-ontology/pull/317)
+
 ### Completion decision
 
-On 2 December 2026, Jamie directed the User phase to close with two exceptions. Deployed Q2 failed at 702 ms against the 500 ms limit and the investigation was deferred. The manual VoiceOver listening check was deferred after the automated live-region and keyboard checks passed. The deployed pass checkbox records the unmet criterion. The 500 ms limit remains in force, and Build #282 retains the responsiveness investigation. [User checklist #283](https://github.com/jamiemitchellconsultants/division-ontology/issues/283) · [Build #282](https://github.com/jamiemitchellconsultants/division-ontology/issues/282)
+On 2 December 2026, Jamie directed the User phase to close with two exceptions. Deployed Q2 failed at 702 ms against the 500 ms limit and the investigation was deferred. The manual VoiceOver listening check was deferred after the automated live-region and keyboard checks passed. The deployed pass checkbox records the unmet criterion. The 500 ms limit remains in force, and Build #282 retains the responsiveness investigation.
+
+On 3 December 2026 the Q2 exception was cleared. The deployed rerun at `7e3a56a` measured 106 ms, within the 500 ms limit. The VoiceOver listening walkthrough is the only remaining exception, so the deployed pass checkbox stays unticked until it is done. [User checklist #283](https://github.com/jamiemitchellconsultants/division-ontology/issues/283) · [Build #282](https://github.com/jamiemitchellconsultants/division-ontology/issues/282)
 
 | Environment | Revision | Standard fixture | Reference large fixture |
 | --- | --- | --- | --- |
 | Mac Docker demo | `53bb1eac1ba3d2b6c91554d41221fcda43ac220c` | `5ba1cdfd4dbd15574d6f5d20df31a47d0f52a4cd206bf12ffca9727bc035113d` | Seed 17, `135dedd8b3d2a924d17aeeb2f502a6ef9ae006cb2a5420d1dab9ba6bc6b3a6b9` |
 | Windows home lab | `53bb1eac1ba3d2b6c91554d41221fcda43ac220c` | Same digest, deployed and active | Same digest, indexed and available for acceptance |
+| Windows home lab, Q2 rerun on 3 December | `7e3a56a94d88d00aeee39c1f2489f89b036056c0` | Same digest, restored and active after the run | Same digest, activated for the measurement only |
 
 ### Evidence and runtime pins
 
@@ -64,6 +69,7 @@ The installed application revision is in the table above. The separate browser h
 | Mac standard browser and false-click runs | Local image manifest `sha256:94021b3f0b3ff74bf538c1562777279bc551ac85340054daa251a5dd6d8bdd35` | `/private/tmp/issue-277-acceptance-evidence/evidence` on the Mac |
 | Mac large-fixture runs | Local image indexes `sha256:9a161621d87b7f5b3d7f5ea53df230ccaea78b79d492c90fa2ec65ba4235bff5` and `sha256:e1b3ec24d2a1699a927f5cd80f0ef470945efbee5c0f5810f30c7ea2f035de29` | Same Mac evidence directory |
 | Home lab | Deployed web image `sha256:9226d50108327583fc164e950944d0b4cd3ddef78260af2c20285c322b70a138` | `C:\mcp\division-277-acceptance` on ai-mcp-server |
+| Home lab Q2 rerun, 3 December | Deployed web image `sha256:a18199cbc8745e33650b6fb323b043a6aeaea53b57205ed7f2b37fe99d24d7e9` | `C:\mcp\division-277-acceptance\graph-regression-3b111ac2-584c-4592-9d25-11fe2ee05bed` on ai-mcp-server |
 
 ### Local browser checks
 
@@ -110,8 +116,12 @@ The first false-click comparison stopped because Windows changed the frozen task
 | Q1, chose **Order processing** in the Order Fulfilment search results | 204 ms | 326 ms | 4 |
 | Q9 and Q6, seed 17 direct entry at 900 × 700 | 668 ms | 4,093 ms | 345 |
 | Q2 and Q10, seed 17 direct entry at 1,440 × 1,000 with pan and zoom | 648 ms | 150,208 ms | 1,597 |
+| Q9 and Q6 rerun at `7e3a56a`, 3 December | 765 ms | 2,287 ms | 345 |
+| Q2 and Q10 rerun at `7e3a56a`, 3 December | 663 ms | 11,816 ms | 1,513 |
 
-Q2 failed. The longest input-to-frame gap was 702 ms over 42 gestures, 40 during expansion. The Covered sample occupied nine of nine cells, had zero unexpanded nodes in the area and kept all five first-page positions. The cap sample reported 43.6 MiB of browser heap and no subsequent automatic requests. Polling first observed the crossing at 1,597 nodes with zero requests still in flight. The evidence records end-to-end browser responsiveness. Traversal, layout and rendering contributions to the delay are unmeasured. [Deployed timing evidence on #289](https://github.com/jamiemitchellconsultants/division-ontology/issues/289#issuecomment-7356251217)
+On 2 December, Q2 failed. The longest input-to-frame gap was 702 ms over 42 gestures, 40 during expansion. The Covered sample occupied nine of nine cells, had zero unexpanded nodes in the area and kept all five first-page positions. The cap sample reported 43.6 MiB of browser heap and no subsequent automatic requests. Polling first observed the crossing at 1,597 nodes with zero requests still in flight. The evidence records end-to-end browser responsiveness. Traversal, layout and rendering contributions to the delay are unmeasured. [Deployed timing evidence on #289](https://github.com/jamiemitchellconsultants/division-ontology/issues/289#issuecomment-7356251217)
+
+The 3 December rerun at `7e3a56a` passed Q2. The longest input-to-frame gap was 106 ms over 18 gestures, 13 during expansion. Expansion was about 13 times faster, so there were fewer gestures than on 2 December. The run recorded long animation frames of 100 ms or more: there were two, of 171 ms and 110 ms, both during application start-up and none during expansion. The cap sample reported 29 MiB of browser heap and no subsequent automatic requests. The Covered sample occupied nine of nine cells, and its first-page positions were stable. The run's own preflight confirmed the seed 17 snapshot and the deployed revision, and the standard snapshot was restored afterwards. [Q2 diagnosis and build amendment](https://github.com/jamiemitchellconsultants/division-ontology/pull/317)
 
 ### False-click comparison (B15 and Q5)
 
@@ -133,7 +143,7 @@ Use the reader account in each environment and the standard Order Fulfilment fix
 | B16, technical reader | Start at **Fulfilment processing · fixture/warehouse**. Find **Accounting · fixture/warehouse** three hops away. | Pass, Jamie, 2 December 2026. Found Accounting by eye and opened its details without following an intermediate node. The browser verified the exact entity. | Pass, Jamie, 2 December 2026, using Mac Chromium against the deployed build. Found Accounting by eye and opened its details without following an intermediate node. Jamie also reported that the graph and details scroll area stays fixed in height as the browser window gets taller. [Viewport follow-up #304](https://github.com/jamiemitchellconsultants/division-ontology/issues/304) |
 | B16, business reader | Start at **Order processing · fixture/ecommerce**. Find **Warehouse fulfilment · fixture/ecommerce** three hops away. | Pass, Jamie acting as the business reader, 2 December 2026. Found the target by eye and opened its details without following an intermediate node. | Pass, Jamie acting as the business reader, 2 December 2026, using Mac Chromium against the deployed build. Found the target by eye and opened its details without following an intermediate node. |
 | Q7, screen reader | Record the screen reader and browser versions. Listen for the expansion, cap, retry and reload announcements and confirm the keyboard route. | Browser and keyboard checks passed. A controlled run exposed all four statuses in a polite live region. Jamie deferred VoiceOver listening on 2 December 2026. | Deployed live-region and keyboard checks passed. Jamie could not start VoiceOver on the Mac client and deferred the listening walkthrough on 2 December 2026. |
-| Executable-test review | Review the plain-language executable checks above and record the reviewer’s approval. | Approved by Jamie on 2 December 2026. | Approved by Jamie on 2 December 2026. Deployed Q2 remains failed. |
+| Executable-test review | Review the plain-language executable checks above and record the reviewer’s approval. | Approved by Jamie on 2 December 2026. | Approved by Jamie on 2 December 2026. Deployed Q2 failed on 2 December and passed on the 3 December rerun at `7e3a56a`. |
 
 ### Repository tests
 
