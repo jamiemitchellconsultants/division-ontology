@@ -250,6 +250,123 @@ public sealed class ArrangementStoreTests
     }
 
     [Fact]
+    public async Task Renaming_keeps_the_id_and_the_content_and_takes_the_version_to_2()  // B10
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var created = await store.CreateAsync(scenario.Actor, false, Draft(scenario), None);
+        var before = (await store.GetAsync(scenario.Actor, false, created.Id, None))!;
+        var fingerprint = await FingerprintColumn(scenario, created.Id);
+        var renamed = await store.RenameAsync(scenario.Actor, false, created.Id, 1, "  Release view ", None);
+        Assert.Equal(created.Id, renamed.Id);
+        Assert.Equal(2, renamed.Version);
+        var after = (await store.GetAsync(scenario.Actor, false, created.Id, None))!;
+        Assert.Equal("Release view", after.Name);
+        Assert.Equal(2, after.Version);
+        Assert.Equal(before.Positions, after.Positions);
+        Assert.Equal(before.Viewport, after.Viewport);
+        Assert.Equal(before.Focus, after.Focus);
+        Assert.Equal(before.Direction, after.Direction);
+        Assert.Equal(before.Scope, after.Scope);
+        Assert.Equal(before.Owner, after.Owner);
+        Assert.Equal(fingerprint, await FingerprintColumn(scenario, created.Id));
+        Assert.Equal(2L, await EventCount(scenario, ArrangementStore.Saved));
+        Assert.Equal(renamed.Position, await ScalarAsync<long>(scenario,
+            "SELECT position FROM workspace_journal.events WHERE aggregate_id = $1 AND aggregate_revision = 2", created.Id));
+        var stale = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.RenameAsync(scenario.Actor, false, created.Id, 1, "Stale name", None));
+        Assert.Equal("versionConflict", stale.Code);
+    }
+
+    [Fact]
+    public async Task Renaming_into_a_taken_name_is_refused_but_the_same_name_in_another_case_is_kept()  // B10
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var one = await store.CreateAsync(scenario.Actor, false, Draft(scenario, "One"), None);
+        var two = await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Two"), None);
+        var taken = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.RenameAsync(scenario.Actor, false, two.Id, 1, " ONE ", None));
+        Assert.Equal("arrangementNameTaken", taken.Code);
+        Assert.Equal("Two", (await store.GetAsync(scenario.Actor, false, two.Id, None))!.Name);
+        await store.RenameAsync(scenario.Actor, false, one.Id, 1, "ONE", None);
+        Assert.Equal("ONE", (await store.GetAsync(scenario.Actor, false, one.Id, None))!.Name);
+        var invalid = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.RenameAsync(scenario.Actor, false, two.Id, 1, new string('n', 101), None));
+        Assert.Equal("invalidArrangement", invalid.Code);
+        var notAllowed = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.RenameAsync(Other, true, two.Id, 1, "Mine now", None));
+        Assert.Equal("arrangementNotAllowed", notAllowed.Code);
+        var missing = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.RenameAsync(scenario.Actor, false, Guid.NewGuid(), 1, "Nowhere", None));
+        Assert.Equal("arrangementNotFound", missing.Code);
+        Assert.Equal(3L, await EventCount(scenario, ArrangementStore.Saved));
+    }
+
+    [Fact]
+    public async Task Deleting_hides_the_arrangement_and_frees_its_name()                 // B10
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var created = await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Ordering view"), None);
+        var stale = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.DeleteAsync(scenario.Actor, false, created.Id, 2, None));
+        Assert.Equal("versionConflict", stale.Code);
+        await store.DeleteAsync(scenario.Actor, false, created.Id, 1, None);
+        Assert.Null(await store.GetAsync(scenario.Actor, false, created.Id, None));
+        Assert.Equal(1L, await EventCount(scenario, ArrangementStore.Deleted));
+        Assert.Equal($"{{\"version\": 2, \"arrangementId\": \"{created.Id:D}\"}}", await ScalarAsync<string>(scenario,
+            "SELECT payload::text FROM workspace_journal.events WHERE event_type = 'arrangementDeleted'"));
+        Assert.Equal(2, await ScalarAsync<int>(scenario,
+            "SELECT version FROM workspace_projection.arrangements WHERE arrangement_id = $1 AND deleted", created.Id));
+        var again = await store.CreateAsync(scenario.Actor, false, Draft(scenario, "ordering view"), None);
+        Assert.NotEqual(created.Id, again.Id);
+        var gone = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.DeleteAsync(scenario.Actor, false, created.Id, 2, None));
+        Assert.Equal("arrangementNotFound", gone.Code);
+    }
+
+    [Fact]
+    public async Task Another_reader_cannot_delete_a_personal_arrangement()               // B10
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var created = await store.CreateAsync(scenario.Actor, false, Draft(scenario), None);
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() => store.DeleteAsync(Other, true, created.Id, 1, None));
+        Assert.Equal("arrangementNotAllowed", error.Code);
+        Assert.NotNull(await store.GetAsync(scenario.Actor, false, created.Id, None));
+        Assert.Equal(0L, await EventCount(scenario, ArrangementStore.Deleted));
+        var shared = await store.CreateAsync(scenario.Actor, true, Draft(scenario, scope: "shared"), None);
+        var unmanaged = await Assert.ThrowsAsync<WorkspaceException>(() => store.DeleteAsync(scenario.Actor, false, shared.Id, 1, None));
+        Assert.Equal("arrangementNotAllowed", unmanaged.Code);
+        await store.DeleteAsync(Other, true, shared.Id, 1, None);
+        Assert.Null(await store.GetAsync(Other, true, shared.Id, None));
+    }
+
+    [Fact]
+    public async Task Deleting_or_replacing_an_arrangement_removes_its_default_in_the_same_transaction()  // R12
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var deleted = await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Deleted"), None);
+        var replaced = await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Replaced"), None);
+        await MarkDefaultByHand(scenario, "focus-a", deleted.Id);
+        await MarkDefaultByHand(scenario, "focus-b", replaced.Id);
+        Assert.True((await store.GetAsync(scenario.Actor, false, deleted.Id, None))!.IsDefault);
+
+        store.BeforeCommit = () => throw new InvalidOperationException("interrupted");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.CreateAsync(scenario.Actor, false, Draft(scenario, "Replaced", replace: true), None));
+        Assert.Equal(2L, await DefaultCount(scenario));
+        store.BeforeCommit = null;
+
+        await store.DeleteAsync(scenario.Actor, false, deleted.Id, 1, None);
+        Assert.Equal(1L, await DefaultCount(scenario));
+        await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Replaced", replace: true), None);
+        Assert.Equal(0L, await DefaultCount(scenario));
+    }
+
+    [Fact]
     public async Task The_outgoing_fingerprint_covers_only_relationships_leaving_held_keys()  // ADR 0050
     {
         var (scenario, _) = await OpenAsync();
@@ -311,10 +428,11 @@ public sealed class ArrangementStoreTests
     public async Task The_arrangement_tables_grant_the_workspace_roles_their_privileges()
     {
         await using var scenario = await Scenario.OpenAsync();
+        // Arrangements are only ever marked deleted; a default row is removed when it is cleared or its arrangement deleted.
         foreach (var role in new[] { "workspace_api", "workspace_publisher" })
-            foreach (var table in new[] { "workspace_projection.arrangements", "workspace_projection.arrangement_defaults" })
+            foreach (var (table, deletes) in new[] { ("workspace_projection.arrangements", false), ("workspace_projection.arrangement_defaults", true) })
                 foreach (var privilege in new[] { "SELECT", "INSERT", "UPDATE", "DELETE" })
-                    Assert.Equal(privilege != "DELETE", await ScalarAsync<bool>(scenario,
+                    Assert.Equal(privilege != "DELETE" || deletes, await ScalarAsync<bool>(scenario,
                         $"SELECT has_table_privilege('{role}', '{table}', '{privilege}')"));
         foreach (var privilege in new[] { "SELECT", "INSERT", "UPDATE", "DELETE" })
             Assert.True(await ScalarAsync<bool>(scenario,
@@ -336,6 +454,18 @@ public sealed class ArrangementStoreTests
 
     private static Task<string> FingerprintColumn(Scenario scenario, Guid id) =>
         ScalarAsync<string>(scenario, "SELECT fingerprint FROM workspace_projection.arrangements WHERE arrangement_id = $1", id);
+
+    // Task 15 adds the default events; until then a default row is planted directly in the live generation.
+    private static Task<int> MarkDefaultByHand(Scenario scenario, string focusKey, Guid id) =>
+        ScalarAsync<int>(scenario, """
+            WITH added AS (
+                INSERT INTO workspace_projection.arrangement_defaults (generation, focus_key, arrangement_id)
+                SELECT generation, $1, $2 FROM workspace_projection.state WHERE singleton RETURNING 1)
+            SELECT count(*)::int FROM added
+            """, focusKey, id);
+
+    private static Task<long> DefaultCount(Scenario scenario) =>
+        ScalarAsync<long>(scenario, "SELECT count(*) FROM workspace_projection.arrangement_defaults");
 
     private static Task<long> EventCount(Scenario scenario, string type) =>
         ScalarAsync<long>(scenario, "SELECT count(*) FROM workspace_journal.events WHERE event_type = $1", type);

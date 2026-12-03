@@ -46,9 +46,9 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
             if (!draft.ReplaceExisting)
                 throw new WorkspaceException("arrangementNameTaken", "An arrangement with that name already exists. Choose another name or replace it.");
             // Same scope and namespace, so the caller may change it: their own personal one, or a shared one they manage.
-            var deleted = new ArrangementEvent(existing.Id, existing.Version + 1, null, null, null, null, null, null, null, null);
+            var deleted = new ArrangementDeletedEvent(existing.Id, existing.Version + 1);
             await AppendAsync(tx, Deleted, snapshot, existing.Id, deleted.Version, actor, now, deleted, token);
-            await ApplyRecordedAsync(tx, state, Deleted, existing.Id, deleted.Version, actor, now, snapshot, deleted, token);
+            await ApplyDeletedAsync(tx, state, deleted.ArrangementId, deleted.Version, now, token);
         }
 
         var id = Guid.NewGuid();
@@ -56,7 +56,7 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         var payload = new ArrangementEvent(id, 1, name, draft.Scope, actor, draft.Focus, draft.Direction, draft.Viewport,
             draft.Positions, fingerprint);
         var position = await AppendAsync(tx, Saved, snapshot, id, 1, actor, now, payload, token);
-        await ApplyRecordedAsync(tx, state, Saved, id, 1, actor, now, snapshot, payload, token);
+        await ApplySavedAsync(tx, state, id, 1, actor, now, snapshot, payload, token);
         if (BeforeCommit is { } hook) await hook();
         await tx.CommitAsync(token);
         return new ArrangementSaved(id, 1, position);
@@ -74,12 +74,7 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         await LockHeadAsync(tx, token);
         var state = await ReadWritableAsync(tx, token);
         var snapshot = state.RequireSnapshot();
-        var current = await ReadAsync(tx, state, id, forUpdate: true, token) ??
-            throw new WorkspaceException("arrangementNotFound", "The arrangement was not found.");
-        if (!CanChange(current, actor, canManage))
-            throw NotAllowed("Only the owner can save a personal arrangement, and only a manager can save a shared one.");
-        if (current.Version != changes.ExpectedVersion)
-            throw new WorkspaceException("versionConflict", "The arrangement was saved since you opened it. Reload it before saving.");
+        var current = await ReadChangeableAsync(tx, state, actor, canManage, id, changes.ExpectedVersion, token);
 
         var version = current.Version + 1;
         var now = Now();
@@ -87,10 +82,58 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         var payload = new ArrangementEvent(id, version, current.Name, current.Scope, current.Owner, changes.Focus,
             changes.Direction, changes.Viewport, changes.Positions, fingerprint);
         var position = await AppendAsync(tx, Saved, snapshot, id, version, actor, now, payload, token);
-        await ApplyRecordedAsync(tx, state, Saved, id, version, actor, now, snapshot, payload, token);
+        await ApplySavedAsync(tx, state, id, version, actor, now, snapshot, payload, token);
         if (BeforeCommit is { } hook) await hook();
         await tx.CommitAsync(token);
         return new ArrangementSaved(id, version, position);
+    }
+
+    /// <summary>Renames an arrangement by re-recording its stored content under the new name (B10). The positions,
+    /// viewport and relationship fingerprint are those of the last save.</summary>
+    public async Task<ArrangementSaved> RenameAsync(Actor actor, bool canManage, Guid id, int expectedVersion, string name,
+        CancellationToken token)
+    {
+        RequireActor(actor);
+        var newName = ValidName(name);
+
+        await using var connection = await db.OpenAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(token);
+        await LockHeadAsync(tx, token);
+        var state = await ReadWritableAsync(tx, token);
+        var snapshot = state.RequireSnapshot();
+        var current = await ReadChangeableAsync(tx, state, actor, canManage, id, expectedVersion, token);
+        if (await SameNameAsync(tx, state, current.Scope, current.Owner, newName, token) is { } existing && existing.Id != id)
+            throw new WorkspaceException("arrangementNameTaken", "An arrangement with that name already exists. Choose another name.");
+
+        var version = current.Version + 1;
+        var now = Now();
+        var payload = new ArrangementEvent(id, version, newName, current.Scope, current.Owner, current.Focus,
+            current.Direction, current.Viewport, current.Positions, current.Fingerprint);
+        var position = await AppendAsync(tx, Saved, snapshot, id, version, actor, now, payload, token);
+        await ApplySavedAsync(tx, state, id, version, actor, now, snapshot, payload, token);
+        if (BeforeCommit is { } hook) await hook();
+        await tx.CommitAsync(token);
+        return new ArrangementSaved(id, version, position);
+    }
+
+    /// <summary>Deletes an arrangement (B10): it is hidden everywhere, its name is freed and any default it was
+    /// for is cleared, while the journal keeps its earlier events (ADR 0049).</summary>
+    public async Task DeleteAsync(Actor actor, bool canManage, Guid id, int expectedVersion, CancellationToken token)
+    {
+        RequireActor(actor);
+        await using var connection = await db.OpenAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(token);
+        await LockHeadAsync(tx, token);
+        var state = await ReadWritableAsync(tx, token);
+        var snapshot = state.RequireSnapshot();
+        var current = await ReadChangeableAsync(tx, state, actor, canManage, id, expectedVersion, token);
+
+        var payload = new ArrangementDeletedEvent(id, current.Version + 1);
+        var now = Now();
+        await AppendAsync(tx, Deleted, snapshot, id, payload.Version, actor, now, payload, token);
+        await ApplyDeletedAsync(tx, state, id, payload.Version, now, token);
+        if (BeforeCommit is { } hook) await hook();
+        await tx.CommitAsync(token);
     }
 
     /// <summary>Any signed-in reader may read an arrangement by its id (B12). Null when it is unknown or deleted.</summary>
@@ -109,24 +152,43 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
             row.Positions, row.SnapshotId, row.CreatedBy, row.SavedBy, row.SavedAt, isDefault, CanChange(row, viewer, canManage));
     }
 
-    /// <summary>Projects a recorded arrangement event, live or during replay, from its payload alone.</summary>
+    /// <summary>Projects a recorded arrangement event during replay, from its journal row and payload alone. Anything the
+    /// live store could not have written, including a broken projection rule, is an invalid journal.</summary>
     internal static async Task ApplyRecordedAsync(NpgsqlTransaction tx, ProjectionState state, string type, Guid id,
-        int version, Actor actor, DateTimeOffset at, string snapshotId, ArrangementEvent payload, CancellationToken token)
+        int version, Actor actor, DateTimeOffset at, string snapshotId, string payload, CancellationToken token)
     {
-        if (payload.ArrangementId != id || payload.Version != version)
-            throw InvalidJournal("Arrangement event payload differs from its record.");
-        if (type == Deleted)
+        try
         {
-            if (await ExecuteAsync(tx, """
-                    UPDATE workspace_projection.arrangements
-                       SET version = $3, deleted = true, changed_at = $4
-                     WHERE generation = $1 AND arrangement_id = $2 AND version = $3 - 1 AND NOT deleted
-                    """, token, state.Generation, id, version, at) != 1)
-                throw InvalidJournal("Arrangement deletion does not follow a live arrangement's previous version.");
-            return;
+            switch (type)
+            {
+                case Saved:
+                    var saved = ReadPayload<ArrangementEvent>(payload);
+                    RequireIdentity(saved.ArrangementId, saved.Version, id, version);
+                    RequireRecordable(saved);
+                    await ApplySavedAsync(tx, state, id, version, actor, at, snapshotId, saved, token);
+                    return;
+                case Deleted:
+                    var deleted = ReadPayload<ArrangementDeletedEvent>(payload);
+                    RequireIdentity(deleted.ArrangementId, deleted.Version, id, version);
+                    await ApplyDeletedAsync(tx, state, id, version, at, token);
+                    return;
+                case DefaultMarked or DefaultCleared:
+                    throw InvalidJournal($"Arrangement event {type} is not supported yet.");
+                default:
+                    throw InvalidJournal($"Unknown arrangement event {type}.");
+            }
         }
-        if (type != Saved)
-            throw InvalidJournal($"Arrangement event {type} is not supported yet.");
+        catch (PostgresException error) when (error.SqlState.StartsWith("22", StringComparison.Ordinal) ||
+                                               error.SqlState.StartsWith("23", StringComparison.Ordinal))
+        {
+            throw InvalidJournal($"Arrangement event {type} breaks a projection rule ({error.SqlState}).");
+        }
+    }
+
+    private static async Task ApplySavedAsync(NpgsqlTransaction tx, ProjectionState state, Guid id, int version,
+        Actor actor, DateTimeOffset at, string snapshotId, ArrangementEvent payload, CancellationToken token)
+    {
+        RequireIdentity(payload.ArrangementId, payload.Version, id, version);
         if (payload is not { Name: { } name, Scope: { } scope, Owner: { } owner, Focus: { } focus, Direction: { } direction,
                 Viewport: { } viewport, Positions: { } positions, Fingerprint: { } fingerprint })
             throw InvalidJournal("Arrangement save lacks its content.");
@@ -159,16 +221,80 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
             throw InvalidJournal("Arrangement save does not follow a live arrangement's previous version.");
     }
 
+    // A deleted arrangement keeps its row, marked deleted, and loses any default it was for (R12).
+    private static async Task ApplyDeletedAsync(NpgsqlTransaction tx, ProjectionState state, Guid id, int version,
+        DateTimeOffset at, CancellationToken token)
+    {
+        if (await ExecuteAsync(tx, """
+                UPDATE workspace_projection.arrangements
+                   SET version = $3, deleted = true, changed_at = $4
+                 WHERE generation = $1 AND arrangement_id = $2 AND version = $3 - 1 AND NOT deleted
+                """, token, state.Generation, id, version, at) != 1)
+            throw InvalidJournal("Arrangement deletion does not follow a live arrangement's previous version.");
+        await ExecuteAsync(tx, """
+            DELETE FROM workspace_projection.arrangement_defaults WHERE generation = $1 AND arrangement_id = $2
+            """, token, state.Generation, id);
+    }
+
+    private static void RequireIdentity(Guid payloadId, int payloadVersion, Guid id, int version)
+    {
+        if (payloadId != id || payloadVersion != version)
+            throw InvalidJournal("Arrangement event payload differs from its record.");
+    }
+
+    // A replayed save must hold content the live store would have accepted.
+    private static void RequireRecordable(ArrangementEvent payload)
+    {
+        try
+        {
+            if (ValidName(payload.Name) != payload.Name || payload.Scope is not ("personal" or "shared"))
+                throw InvalidJournal("Arrangement save has a name or scope the store would refuse.");
+            ValidContent(payload.Focus, payload.Direction, payload.Viewport, payload.Positions);
+        }
+        catch (WorkspaceException error) when (error.Code == "invalidArrangement")
+        {
+            throw InvalidJournal($"Arrangement save holds content the store would refuse: {error.Message}");
+        }
+    }
+
+    private static T ReadPayload<T>(string payload) where T : class
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<T>(payload, WorkspaceJson.Options) ??
+                throw InvalidJournal("Arrangement event payload is missing.");
+        }
+        catch (JsonException)
+        {
+            throw InvalidJournal("Arrangement event payload is malformed.");
+        }
+    }
+
+    /// <summary>Reads a live arrangement for a change, refusing a missing one, a caller who may not change it, and a
+    /// stale version, in that order.</summary>
+    private static async Task<StoredArrangement> ReadChangeableAsync(NpgsqlTransaction tx, ProjectionState state, Actor actor,
+        bool canManage, Guid id, int expectedVersion, CancellationToken token)
+    {
+        var current = await ReadAsync(tx, state, id, forUpdate: true, token) ??
+            throw new WorkspaceException("arrangementNotFound", "The arrangement was not found.");
+        if (!CanChange(current, actor, canManage))
+            throw NotAllowed("Only the owner can change a personal arrangement, and only a manager can change a shared one.");
+        if (current.Version != expectedVersion)
+            throw new WorkspaceException("versionConflict", "The arrangement was saved since you opened it. Reload it before saving.");
+        return current;
+    }
+
     private sealed record StoredArrangement(int Version, string Name, string Scope, Actor Owner, PublishedKey Focus,
         string Direction, ArrangementViewport Viewport, IReadOnlyList<HeldPosition> Positions, string SnapshotId,
-        Actor CreatedBy, Actor SavedBy, DateTimeOffset SavedAt);
+        Actor CreatedBy, Actor SavedBy, DateTimeOffset SavedAt, string Fingerprint);
 
     private static async Task<StoredArrangement?> ReadAsync(NpgsqlTransaction tx, ProjectionState state, Guid id,
         bool forUpdate, CancellationToken token)
     {
         await using var command = Command(tx, $"""
             SELECT version, name, scope, owner_issuer, owner_subject, focus_key, direction, centre_x, centre_y, zoom,
-                   positions::text, snapshot_id, created_by_issuer, created_by_subject, saved_by_issuer, saved_by_subject, saved_at
+                   positions::text, snapshot_id, created_by_issuer, created_by_subject, saved_by_issuer, saved_by_subject, saved_at,
+                   fingerprint
               FROM workspace_projection.arrangements
              WHERE generation = $1 AND arrangement_id = $2 AND NOT deleted{(forUpdate ? " FOR UPDATE" : "")}
             """, state.Generation, id);
@@ -179,7 +305,7 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
             new ArrangementViewport(row.GetDouble(7), row.GetDouble(8), row.GetDouble(9)),
             ReadJson<HeldPosition[]>(row.GetString(10)), row.GetString(11),
             new Actor(row.GetString(12), row.GetString(13)), new Actor(row.GetString(14), row.GetString(15)),
-            row.GetFieldValue<DateTimeOffset>(16));
+            row.GetFieldValue<DateTimeOffset>(16), row.GetString(17));
     }
 
     // The same predicate as the partial unique indexes: one owner's personal names, or all shared names, ignoring case.
@@ -272,8 +398,10 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
     private static WorkspaceException InvalidJournal(string message) => new("invalidJournal", message);
 }
 
-/// <summary>The payload of every arrangement event. <c>arrangementSaved</c> carries the whole arrangement;
-/// <c>arrangementDeleted</c> carries only the id and version.</summary>
+/// <summary>The payload of <c>arrangementSaved</c>: the whole arrangement.</summary>
 internal sealed record ArrangementEvent(Guid ArrangementId, int Version, string? Name, string? Scope, Actor? Owner,
     PublishedKey? Focus, string? Direction, ArrangementViewport? Viewport, IReadOnlyList<HeldPosition>? Positions,
     string? Fingerprint);
+
+/// <summary>The payload of <c>arrangementDeleted</c>: only the id and the version the deletion takes it to.</summary>
+internal sealed record ArrangementDeletedEvent(Guid ArrangementId, int Version);

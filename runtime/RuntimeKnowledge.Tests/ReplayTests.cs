@@ -120,6 +120,117 @@ public sealed class ReplayTests
 
     [Fact]
     [Trait("Category", "Database")]
+    public async Task A_rebuild_reproduces_arrangements_row_for_row()                    // ADR 0049, Q7
+    {
+        await using var s = await Scenario.OpenAsync();
+        await s.ActivateTraversalAsync("arrangement");
+        var store = new ArrangementStore(s.Db);
+        var first = await store.CreateAsync(s.Actor, false, Draft(s, "Ordering view"), None);
+        await store.SaveAsync(s.Actor, false, first.Id, new ArrangementChanges(1, s.Hub, "both",
+            new ArrangementViewport(-3, 4, 0.5), Positions(s, 20, y: 5)), None);
+        await store.RenameAsync(s.Actor, false, first.Id, 2, "Release view", None);
+        await store.DeleteAsync(s.Actor, false, first.Id, 3, None);
+        var second = await store.CreateAsync(s.Actor, false, Draft(s, "Release view"), None);
+        await store.CreateAsync(s.Actor, false, Draft(s, "release VIEW", replace: true), None);
+        await store.CreateAsync(s.Actor, true, Draft(s, "Shared view", scope: "shared"), None);
+        Assert.Null(await store.GetAsync(s.Actor, false, second.Id, None));
+
+        var replay = new ReplayStore(s.Db, s.Bundles);
+        var live = await replay.DescribeCurrentAsync(None);
+        var rebuilt = await replay.RebuildAsync(live.ThroughPosition, None);
+        Assert.Equal(live.StateDigest, rebuilt.StateDigest);
+        var liveRows = await ArrangementRows(s, live.Generation);
+        Assert.Equal(4, liveRows.Count);
+        Assert.Equal(liveRows, await ArrangementRows(s, rebuilt.Generation));
+
+        // The digest covers the arrangement and default projections.
+        await Execute(s, "UPDATE workspace_projection.arrangements SET zoom = 3 WHERE generation = $1 AND NOT deleted AND scope = 'shared'",
+            live.Generation);
+        var changed = await replay.DescribeCurrentAsync(None);
+        Assert.NotEqual(live.StateDigest, changed.StateDigest);
+        await Execute(s, "INSERT INTO workspace_projection.arrangement_defaults VALUES ($1, 'focus', $2)", live.Generation, first.Id);
+        Assert.NotEqual(changed.StateDigest, (await replay.DescribeCurrentAsync(None)).StateDigest);
+    }
+
+    [Theory]
+    [Trait("Category", "Database")]
+    [InlineData("unknownDelete")]
+    [InlineData("renameIntoTakenName")]
+    [InlineData("fingerprintNotHex")]
+    [InlineData("zoomNotPositive")]
+    [InlineData("payloadNotAnArrangement")]
+    [InlineData("defaultMarked")]
+    public async Task A_journal_with_an_impossible_arrangement_event_fails_the_rebuild(string mutation)  // ADR 0049
+    {
+        await using var s = await Scenario.OpenAsync();
+        await s.ActivateTraversalAsync("arrangement");
+        var store = new ArrangementStore(s.Db);
+        await store.CreateAsync(s.Actor, false, Draft(s, "One"), None);
+        var two = await store.CreateAsync(s.Actor, false, Draft(s, "Two"), None);
+        // Each mutation appends one event after a valid save of "Two", copying its journal row.
+        var payload = mutation switch
+        {
+            "unknownDelete" => "jsonb_build_object('arrangementId', $2::uuid, 'version', 2)",
+            "renameIntoTakenName" => "jsonb_set(jsonb_set(payload, '{name}', '\"ONE\"'), '{version}', '2')",
+            "fingerprintNotHex" => "jsonb_set(jsonb_set(payload, '{fingerprint}', '\"not hex\"'), '{version}', '2')",
+            "zoomNotPositive" => "jsonb_set(jsonb_set(payload, '{viewport,zoom}', '0'), '{version}', '2')",
+            "payloadNotAnArrangement" => "jsonb_build_object('arrangementId', 'not an id', 'version', 2)",
+            _ => "jsonb_build_object('focusKey', 'x', 'arrangementId', $2::uuid)"
+        };
+        var type = mutation switch
+        {
+            "unknownDelete" => ArrangementStore.Deleted,
+            "defaultMarked" => ArrangementStore.DefaultMarked,
+            _ => ArrangementStore.Saved
+        };
+        var aggregate = mutation == "unknownDelete" ? Guid.NewGuid() : two.Id;
+        await Execute(s, $"""
+            INSERT INTO workspace_journal.events
+                (position, event_id, event_type, schema_version, actor_issuer, actor_subject, occurred_at, snapshot_id,
+                 aggregate_id, aggregate_revision, payload)
+            SELECT workspace_journal.next_position(), gen_random_uuid(), $1, 1, actor_issuer, actor_subject,
+                   occurred_at, snapshot_id, $2, 2, {payload}
+              FROM workspace_journal.events WHERE aggregate_id = $3 AND aggregate_revision = 1
+            """, type, aggregate, two.Id);
+
+        var replay = new ReplayStore(s.Db, s.Bundles);
+        var live = await replay.DescribeCurrentAsync(None);
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() => replay.RebuildAsync(live.ThroughPosition, None));
+        Assert.Equal("invalidJournal", error.Code);
+        Assert.Equal(live, await replay.DescribeCurrentAsync(None));
+    }
+
+    private static IReadOnlyList<HeldPosition> Positions(Scenario scenario, int count, double y = 0) =>
+        Enumerable.Range(0, count).Select(index =>
+            new HeldPosition(index == 0 ? scenario.Hub : Scenario.TraversalKey($"s{index - 1}"), index * 10, y)).ToArray();
+
+    private static ArrangementDraft Draft(Scenario scenario, string name, string scope = "personal", bool replace = false) =>
+        new(name, scope, scenario.Hub, "outgoing", new ArrangementViewport(10, 20, 1.25), Positions(scenario, 450), replace);
+
+    private static async Task<List<string>> ArrangementRows(Scenario scenario, Guid generation)
+    {
+        await using var connection = await scenario.Db.OpenAsync(None);
+        await using var command = new NpgsqlCommand("""
+            SELECT (to_jsonb(a) - 'generation')::text FROM workspace_projection.arrangements a
+             WHERE generation = $1 ORDER BY arrangement_id
+            """, connection);
+        command.Parameters.AddWithValue(generation);
+        await using var rows = await command.ExecuteReaderAsync(None);
+        var result = new List<string>();
+        while (await rows.ReadAsync(None)) result.Add(rows.GetString(0));
+        return result;
+    }
+
+    private static async Task Execute(Scenario scenario, string sql, params object[] values)
+    {
+        await using var connection = await scenario.Db.OpenAsync(None);
+        await using var command = new NpgsqlCommand(sql, connection);
+        foreach (var value in values) command.Parameters.AddWithValue(value);
+        Assert.Equal(1, await command.ExecuteNonQueryAsync(None));
+    }
+
+    [Fact]
+    [Trait("Category", "Database")]
     public async Task A_staged_candidate_that_was_never_activated_does_not_block_cutover()
     {
         await using var scenario = await Scenario.OpenAsync();

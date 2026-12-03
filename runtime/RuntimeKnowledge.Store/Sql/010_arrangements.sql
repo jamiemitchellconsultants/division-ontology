@@ -39,7 +39,8 @@ CREATE TABLE workspace_projection.arrangement_defaults (
 );
 
 GRANT SELECT, INSERT, UPDATE ON workspace_projection.arrangements TO workspace_api, workspace_publisher;
-GRANT SELECT, INSERT, UPDATE ON workspace_projection.arrangement_defaults TO workspace_api, workspace_publisher;
+-- A default row is removed when its default is cleared or its arrangement deleted; arrangements are only marked deleted.
+GRANT SELECT, INSERT, UPDATE, DELETE ON workspace_projection.arrangement_defaults TO workspace_api, workspace_publisher;
 
 -- Reader view marks (B29) are not journalled, so they live outside the rebuildable projections.
 CREATE SCHEMA workspace_state;
