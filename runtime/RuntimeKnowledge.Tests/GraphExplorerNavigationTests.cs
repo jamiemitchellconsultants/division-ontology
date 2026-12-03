@@ -390,7 +390,7 @@ public sealed class GraphExplorerNavigationTests
     internal static HttpResponseMessage Problem(HttpStatusCode status, string code) =>
         Json(new { code, detail = code }, status);
 
-    internal sealed class ReadHandler(Func<TraversalRequest, CancellationToken, Task<HttpResponseMessage>> traverse) : HttpMessageHandler
+    internal class ReadHandler(Func<TraversalRequest, CancellationToken, Task<HttpResponseMessage>> traverse) : HttpMessageHandler
     {
         public ConcurrentQueue<TraversalRequest> Requests { get; } = new();
         public bool EntityAvailable { get; set; } = true;

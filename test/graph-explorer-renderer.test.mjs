@@ -860,3 +860,80 @@ test('a resize observed after teardown leaves a destroyed Cytoscape alone', asyn
   assert.doesNotThrow(() => followResize(cy, false));
   assert.equal(resized, 1);
 });
+
+test('a new generation with a saved view centres that point at its zoom instead of fitting', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    cy.width = () => 800; cy.height = () => 600;
+    let fits = 0;
+    const fit = cy.fit.bind(cy);
+    cy.fit = (...args) => { fits++; return fit(...args); };
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']], { view: { centreX: 50, centreY: 60, zoom: 2 } }));
+    flush();
+    assert.equal(cy.zoom(), 2);
+    assert.deepEqual(cy.pan(), { x: 400 - 50 * 2, y: 300 - 60 * 2 });
+    assert.equal(fits, 0);
+    renderer.render(modelOf(2, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    assert.equal(fits, 1, 'a later generation without a view fits as before');
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('1,500 held nodes of a saved arrangement are drawn at their spots within the frame budget', async () => {
+  const { cy, renderer, frames } = await headlessRenderer();
+  try {
+    const ids = ['focus', ...Array.from({ length: 1499 }, (_, i) => 's' + i)];
+    const held = Object.fromEntries(ids.map((id, i) => [id, { x: i * 10, y: 0 }]));
+    renderer.render(modelOf(1, 1, ids, ids.slice(1).map(id => ['focus', id]), { held }));
+    const sizes = [];
+    let previous = 0;
+    while (frames.some(Boolean)) {
+      frames.splice(0).forEach(callback => callback?.());
+      sizes.push(cy.elements().length - previous);
+      previous = cy.elements().length;
+    }
+    assert.ok(sizes.every(size => size <= 60), sizes.join());
+    assert.equal(cy.nodes().length, 1500);
+    assert.equal(cy.edges().length, 1499);
+    for (const [id, spot] of Object.entries(held)) assert.deepEqual(cy.getElementById(id).position(), spot);
+    assert.equal(renderer.pending, 0);
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('holdNode keeps a count per cell, so a hold frees and takes cells without scanning every position', async () => {
+  const { holdNode, cellKey } = await import(new URL('graph-diagram.mjs', web));
+  const spots = {};
+  // Reading or writing one position is allowed; listing them all is the scan a hold must not do.
+  const positions = new Proxy(spots, { ownKeys: () => { throw new Error('holdNode scanned every position'); } });
+  const state = { positions, occupancy: new Set(), counts: new Map() };
+  const shared = cellKey({ x: 10, y: 10 });
+  holdNode(state, 'b', 10, 10);
+  holdNode(state, 'd', 20, 20);
+  assert.equal(state.counts.get(shared), 2);
+  holdNode(state, 'b', 0, 300);
+  assert.equal(state.counts.get(shared), 1);
+  assert.ok(state.occupancy.has(shared), 'd still sits in the shared cell');
+  assert.equal(state.counts.get(cellKey({ x: 0, y: 300 })), 1);
+  holdNode(state, 'd', 500, 500);
+  assert.equal(state.occupancy.has(shared), false);
+  assert.equal(state.counts.has(shared), false);
+  holdNode(state, 'd', 510, 510);
+  assert.equal(state.counts.get(cellKey({ x: 500, y: 500 })), 1, 'a move within a cell keeps one count');
+  assert.deepEqual(spots.d, { x: 510, y: 510 });
+});
+
+test('moving a held node out of a cell an automatically placed node shares keeps that cell taken', async () => {
+  const { cellKey } = await import(new URL('graph-diagram.mjs', web));
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    const spot = cy.getElementById('b').position();
+    renderer.render(modelOf(1, 2, ['a', 'b', 'c'], [['a', 'b'], ['b', 'c']], { held: { c: { x: spot.x + 1, y: spot.y + 1 } } }));
+    flush();
+    renderer.hold('c', 5000, 5000);
+    renderer.render(modelOf(1, 3, ['a', 'b', 'c', 'd'], [['a', 'b'], ['b', 'c'], ['a', 'd']]));
+    flush();
+    assert.notEqual(cellKey(cy.getElementById('d').position()), cellKey(spot));
+  } finally { renderer.dispose(); cy.destroy(); }
+});

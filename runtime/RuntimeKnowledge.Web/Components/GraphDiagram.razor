@@ -34,6 +34,9 @@ else
     [Parameter] public EventCallback<PublishedKey> OnMoved { get; set; }
     [Parameter] public EventCallback OnMoveCancelled { get; set; }
     [Parameter] public string StopReason { get; set; } = "None";
+    // The saved view of an opened arrangement. It is sent with the first render of its exploration, and the diagram
+    // opens on it instead of fitting (B14).
+    [Parameter] public ArrangementViewport? View { get; set; }
 
     public sealed record GraphPoint(double X, double Y);
     public sealed record GraphViewport(GraphPoint Pan, double Zoom);
@@ -44,7 +47,7 @@ else
     private sealed record DiagramNode(string Id, string Label, string Expansion, bool Busy);
     private sealed record DiagramEdge(string Id, string Source, string Target, string Label, string Origin, bool Parallel);
     private sealed record DiagramModel(long Generation, long Revision, string Focus, string? SelectedId, DiagramNode[] Nodes, DiagramEdge[] Edges,
-        Dictionary<string, GraphPoint> Held);
+        Dictionary<string, GraphPoint> Held, ArrangementViewport? View);
 
     private ElementReference host;
     private DotNetObjectReference<GraphDiagram>? callbacks;
@@ -151,8 +154,10 @@ else
     // last one. Everything in an exploration is append-only, so nothing is ever removed until the exploration changes.
     private DiagramModel Changes(GraphExploration view, PublishedKey focus, string? selection)
     {
+        ArrangementViewport? opening = null;
         if (!ReferenceEquals(sent, view))
         {
+            opening = View;
             sent = view;
             sentArrival = sentChanges = sentEdges = 0;
             unsentArrivals.Clear();
@@ -214,7 +219,7 @@ else
                     sentHeld[key] = point;
                     held[Id(key)] = new GraphPoint(point.X, point.Y);
                 }
-        return new(view.Generation, view.Revision, Id(focus), selection, [.. nodes], [.. edges], held);
+        return new(view.Generation, view.Revision, Id(focus), selection, [.. nodes], [.. edges], held, opening);
 
         void SendNode(PublishedKey key)
         {

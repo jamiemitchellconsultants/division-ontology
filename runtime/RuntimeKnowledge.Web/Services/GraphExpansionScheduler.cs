@@ -48,7 +48,8 @@ public sealed class GraphExpansionScheduler(GraphExpansionOptions options,
         {
             run?.Cancellation.Cancel();
             started = run = new Run(exploration, focus);
-            if (exploration.Expansion[exploration.Entry] == NodeExpansion.Unexpanded)
+            // A restored arrangement can reach the cap on its own: it is all drawn, and expansion stops there (B14).
+            if (exploration.Expansion[exploration.Entry] == NodeExpansion.Unexpanded && !CapReached(started))
                 Dispatch(started, new Operation(exploration.Entry, null));
             else
                 Advance(started);

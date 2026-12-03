@@ -1,0 +1,281 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Bunit;
+using Microsoft.Extensions.DependencyInjection;
+using RuntimeKnowledge.Contracts;
+using RuntimeKnowledge.Web.Components;
+using RuntimeKnowledge.Web.Pages;
+using RuntimeKnowledge.Web.Services;
+using Xunit;
+using static RuntimeKnowledge.Tests.GraphExplorerNavigationTests;
+
+namespace RuntimeKnowledge.Tests;
+
+// Task 12 (B12, B14): opening a saved arrangement in the explorer, page by page.
+public sealed class GraphExplorerArrangementTests
+{
+    private static readonly Guid ArrangementId = Guid.Parse("0b6f4f3e-8f7a-4c1e-9d55-2a7f0c1d9e01");
+    private static readonly PublishedKey Hub = new("fixture/ecommerce", "concept", "https://example.test/ecommerce#Hub");
+    private static readonly PublishedKey A = new("fixture/ecommerce", "concept", "https://example.test/ecommerce#A");
+    private static readonly PublishedKey B = new("fixture/warehouse", "node", "https://example.test/warehouse#B");
+    private static readonly PublishedKey C = new("fixture/warehouse", "node", "https://example.test/warehouse#C");
+    private static readonly Actor Owner = new("https://issuer.test", "owner");
+    private static readonly ArrangementViewport Viewport = new(10, 20, 1.25);
+
+    private static readonly ArrangementRecord Record = new(ArrangementId, 1, "Ordering view", "personal", Owner, Hub, "outgoing",
+        Viewport, [new(Hub, 0, 0), new(A, 10, 0), new(B, 20, 0), new(C, 30, 0)], "snapshot",
+        Owner, Owner, DateTimeOffset.Parse("2026-12-01T10:00:00Z"), false, true);
+
+    private static ArrangementOpenPage PageOne(string? next = "cursor-1") =>
+        new("snapshot", Record, [Entity(Hub), Entity(A)], [Step(Hub, A, "hands off")], [], next);
+
+    private static ArrangementOpenPage PageTwo() =>
+        new("snapshot", null, [Entity(B), Entity(C)], [Step(Hub, B, "ships"), Step(A, C, "bills")], [], null);
+
+    [Fact]
+    public void OpeningByIdReadsPageOneThenPageTwoWithItsCursorAndHeadsWithTheFocus()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()));
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderArrangement(context);
+
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Opens.Count));
+        Assert.Equal(new string?[] { null, "cursor-1" }, api.Opens.Select(open => open.Cursor));
+        Assert.All(api.OpenPaths, path => Assert.Equal($"/api/arrangements/{ArrangementId:D}/open", path));
+        graph.WaitForAssertion(() => Assert.Equal("Hub · fixture/ecommerce", graph.Find("h1").TextContent));
+        graph.WaitForAssertion(() =>
+        {
+            var exploration = graph.FindComponent<GraphDiagram>().Instance.Exploration;
+            Assert.Equal(new[] { Hub, A, B, C }, exploration.Arrival);
+            Assert.Equal(new[] { "hands off", "ships", "bills" }, exploration.Edges.Select(edge => edge.Step.Label));
+            Assert.Equal("outgoing", exploration.Direction);
+        });
+    }
+
+    [Fact]
+    public void TheFirstRenderHoldsEverySavedPositionAndCarriesTheSavedViewAndDirection()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()));
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderArrangement(context);
+
+        graph.WaitForAssertion(() => Assert.NotEmpty(canvas.Invocations["render"]));
+        var model = Model(canvas, 0);
+        var held = model.GetProperty("held");
+        Assert.Equal(4, held.EnumerateObject().Count());
+        foreach (var position in Record.Positions)
+        {
+            var point = held.GetProperty(WorkspaceLinks.GraphNodeId(position.Key));
+            Assert.Equal(position.X, point.GetProperty("x").GetDouble());
+            Assert.Equal(position.Y, point.GetProperty("y").GetDouble());
+        }
+        var view = model.GetProperty("view");
+        Assert.Equal(10, view.GetProperty("centreX").GetDouble());
+        Assert.Equal(20, view.GetProperty("centreY").GetDouble());
+        Assert.Equal(1.25, view.GetProperty("zoom").GetDouble());
+        Assert.Equal(WorkspaceLinks.GraphNodeId(Hub), model.GetProperty("focus").GetString());
+        graph.WaitForAssertion(() => Assert.Equal("outgoing", graph.Find("select[aria-label=Direction]").GetAttribute("value")));
+
+        // R10: the saved view wins, so no captured viewport is restored over it, and later renders don't send it again.
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Opens.Count));
+        Assert.Empty(canvas.Invocations["captureViewport"]);
+        Assert.Empty(canvas.Invocations["restoreViewport"]);
+        graph.WaitForAssertion(() => Assert.True(canvas.Invocations["render"].Count > 1));
+        Assert.Equal(JsonValueKind.Null, Model(canvas, canvas.Invocations["render"].Count - 1).GetProperty("view").ValueKind);
+    }
+
+    [Fact]
+    public void AStaleCursorMarksTheViewOutOfDateAndReloadOpensFromPageOneAgain()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Problem(HttpStatusCode.Conflict, "staleCursor"));
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+
+        graph.WaitForAssertion(() => Assert.Equal("These graph results have changed.", Status(graph)));
+        Assert.Empty(api.Requests);
+
+        Button(graph, "Reload").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(4, api.Opens.Count));
+        Assert.Equal(new string?[] { null, "cursor-1", null, "cursor-1" }, api.Opens.Select(open => open.Cursor));
+    }
+
+    [Fact]
+    public void ADeletedArrangementSaysSoAndOffersSearchWithoutOpeningAnotherGraph()
+    {
+        var api = new ArrangementHandler(_ => Problem(HttpStatusCode.NotFound, "arrangementNotFound"), _ => Json(PageTwo()));
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderArrangement(context);
+
+        graph.WaitForAssertion(() => Assert.Contains("This arrangement no longer exists.", graph.Markup));
+        Assert.NotNull(graph.Find("a[href='./']"));
+        Assert.Single(api.Opens);
+        Assert.Empty(api.Requests);
+        Assert.Empty(graph.FindAll("[data-graph-diagram]"));
+        Assert.Equal("Knowledge graph", graph.Find("h1").TextContent);
+    }
+
+    [Fact]
+    public void APageOverTheResponseBudgetShowsAnErrorAndCanBeRetried()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Problem(HttpStatusCode.UnprocessableEntity, "responseBudgetExceeded"));
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderArrangement(context);
+
+        graph.WaitForAssertion(() => Assert.Contains("Could not load the arrangement.", graph.Markup));
+        Assert.Contains("responseBudgetExceeded", graph.Markup);
+        Assert.Empty(api.Requests);
+        graph.Find("button[data-graph-retry]").Click();
+        graph.WaitForAssertion(() => Assert.Equal(new string?[] { null, "cursor-1", null, "cursor-1" }, api.Opens.Select(open => open.Cursor)));
+    }
+
+    [Fact]
+    public void RestoredEntitiesCountTowardsTheCapAndExpansionStartsOnlyAfterTheLastPage()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()));
+        using var context = GraphTestContext.Create(api);
+        context.Services.AddSingleton(new GraphExpansionOptions(LoadedNodeCap: 3));
+        GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderArrangement(context);
+
+        graph.WaitForAssertion(() => Assert.Equal("The graph has reached its size limit.", Status(graph)));
+        Assert.Equal(2, api.Opens.Count);
+        Assert.Empty(api.Requests);
+    }
+
+    [Fact]
+    public void BelowTheCapExpansionStartsAtTheSavedFocusAndDirectionAfterTheLastPage()
+    {
+        var lastPage = new ManualResetEventSlim();
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => { lastPage.Wait(TimeSpan.FromSeconds(10)); return Json(PageTwo()); },
+            (request, _) => Task.FromResult(Json(new TraversalResult("snapshot", [], [], false, [Entity(request.Start)]))));
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderArrangement(context);
+
+        // Nothing renders while page two is outstanding, so wait on the handler rather than on a render.
+        Assert.True(SpinWait.SpinUntil(() => api.Opens.Count == 2, TimeSpan.FromSeconds(5)));
+        Assert.Empty(api.Requests);
+        lastPage.Set();
+        graph.WaitForAssertion(() => Assert.Single(api.Requests));
+        Assert.Equal(new TraversalRequest(Hub, "outgoing", 1, false), api.Requests.Single());
+    }
+
+    [Fact]
+    public void AnUnavailableFocusStillShowsTheArrangementsOtherEntities()
+    {
+        var page = new ArrangementOpenPage("snapshot", Record, [Entity(A), Entity(B)], [Step(A, B, "ships")], [Hub], null);
+        var api = new ArrangementHandler(_ => Json(page), _ => throw new InvalidOperationException("No second page"));
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderArrangement(context);
+
+        graph.WaitForAssertion(() => Assert.NotEmpty(canvas.Invocations["render"]));
+        var ids = Model(canvas, 0).GetProperty("nodes").EnumerateArray().Select(node => node.GetProperty("id").GetString());
+        Assert.Equal([WorkspaceLinks.GraphNodeId(A), WorkspaceLinks.GraphNodeId(B)], ids);
+        Assert.Contains(Hub.Identifier, graph.Find("h1").TextContent);
+        Assert.DoesNotContain("Could not load", graph.Markup);
+        Assert.Empty(api.Requests);
+    }
+
+    [Fact]
+    public async Task TheClientMapsEachArrangementOperationToItsRoute()
+    {
+        var calls = new List<(HttpMethod Method, string Path, string? Body)>();
+        var saved = new ArrangementSaved(ArrangementId, 2, 9);
+        var handler = new RecordingHandler(async request =>
+        {
+            calls.Add((request.Method, request.RequestUri!.AbsolutePath,
+                request.Content is null ? null : await request.Content.ReadAsStringAsync()));
+            return request.RequestUri!.AbsolutePath switch
+            {
+                _ when request.RequestUri.AbsolutePath.EndsWith("/delete", StringComparison.Ordinal) => new HttpResponseMessage(HttpStatusCode.NoContent),
+                _ when request.Method == HttpMethod.Get => Json(Record),
+                _ when request.RequestUri.AbsolutePath.EndsWith("/open", StringComparison.Ordinal) => Json(PageTwo()),
+                _ => Json(saved, request.Method == HttpMethod.Post && request.RequestUri.AbsolutePath == "/api/arrangements"
+                    ? HttpStatusCode.Created : HttpStatusCode.OK)
+            };
+        });
+        using var client = new WorkspaceClient(new HttpClient(handler) { BaseAddress = new Uri("https://workspace.test") });
+        var draft = new ArrangementDraft("View", "personal", Hub, "both", Viewport, []);
+        var changes = new ArrangementChanges(1, Hub, "both", Viewport, []);
+
+        Assert.Equal(saved, await client.CreateArrangement(draft));
+        Assert.Equal(Record.Id, (await client.GetArrangement(ArrangementId)).Id);
+        Assert.Equal(saved, await client.SaveArrangement(ArrangementId, changes));
+        Assert.Equal(saved, await client.RenameArrangement(ArrangementId, new RenameArrangementRequest(2, "New")));
+        await client.DeleteArrangement(ArrangementId, new DeleteArrangementRequest(3));
+        Assert.Null((await client.OpenArrangement(ArrangementId, "cursor-1", CancellationToken.None)).NextCursor);
+
+        var id = ArrangementId.ToString("D");
+        Assert.Equal(new[]
+        {
+            (HttpMethod.Post, "/api/arrangements"), (HttpMethod.Get, $"/api/arrangements/{id}"),
+            (HttpMethod.Put, $"/api/arrangements/{id}"), (HttpMethod.Post, $"/api/arrangements/{id}/rename"),
+            (HttpMethod.Post, $"/api/arrangements/{id}/delete"), (HttpMethod.Post, $"/api/arrangements/{id}/open")
+        }, calls.Select(call => (call.Method, call.Path)));
+        Assert.Contains("\"cursor\":\"cursor-1\"", calls[^1].Body);
+        Assert.Contains("\"expectedVersion\":3", calls[^2].Body);
+    }
+
+    private static IRenderedComponent<GraphExplorer> RenderArrangement(BunitContext context) =>
+        context.Render<GraphExplorer>(args => args.Add(component => component.Id, ArrangementId));
+
+    private static string Status(IRenderedComponent<GraphExplorer> graph) => graph.Find("[data-graph-expansion]").TextContent;
+
+    private static JsonElement Model(BunitJSModuleInterop canvas, int index) =>
+        JsonSerializer.SerializeToElement(canvas.Invocations["render"][index].Arguments[0], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+    private static TraversalEntity Entity(PublishedKey key) =>
+        new(key, key.Identifier[(key.Identifier.IndexOf('#') + 1)..], Provenance(key), true, ContributionPage.Empty);
+
+    private static Provenance Provenance(PublishedKey key) => new(key, "commit", "snapshot", null, []);
+
+    private static TraversalStep Step(PublishedKey from, PublishedKey to, string label)
+    {
+        PublishedKey edge = new(from.SourceId, "assertion", $"https://example.test/edges/{label.Replace(' ', '-')}");
+        return new(edge, null, from, to, label, "outgoing", "published", Provenance(edge));
+    }
+
+    // Answers the first open request with `first` and each later one with `next`; a Reload starts from `first` again.
+    private sealed class ArrangementHandler(
+        Func<OpenArrangementRequest, HttpResponseMessage> first,
+        Func<OpenArrangementRequest, HttpResponseMessage> next,
+        Func<TraversalRequest, CancellationToken, Task<HttpResponseMessage>>? traverse = null)
+        : ReadHandler(traverse ?? ((request, _) => throw new InvalidOperationException($"Unexpected traversal of {request.Start}")))
+    {
+        public ConcurrentQueue<OpenArrangementRequest> Opens { get; } = new();
+        public ConcurrentQueue<string> OpenPaths { get; } = new();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method != HttpMethod.Post || !path.StartsWith("/api/arrangements/", StringComparison.Ordinal) ||
+                !path.EndsWith("/open", StringComparison.Ordinal))
+                return await base.SendAsync(request, token);
+            var open = (await request.Content!.ReadFromJsonAsync<OpenArrangementRequest>(WorkspaceJson.Options, token))!;
+            Opens.Enqueue(open);
+            OpenPaths.Enqueue(path);
+            return await Task.Run(() => open.Cursor is null ? first(open) : next(open), token);
+        }
+    }
+
+    private sealed class RecordingHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) => respond(request);
+    }
+}

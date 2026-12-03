@@ -56,20 +56,10 @@ public sealed class GraphExploration(PublishedKey entry, string direction, long 
         SnapshotId ??= page.SnapshotId;
 
         foreach (var entity in page.Entities)
-        {
-            if (expansion.TryAdd(entity.Key, NodeExpansion.Unexpanded))
-                arrival.Add(entity.Key);
-            nodes[entity.Key] = entity;
-            changes.Add(entity.Key);
-        }
+            AddEntity(entity);
 
         foreach (var path in page.Paths)
-        {
-            var step = path.Steps.Single();
-            var id = step.RuntimeId is { } runtimeId ? $"r:{runtimeId:D}" : $"p:{WorkspaceLinks.Encode(step.Key!)}";
-            if (edgeIds.Add(id))
-                edges.Add(new GraphEdge(id, step));
-        }
+            AddEdge(path.Steps.Single());
 
         gaps = gaps.Concat(page.Gaps).Distinct().ToList();
         ScopeGaps();
@@ -90,6 +80,24 @@ public sealed class GraphExploration(PublishedKey entry, string direction, long 
             expansion[expanded] = NodeExpansion.Expanded;
         }
         changes.Add(expanded);
+        Revision++;
+        return MergeResult.Merged;
+    }
+
+    /// <summary>Adds one page of an opened arrangement: its entities arrive unexpanded and its relationships are edges with
+    /// the same ids as a traversal's, so automatic expansion later merges into the same nodes and edges.</summary>
+    public MergeResult MergeSaved(ArrangementOpenPage page)
+    {
+        if (SnapshotId is not null && page.SnapshotId != SnapshotId)
+            return MergeResult.SnapshotChanged;
+        SnapshotId ??= page.SnapshotId;
+
+        foreach (var entity in page.Entities)
+            AddEntity(entity);
+
+        foreach (var step in page.Relationships)
+            AddEdge(step);
+
         Revision++;
         return MergeResult.Merged;
     }
@@ -135,6 +143,21 @@ public sealed class GraphExploration(PublishedKey entry, string direction, long 
 
     public IEnumerable<GraphEdge> DirectEdges(PublishedKey focus) =>
         edges.Where(edge => edge.Step.From == focus || edge.Step.To == focus);
+
+    private void AddEntity(TraversalEntity entity)
+    {
+        if (expansion.TryAdd(entity.Key, NodeExpansion.Unexpanded))
+            arrival.Add(entity.Key);
+        nodes[entity.Key] = entity;
+        changes.Add(entity.Key);
+    }
+
+    private void AddEdge(TraversalStep step)
+    {
+        var id = step.RuntimeId is { } runtimeId ? $"r:{runtimeId:D}" : $"p:{WorkspaceLinks.Encode(step.Key!)}";
+        if (edgeIds.Add(id))
+            edges.Add(new GraphEdge(id, step));
+    }
 
     private void Mark(PublishedKey node, NodeExpansion state)
     {

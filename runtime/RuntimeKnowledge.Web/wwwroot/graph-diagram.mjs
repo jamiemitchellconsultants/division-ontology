@@ -25,17 +25,34 @@ export function diagramFor(host) {
 
 export const cellKey = ({ x, y }) => `${Math.floor(x / cellSize)},${Math.floor(y / cellSize)}`;
 
-// Puts a node where the reader chose. The old cell is freed only when no other drawn node still sits in it.
+// How many placed nodes sit in each cell, so a hold can tell whether it empties a cell without a scan.
+export function countCells(positions) {
+  const counts = new Map();
+  for (const spot of Object.values(positions)) takeCell(counts, cellKey(spot));
+  return counts;
+}
+
+const takeCell = (counts, key) => counts.set(key, (counts.get(key) ?? 0) + 1);
+
+// Puts a node where the reader chose. The old cell is freed only when no other placed node still sits in it: `counts`
+// keeps how many nodes are in each cell, so a hold costs the same however many nodes are placed.
 export function holdNode(state, id, x, y) {
   const { positions, occupancy } = state;
+  const counts = state.counts ??= countCells(positions);
   const old = positions[id];
   positions[id] = { x, y };
   if (old) {
     const oldKey = cellKey(old);
-    const shared = Object.entries(positions).some(([other, spot]) => other !== id && cellKey(spot) === oldKey);
-    if (!shared) occupancy.delete(oldKey);
+    const left = (counts.get(oldKey) ?? 1) - 1;
+    if (left > 0) counts.set(oldKey, left);
+    else {
+      counts.delete(oldKey);
+      occupancy.delete(oldKey);
+    }
   }
-  occupancy.add(cellKey({ x, y }));
+  const key = cellKey({ x, y });
+  takeCell(counts, key);
+  occupancy.add(key);
   return state;
 }
 
@@ -237,7 +254,7 @@ export function createRenderer(cy, callbacks, options = {}) {
   const extent = options.extent ?? (() => cy.extent());
   // A render carries only elements that are new or changed since the last one, so the renderer keeps the whole
   // exploration here and a new generation starts it again.
-  let generation, model, positions = {}, occupancy = new Set(), parents = {};
+  let generation, model, positions = {}, occupancy = new Set(), counts = new Map(), parents = {};
   let nodesById = new Map(), edgeEnds = [], edgeSlots = new Map(), waitingEdges = new Map();
   let pendingNodes = [], pendingEdges = [], scheduled = null, needsFit = false, disposed = false, lastReport = null;
   let moving = false, fitting = false, pendingFly = null, forceReport = false;
@@ -270,6 +287,7 @@ export function createRenderer(cy, callbacks, options = {}) {
     let result = placeBeside(free, edgeEnds, positions, occupancy, parents, frameBudget - heldNow.length, origin);
     let budget = frameBudget - heldNow.length - result.placed.length;
     ({ positions, occupancy, parents } = result);
+    countPlaced(result.placed);
     let drawn = [...heldNow, ...result.placed];
     cy.batch(() => {
       for (const id of heldNow) addNode(byId.get(id));
@@ -290,6 +308,7 @@ export function createRenderer(cy, callbacks, options = {}) {
         const anchor = Object.keys(positions)[0];
         result = placeBeside([orphan], [{ source: anchor, target: orphan }], positions, occupancy, parents, 1);
         ({ positions, occupancy, parents } = result);
+        countPlaced(result.placed);
         for (const id of result.placed) addNode(byId.get(id));
         drawn = result.placed;
       }
@@ -308,6 +327,10 @@ export function createRenderer(cy, callbacks, options = {}) {
     if (pendingNodes.length === 0 && pendingEdges.length === 0) callbacks.idle?.();
   };
 
+  const countPlaced = ids => {
+    for (const id of ids) takeCell(counts, cellKey(positions[id]));
+  };
+
   const addNode = node => {
     const element = cy.add({ group: 'nodes', data: node, position: { ...positions[node.id] } });
     nodeClasses(element, node);
@@ -315,9 +338,9 @@ export function createRenderer(cy, callbacks, options = {}) {
 
   // Moves a drawn (or about to be drawn) node to a spot the reader chose and keeps the grid in step.
   const putAt = (id, x, y) => {
-    const state = { positions, occupancy };
+    const state = { positions, occupancy, counts };
     holdNode(state, id, x, y);
-    ({ positions, occupancy } = state);
+    ({ positions, occupancy, counts } = state);
     const element = cy.getElementById(id);
     if (!element.empty()) element.position({ x, y });
   };
@@ -388,6 +411,18 @@ export function createRenderer(cy, callbacks, options = {}) {
     callbacks.candidates?.(generation, model.revision, ids, fullyDrawn);
   };
 
+  // A restore wins over the fit a new generation asked for.
+  const setViewport = viewport => {
+    needsFit = false;
+    settled.cancel();
+    cy.stop();
+    moving = false;
+    forceReport = false;
+    fitting = true;
+    cy.viewport({ pan: viewport.pan, zoom: viewport.zoom });
+    fitting = false;
+  };
+
   const fly = (id, duration = 400) => {
     const node = cy.getElementById(id);
     if (node.empty()) {
@@ -427,6 +462,7 @@ export function createRenderer(cy, callbacks, options = {}) {
         waitingEdges = new Map();
         positions = {};
         occupancy = new Set();
+        counts = new Map();
         parents = {};
         held = {};
         heldIds = new Set();
@@ -441,6 +477,8 @@ export function createRenderer(cy, callbacks, options = {}) {
         settled.cancel();
         if (scheduled !== null) cancelFrame(scheduled);
         scheduled = null;
+        // A saved arrangement opens on its own view, which wins over the fit (B14).
+        if (next.view) restoreView(cy, next.view, setViewport);
       }
       const previous = model;
       model = { generation: next.generation, revision: next.revision, focus: next.focus, selectedId: next.selectedId };
@@ -473,6 +511,9 @@ export function createRenderer(cy, callbacks, options = {}) {
         }
         for (const id of changed) {
           if (!nodesById.has(id)) continue;
+          // Already there, for example placed just above on arrival: putting it there again changes nothing.
+          const at = positions[id];
+          if (at && at.x === held[id].x && at.y === held[id].y) continue;
           const element = cy.getElementById(id);
           // The pointer owns a node while it is being dragged; its drop reports the spot that wins.
           if (!element.empty() && element.grabbed()) continue;
@@ -519,17 +560,7 @@ export function createRenderer(cy, callbacks, options = {}) {
     tapBackground,
     disarm,
     bindDrag,
-    restoreViewport(viewport) {
-      // A restore wins over the fit a new generation asked for.
-      needsFit = false;
-      settled.cancel();
-      cy.stop();
-      moving = false;
-      forceReport = false;
-      fitting = true;
-      cy.viewport({ pan: viewport.pan, zoom: viewport.zoom });
-      fitting = false;
-    },
+    restoreViewport: setViewport,
     dispose() {
       disposed = true;
       cy.stop();

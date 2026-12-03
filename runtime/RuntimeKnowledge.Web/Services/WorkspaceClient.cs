@@ -56,6 +56,19 @@ public sealed class WorkspaceClient(HttpClient http) : IDisposable
         Post<ContributionResult>($"api/contributions/{id:D}/remove", new RemoveContributionRequest(version));
     public Task<ContributionResult> Associate(Guid id, int version, PublishedKey key) =>
         Post<ContributionResult>($"api/contributions/{id:D}/codifications", new CodificationRequest(version, key));
+    public Task<ArrangementSaved> CreateArrangement(ArrangementDraft draft, CancellationToken cancellationToken = default) =>
+        Post<ArrangementSaved>("api/arrangements", draft, cancellationToken);
+    public Task<ArrangementRecord> GetArrangement(Guid id, CancellationToken cancellationToken = default) =>
+        Send<ArrangementRecord>(HttpMethod.Get, $"api/arrangements/{id:D}", cancellationToken: cancellationToken);
+    public Task<ArrangementSaved> SaveArrangement(Guid id, ArrangementChanges changes, CancellationToken cancellationToken = default) =>
+        Send<ArrangementSaved>(HttpMethod.Put, $"api/arrangements/{id:D}", changes, cancellationToken);
+    public Task<ArrangementSaved> RenameArrangement(Guid id, RenameArrangementRequest request, CancellationToken cancellationToken = default) =>
+        Post<ArrangementSaved>($"api/arrangements/{id:D}/rename", request, cancellationToken);
+    // A deletion answers 204 with no body.
+    public Task DeleteArrangement(Guid id, DeleteArrangementRequest request, CancellationToken cancellationToken = default) =>
+        Exchange(HttpMethod.Post, $"api/arrangements/{id:D}/delete", request, (_, _) => Task.FromResult(true), cancellationToken);
+    public Task<ArrangementOpenPage> OpenArrangement(Guid id, string? cursor, CancellationToken cancellationToken) =>
+        Post<ArrangementOpenPage>($"api/arrangements/{id:D}/open", new OpenArrangementRequest(cursor), cancellationToken);
 
     public void Dispose() => http.Dispose();
 
@@ -63,7 +76,12 @@ public sealed class WorkspaceClient(HttpClient http) : IDisposable
     private Task<T> Post<T>(string path, object body, CancellationToken cancellationToken = default) =>
         Send<T>(HttpMethod.Post, path, body, cancellationToken);
 
-    private async Task<T> Send<T>(HttpMethod method, string path, object? body = null, CancellationToken cancellationToken = default)
+    private Task<T> Send<T>(HttpMethod method, string path, object? body = null, CancellationToken cancellationToken = default) =>
+        Exchange(method, path, body, async (response, token) =>
+            (await response.Content.ReadFromJsonAsync<T>(WorkspaceJson.Options, token))!, cancellationToken);
+
+    private async Task<T> Exchange<T>(HttpMethod method, string path, object? body,
+        Func<HttpResponseMessage, CancellationToken, Task<T>> read, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(method, path);
         if (body is not null)
@@ -72,7 +90,7 @@ public sealed class WorkspaceClient(HttpClient http) : IDisposable
         {
             using var response = await http.SendAsync(request, cancellationToken);
             if (response.IsSuccessStatusCode)
-                return (await response.Content.ReadFromJsonAsync<T>(WorkspaceJson.Options, cancellationToken))!;
+                return await read(response, cancellationToken);
             Problem? problem = null;
             try
             {

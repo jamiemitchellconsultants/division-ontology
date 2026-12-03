@@ -1,4 +1,5 @@
 @page "/graph/{Key}"
+@page "/graph/arrangement/{Id:guid}"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize]
 @using Microsoft.JSInterop
 @implements IAsyncDisposable
@@ -27,7 +28,7 @@ else
         @if (frame is not null)
         {
             <label>Direction
-                <select aria-label="Direction" value="@(pending?.Query.Direction ?? frame.View.Direction)" @onchange="ChangeDirection">
+                <select aria-label="Direction" value="@(pending?.Query?.Direction ?? frame.View.Direction)" @onchange="ChangeDirection">
                     <option value="both">Both</option>
                     <option value="incoming">Incoming</option>
                     <option value="outgoing">Outgoing</option>
@@ -75,7 +76,7 @@ else
     <div role="status">
         @if (pending is { } loading)
         {
-            <p>Loading @Name(loading.Query.Focus)…</p>
+            <p>@(loading.Query is { } query ? $"Loading {Name(query.Focus)}…" : "Loading the arrangement…")</p>
         }
         @if (refreshed)
         {
@@ -95,19 +96,28 @@ else
 
     @if (error is not null && failed is { } attempted)
     {
-        <p>Could not load the graph for @Name(attempted.Query.Focus).</p>
-        <ApiError Error="error" />
-        @if (error.Status == System.Net.HttpStatusCode.NotFound)
+        @if (attempted.Kind == ReadKind.Arrangement && error.Status == System.Net.HttpStatusCode.NotFound)
         {
+            @* B12: a deleted arrangement's link offers search, and no other graph opens in its place. *@
+            <p role="alert">This arrangement no longer exists.</p>
             <a href="./">Back to search</a>
         }
         else
         {
-            <button type="button" data-graph-retry @onclick="() => Read(attempted)">Retry</button>
-        }
-        @if (frame is not null && attempted.Query != new GraphQuery(frame.Focus, frame.View.Direction))
-        {
-            <button type="button" @onclick="DismissError">Return to current view</button>
+            <p>@(attempted.Query is { } query ? $"Could not load the graph for {Name(query.Focus)}." : "Could not load the arrangement.")</p>
+            <ApiError Error="error" />
+            @if (error.Status == System.Net.HttpStatusCode.NotFound)
+            {
+                <a href="./">Back to search</a>
+            }
+            else
+            {
+                <button type="button" data-graph-retry @onclick="() => Read(attempted)">Retry</button>
+            }
+            @if (frame is not null && attempted.Query is { } other && other != new GraphQuery(frame.Focus, frame.View.Direction))
+            {
+                <button type="button" @onclick="DismissError">Return to current view</button>
+            }
         }
     }
 
@@ -143,7 +153,8 @@ else
         <GraphDiagram @key="diagramAttempt" @ref="diagram" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" Inspecting="current.InspectorOpen"
             ModulePath="@DiagramModulePath" OnRetry="RetryDiagram" OnFollow="Follow" OnInspect="Inspect"
             OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; if (!available) moveStatus = null; }"
-            Memory="memory" OnMoved="Moved" OnMoveCancelled="() => moveStatus = null" OnRendered="DiagramRendered" OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()" />
+            Memory="memory" OnMoved="Moved" OnMoveCancelled="() => moveStatus = null" OnRendered="DiagramRendered" OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()"
+            View="@(view.Generation == arrangementGeneration ? arrangementView : null)" />
     }
 }
 </div>
@@ -167,12 +178,14 @@ else
 
 @code {
     [Parameter] public string Key { get; set; } = "";
+    [Parameter] public Guid? Id { get; set; }
     [Parameter, SupplyParameterFromQuery(Name = "direction")] public string? ResumeDirection { get; set; }
     [Parameter, SupplyParameterFromQuery(Name = "editor")] public string? ResumeAction { get; set; }
     [Parameter, SupplyParameterFromQuery(Name = "contributionId")] public string? ResumeId { get; set; }
 
-    private enum ReadKind { First, Direction, Back, Reload }
-    private sealed record GraphRead(GraphQuery Query, ReadKind Kind);
+    private enum ReadKind { First, Direction, Back, Reload, Arrangement }
+    // An arrangement read has no query until its first page names the focus and direction.
+    private sealed record GraphRead(GraphQuery? Query, ReadKind Kind, Guid? Arrangement = null);
     private sealed record Frame(GraphExploration View, PublishedKey Focus, string SelectedId, bool InspectorOpen = false,
         bool InspectedFromList = false, GraphEditorRequest? ResumeEditor = null, Guid? DetachedRelationshipId = null, long FocusRequest = 0);
     private sealed record BackEntry(PublishedKey Focus, string Direction, long Generation,
@@ -180,6 +193,11 @@ else
 
     private readonly Stack<BackEntry> history = new();
     private readonly LayoutMemory memory = new();
+    private readonly ArrangementSession arrangements = new();
+    // The exploration an opened arrangement started, and the saved view it opens on (B14). A later exploration, after a
+    // direction change for example, is not the arrangement any more.
+    private long arrangementGeneration = -1;
+    private ArrangementViewport? arrangementView;
     private GraphDiagram.GraphViewport? restartViewport;
     private long restartGeneration = -1;
     private GraphExpansionScheduler scheduler = default!;
@@ -199,7 +217,7 @@ else
     private long requestId;
     private long focusRequest;
     private int diagramAttempt;
-    private (string Key, string? Direction, string? Action, string? Id)? entry;
+    private (string Key, Guid? Arrangement, string? Direction, string? Action, string? Id)? entry;
     private GraphEditorRequest? entryResume;
     private GraphContributionSaved? lastSaved;
     private PublishedKey? savedFocus;
@@ -321,9 +339,18 @@ else
         node != current.Focus && current.View.Expansion[node] == NodeExpansion.Busy && !current.View.OutOfDate
             ? node : null;
 
+    // The two routes share this page. When the router moves between them it supplies only the new route's values, so the
+    // other route's parameter is cleared here rather than left over from before.
+    public override Task SetParametersAsync(ParameterView parameters)
+    {
+        Key = "";
+        Id = null;
+        return base.SetParametersAsync(parameters);
+    }
+
     protected override Task OnParametersSetAsync()
     {
-        var route = (Key, ResumeDirection, ResumeAction, ResumeId);
+        var route = (Key, Id, ResumeDirection, ResumeAction, ResumeId);
         if (entry == route) return Task.CompletedTask;
         entry = route;
         CancelRead();
@@ -340,6 +367,12 @@ else
         savedFocus = null;
         refreshed = false;
         DismissError();
+        if (Id is { } arrangement)
+        {
+            invalidEntry = false;
+            entryResume = null;
+            return Read(new(null, ReadKind.Arrangement, arrangement));
+        }
         var key = WorkspaceLinks.Decode(Key);
         invalidEntry = key is null || !WorkspaceLinks.CanGraph(key);
         var direction = WorkspaceLinks.IsGraphDirection(ResumeDirection) ? ResumeDirection! : "both";
@@ -432,7 +465,11 @@ else
         ? scheduler.LoadMore(current.Focus)
         : Task.CompletedTask;
 
-    private Task Reload() => frame is null ? Task.CompletedTask : Read(new(new GraphQuery(frame.Focus, frame.View.Direction), ReadKind.Reload));
+    // Reloading an opened arrangement opens it again from its first page (Review focus 3).
+    private Task Reload() => frame is null ? Task.CompletedTask
+        : frame.View.Generation == arrangementGeneration && arrangements.Open is { } open
+            ? Read(new(null, ReadKind.Arrangement, open.Id))
+            : Read(new(new GraphQuery(frame.Focus, frame.View.Direction), ReadKind.Reload));
 
     private async Task Back()
     {
@@ -465,7 +502,7 @@ else
         DismissError();
         restartViewport = null;
         restartGeneration = -1;
-        if (read.Kind is ReadKind.Direction or ReadKind.Reload && frame?.Focus == read.Query.Focus && diagram is not null)
+        if (read.Kind is ReadKind.Direction or ReadKind.Reload && read.Query is { } query && frame?.Focus == query.Focus && diagram is not null)
         {
             var captured = await diagram.CaptureViewportAsync();
             if (id != requestId) return;
@@ -482,7 +519,12 @@ else
                 session = capability;
             }
 
-            var page = await Api.Traverse(read.Query.ToRequest(), cancellation.Token);
+            if (read.Kind == ReadKind.Arrangement)
+            {
+                await OpenArrangement(read.Arrangement!.Value, id, cancellation.Token);
+                return;
+            }
+            var page = await Api.Traverse(read.Query!.ToRequest(), cancellation.Token);
             if (id != requestId) return;
             ApplyPage(read, page);
         }
@@ -494,6 +536,12 @@ else
         {
             error = problem;
             failed = read;
+            if (read.Kind == ReadKind.Arrangement && problem.Status == System.Net.HttpStatusCode.NotFound)
+            {
+                // The arrangement is gone, so nothing of it stays on screen (B12).
+                scheduler.Cancel();
+                frame = null;
+            }
         }
         catch (WorkspaceApiException)
         {
@@ -509,9 +557,62 @@ else
         }
     }
 
+    // Opens an arrangement (B14): page one replaces the held positions, starts an exploration at the saved focus and
+    // direction and draws it on the saved view; each later page merges into it. Automatic expansion starts after the last.
+    private async Task OpenArrangement(Guid arrangementId, long id, CancellationToken token)
+    {
+        var page = await Api.OpenArrangement(arrangementId, null, token);
+        if (id != requestId) return;
+        var view = ApplyArrangement(page);
+        for (var cursor = page.NextCursor; cursor is not null; cursor = page.NextCursor)
+        {
+            StateHasChanged();
+            try
+            {
+                page = await Api.OpenArrangement(arrangementId, cursor, token);
+            }
+            catch (WorkspaceApiException problem) when (problem.Code is "staleCursor" or "invalidCursor")
+            {
+                // The arrangement or the snapshot changed between pages: Reload opens it again from page one.
+                if (id == requestId) MarkStale();
+                return;
+            }
+            if (id != requestId) return;
+            if (view.MergeSaved(page) == MergeResult.SnapshotChanged)
+            {
+                MarkStale();
+                return;
+            }
+        }
+        _ = scheduler.Start(view, frame?.View == view ? frame.Focus : view.Entry);
+    }
+
+    private GraphExploration ApplyArrangement(ArrangementOpenPage page)
+    {
+        var record = page.Arrangement ?? throw new WorkspaceApiException(System.Net.HttpStatusCode.BadGateway,
+            detail: "The arrangement's first page did not describe the arrangement.");
+        // Opening replaces any held positions. Opening the same saved version again (Reload, or a refresh after a change
+        // is saved) keeps what the reader has moved since, because those positions started as this record's.
+        if (arrangements.Open is not { } open || open.Id != record.Id || open.Version != record.Version)
+            memory.Replace(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
+        arrangements.Opened(record);
+        scheduler.Cancel();
+        var direction = WorkspaceLinks.IsGraphDirection(record.Direction) ? record.Direction : "both";
+        var view = new GraphExploration(record.Focus, direction, ++generation);
+        view.MergeSaved(page);
+        // Page one leads with the focus only when the focus is still available. Until B24 says what to show instead
+        // (increment 6), the other saved entities are drawn and expansion grows from them rather than the focus.
+        if (!view.Nodes.ContainsKey(record.Focus)) view.MarkFailed(record.Focus);
+        diagramFailed = false;
+        arrangementGeneration = view.Generation;
+        arrangementView = record.Viewport;
+        frame = new(view, record.Focus, WorkspaceLinks.GraphNodeId(record.Focus));
+        return view;
+    }
+
     private void ApplyPage(GraphRead read, TraversalResult page)
     {
-        var focus = read.Query.Focus;
+        var focus = read.Query!.Focus;
         var selection = WorkspaceLinks.GraphNodeId(focus);
         if (read.Kind == ReadKind.Back)
         {
