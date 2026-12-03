@@ -597,3 +597,96 @@ test('a held position applies to a node that arrives in a later render of the ge
     assert.notEqual(cellKey(cy.getElementById('c').position()), cellKey({ x: 900, y: 40 }));
   } finally { renderer.dispose(); cy.destroy(); }
 });
+
+test('held nodes arriving together still add at most 60 elements a frame', async () => {
+  const { cy, renderer, frames } = await headlessRenderer();
+  try {
+    const ids = ['a', ...Array.from({ length: 100 }, (_, i) => 'h' + i)];
+    const held = Object.fromEntries(ids.map((id, i) => [id, { x: i * 200, y: 5000 }]));
+    renderer.render(modelOf(1, 1, ids, ids.slice(1).map(id => ['a', id]), { held }));
+    const sizes = [];
+    let previous = 0;
+    while (frames.some(Boolean)) {
+      frames.splice(0).forEach(callback => callback?.());
+      sizes.push(cy.elements().length - previous);
+      previous = cy.elements().length;
+    }
+    assert.ok(sizes.length > 1 && sizes.every(size => size <= 60), sizes.join());
+    assert.equal(cy.nodes().length, 101);
+    assert.deepEqual(cy.getElementById('h7').position(), { x: 1600, y: 5000 });
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('holding an id the renderer does not know does nothing', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    renderer.hold('ghost', 5, 6);
+    assert.equal(moves.length, 0);
+    assert.equal(Object.hasOwn(renderer.positions, 'ghost'), false);
+    renderer.render(modelOf(1, 2, ['a', 'b', 'ghost'], [['a', 'b']]));
+    flush();
+    assert.equal(cy.getElementById('ghost').empty(), false);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('moveBy shifts a node and reports the new spot', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    const { x, y } = cy.getElementById('b').position();
+    renderer.moveBy('b', 10, -50);
+    assert.deepEqual(moves, [[{ id: 'b', x: x + 10, y: y - 50 }]]);
+    assert.deepEqual(cy.getElementById('b').position(), { x: x + 10, y: y - 50 });
+    renderer.moveBy('ghost', 10, 0);
+    assert.equal(moves.length, 1);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('armMove then a background tap places the node exactly there, once', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    assert.equal(renderer.tapBackground({ x: 1, y: 1 }), false);
+    renderer.armMove('b');
+    assert.equal(renderer.tapBackground({ x: 333.5, y: -42 }), true);
+    assert.deepEqual(cy.getElementById('b').position(), { x: 333.5, y: -42 });
+    assert.deepEqual(moves, [[{ id: 'b', x: 333.5, y: -42 }]]);
+    assert.equal(renderer.tapBackground({ x: 9, y: 9 }), false);
+    assert.equal(moves.length, 1);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('disarm makes the next background tap do nothing', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    renderer.armMove('b');
+    renderer.disarm();
+    assert.equal(renderer.tapBackground({ x: 9, y: 9 }), false);
+    assert.equal(moves.length, 0);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});

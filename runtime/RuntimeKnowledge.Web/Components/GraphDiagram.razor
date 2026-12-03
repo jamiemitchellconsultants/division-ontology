@@ -1,3 +1,4 @@
+@using Microsoft.AspNetCore.Components.Web
 @using Microsoft.JSInterop
 @implements IAsyncDisposable
 @inject IJSRuntime JS
@@ -8,13 +9,14 @@
 }
 else
 {
-    <div class="graph-diagram" data-graph-diagram data-graph-module="@ModulePath" @ref="host" role="img" aria-label="Directed graph of the current neighbourhood"></div>
+    <div class="graph-diagram" data-graph-diagram data-graph-module="@ModulePath" @ref="host" tabindex="0" data-graph-inspecting="@(Inspecting && Node(SelectedId ?? "") is not null ? "true" : null)" @onkeydown="OnKeyDown" role="img" aria-label="Directed graph of the current neighbourhood"></div>
 }
 
 @code {
     [Parameter, EditorRequired] public GraphExploration Exploration { get; set; } = default!;
     [Parameter, EditorRequired] public PublishedKey Focus { get; set; } = default!;
     [Parameter] public string? SelectedId { get; set; }
+    [Parameter] public bool Inspecting { get; set; }
     [Parameter, EditorRequired] public string ModulePath { get; set; } = "";
     [Parameter] public EventCallback OnRetry { get; set; }
     [Parameter] public EventCallback<PublishedKey> OnFollow { get; set; }
@@ -24,6 +26,8 @@ else
     [Parameter] public EventCallback<PublishedKey> OnLoadMore { get; set; }
     [Parameter] public EventCallback<long> OnRendered { get; set; }
     [Parameter] public LayoutMemory? Memory { get; set; }
+    [Parameter] public EventCallback<PublishedKey> OnMoved { get; set; }
+    [Parameter] public EventCallback OnMoveCancelled { get; set; }
     [Parameter] public string StopReason { get; set; } = "None";
 
     public sealed record GraphPoint(double X, double Y);
@@ -44,6 +48,8 @@ else
     private long renderedRevision, renderedMemory = -1;
     private readonly Dictionary<PublishedKey, HeldPoint> sentHeld = [];
     private PublishedKey? renderedFocus;
+    private string? expectedMove;
+    private bool armed;
     private string? renderedSelection;
     private string renderedStop = "None";
     private long renderedStopGeneration = -1;
@@ -268,7 +274,18 @@ else
             .Select(node => (keys[node.Id], new HeldPoint(node.X, node.Y))).ToArray();
         if (points.Length == 0) return Task.CompletedTask;
         Memory.Hold(points);
-        return InvokeAsync(StateHasChanged);
+        // Only a keyboard move or a Move-and-click placement is announced, never a drag.
+        var announced = expectedMove is not null && Node(expectedMove) is { } key && moved.Any(node => node.Id == expectedMove) ? key : (PublishedKey?)null;
+        if (announced is not null)
+        {
+            expectedMove = null;
+            armed = false;
+        }
+        return InvokeAsync(async () =>
+        {
+            StateHasChanged();
+            if (announced is { } placed) await OnMoved.InvokeAsync(placed);
+        });
     }
 
     private PublishedKey? Node(string id) =>
@@ -289,6 +306,44 @@ else
     public ValueTask ZoomByAsync(double factor) => CallDiagram("zoomBy", factor);
     public ValueTask ResetZoomAsync() => CallDiagram("resetZoom");
     public ValueTask FlyToAsync(string id) => CallDiagram("flyTo", id);
+
+    public ValueTask MoveByAsync(string id, double dx, double dy)
+    {
+        expectedMove = id;
+        return CallDiagram("moveBy", id, dx, dy);
+    }
+
+    public ValueTask ArmMoveAsync(string id)
+    {
+        expectedMove = id;
+        armed = true;
+        return CallDiagram("armMove", id);
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (disposed || failed) return;
+        if (args.Key == "Escape")
+        {
+            if (!armed) return;
+            armed = false;
+            expectedMove = null;
+            await CallDiagram("disarm");
+            await OnMoveCancelled.InvokeAsync();
+            return;
+        }
+        if (!Inspecting || SelectedId is null || Node(SelectedId) is null) return;
+        var step = args.ShiftKey ? 50 : 10;
+        var (dx, dy) = args.Key switch
+        {
+            "ArrowLeft" => (-step, 0),
+            "ArrowRight" => (step, 0),
+            "ArrowUp" => (0, -step),
+            "ArrowDown" => (0, step),
+            _ => (0, 0)
+        };
+        if (dx != 0 || dy != 0) await MoveByAsync(SelectedId, dx, dy);
+    }
 
     private async ValueTask CallDiagram(string action, params object?[] arguments)
     {

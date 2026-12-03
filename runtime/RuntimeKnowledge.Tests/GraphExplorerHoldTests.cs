@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Bunit;
+using Microsoft.AspNetCore.Components.Web;
 using RuntimeKnowledge.Contracts;
 using RuntimeKnowledge.Web.Pages;
 using RuntimeKnowledge.Web.Components;
@@ -168,5 +169,136 @@ public sealed class GraphExplorerHoldTests
             Assert.Equal(900, Held(last).GetProperty(WarehouseId).GetProperty("x").GetDouble());
             Assert.Equal(40, Held(last).GetProperty(WarehouseId).GetProperty("y").GetDouble());
         });
+    }
+
+    private static string Status(IRenderedComponent<GraphExplorer> graph) => graph.Find("[data-graph-move-status]").TextContent.Trim();
+
+    private static string Inspect(IRenderedComponent<GraphExplorer> graph)
+    {
+        var button = graph.WaitForElement("button[data-graph-inspect-node]");
+        var id = button.GetAttribute("data-graph-inspect-node")!;
+        button.Click();
+        graph.WaitForAssertion(() => Assert.Equal("true", graph.Find("button[data-graph-inspect-node]").GetAttribute("aria-pressed")));
+        return id;
+    }
+
+    [Theory]
+    [InlineData("ArrowRight", false, 10, 0)]
+    [InlineData("ArrowLeft", false, -10, 0)]
+    [InlineData("ArrowDown", false, 0, 10)]
+    [InlineData("ArrowUp", true, 0, -50)]
+    [InlineData("ArrowLeft", true, -50, 0)]
+    public void ArrowKeysNudgeTheInspectedNode(string key, bool shift, double dx, double dy)
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        var id = Inspect(graph);
+        var diagram = graph.WaitForElement("[data-graph-diagram]");
+        Assert.Equal("0", diagram.GetAttribute("tabindex"));
+
+        diagram.KeyDown(new KeyboardEventArgs { Key = key, ShiftKey = shift });
+
+        graph.WaitForAssertion(() =>
+        {
+            var call = Assert.Single(canvas.Invocations["moveBy"]);
+            Assert.Equal([id, dx, dy], call.Arguments.ToArray());
+        });
+    }
+
+    [Fact]
+    public void ArrowKeysWithNothingInspectedMoveNothing()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        var diagram = graph.WaitForElement("[data-graph-diagram]");
+
+        diagram.KeyDown(new KeyboardEventArgs { Key = "ArrowRight" });
+        diagram.KeyDown(new KeyboardEventArgs { Key = "a" });
+
+        Assert.Empty(canvas.Invocations["moveBy"]);
+    }
+
+    [Fact]
+    public async Task MoveArmsTheNodeAnnouncesItAndAClickPlacementIsAnnouncedAndHeld()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        var id = Inspect(graph);
+        Assert.DoesNotContain("Click where", graph.Markup);
+
+        Button(graph, "Move").Click();
+
+        graph.WaitForAssertion(() =>
+        {
+            Assert.Equal([id], Assert.Single(canvas.Invocations["armMove"]).Arguments.ToArray());
+            Assert.StartsWith("Click where to put ", Status(graph));
+            Assert.Contains(Warehouse.SourceId, Status(graph));
+        });
+        var label = Status(graph)["Click where to put ".Length..];
+        await Move(graph, id, 300, 400);
+
+        graph.WaitForAssertion(() => Assert.Equal($"Moved {label}", Status(graph)));
+        Assert.Equal(300, graph.FindComponent<GraphDiagram>().Instance.Memory!.Held.Single().Value.X);
+    }
+
+    [Fact]
+    public async Task ADragIsNotAnnounced()
+    {
+        using var context = GraphTestContext.Create(Api());
+        GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        Inspect(graph);
+
+        await Move(graph, WarehouseId, 10, 10);
+
+        Assert.DoesNotContain("Moved", graph.Markup);
+    }
+
+    [Fact]
+    public async Task AKeyboardMoveIsAnnounced()
+    {
+        using var context = GraphTestContext.Create(Api());
+        GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        var id = Inspect(graph);
+
+        graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" });
+        await Move(graph, id, 10, 10);
+
+        graph.WaitForAssertion(() => Assert.StartsWith("Moved ", Status(graph)));
+    }
+
+    [Fact]
+    public void EscapeDisarmsAPendingMove()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        Inspect(graph);
+        Button(graph, "Move").Click();
+        graph.WaitForAssertion(() => Assert.StartsWith("Click where", Status(graph)));
+
+        graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+
+        graph.WaitForAssertion(() =>
+        {
+            Assert.Single(canvas.Invocations["disarm"]);
+            Assert.DoesNotContain("Click where", graph.Markup);
+        });
+    }
+
+    [Fact]
+    public void AnEdgeSelectionHasNoMoveButton()
+    {
+        using var context = GraphTestContext.Create(Api());
+        GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        graph.WaitForElement("button[data-graph-inspect-edge]").Click();
+        graph.WaitForAssertion(() => Assert.Equal("true", graph.Find("button[data-graph-inspect-edge]").GetAttribute("aria-pressed")));
+
+        Assert.DoesNotContain(graph.FindAll("button"), button => button.TextContent.Trim() == "Move");
     }
 }

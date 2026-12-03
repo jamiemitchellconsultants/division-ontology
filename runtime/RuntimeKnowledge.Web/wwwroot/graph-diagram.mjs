@@ -259,9 +259,9 @@ export function createRenderer(cy, callbacks, options = {}) {
   const drawBatch = () => {
     if (disposed || !model) return;
     const byId = nodesById;
-    const heldNow = pendingNodes.filter(id => heldIds.has(id));
-    let result = placeBeside(pendingNodes.filter(id => !heldIds.has(id)), edgeEnds, positions, occupancy, parents, frameBudget);
-    let budget = frameBudget - result.placed.length;
+    const heldNow = pendingNodes.filter(id => heldIds.has(id)).slice(0, frameBudget);
+    let result = placeBeside(pendingNodes.filter(id => !heldIds.has(id)), edgeEnds, positions, occupancy, parents, frameBudget - heldNow.length);
+    let budget = frameBudget - heldNow.length - result.placed.length;
     ({ positions, occupancy, parents } = result);
     let drawn = [...heldNow, ...result.placed];
     cy.batch(() => {
@@ -315,12 +315,27 @@ export function createRenderer(cy, callbacks, options = {}) {
     if (!element.empty()) element.position({ x, y });
   };
 
-  const hold = (id, x, y, fromReader = true) => {
-    if (disposed) return;
+  const hold = (id, x, y) => {
+    if (disposed || !nodesById.has(id)) return;
     putAt(id, x, y);
     held[id] = { x, y };
-    if (fromReader) callbacks.moved?.([{ id, x, y }]);
+    callbacks.moved?.([{ id, x, y }]);
     report();
+  };
+
+  let armedId = null;
+  const moveBy = (id, dx, dy) => {
+    const spot = positions[id];
+    if (spot) hold(id, spot.x + dx, spot.y + dy);
+  };
+  const armMove = id => { armedId = nodesById.has(id) ? id : null; };
+  const disarm = () => { armedId = null; };
+  const tapBackground = position => {
+    if (armedId === null || !position) return false;
+    const id = armedId;
+    armedId = null;
+    hold(id, position.x, position.y);
+    return true;
   };
 
   const draggedNodes = () => {
@@ -403,6 +418,7 @@ export function createRenderer(cy, callbacks, options = {}) {
         parents = {};
         held = {};
         heldIds = new Set();
+        armedId = null;
         pendingNodes = [];
         pendingEdges = [];
         needsFit = true;
@@ -477,6 +493,10 @@ export function createRenderer(cy, callbacks, options = {}) {
     },
     flyTo: fly,
     hold,
+    moveBy,
+    armMove,
+    tapBackground,
+    disarm,
     bindDrag,
     restoreViewport(viewport) {
       // A restore wins over the fit a new generation asked for.
@@ -577,6 +597,12 @@ export function mount(host, dotNetCallbacks) {
   const refreshOrigin = () => cy.renderer()?.invalidateContainerClientCoordsCache?.();
   host.addEventListener('pointerdown', refreshOrigin, { capture: true, passive: true });
   host.addEventListener('wheel', refreshOrigin, { capture: true, passive: true });
+  // Blazor's preventDefault applies to every key, so the arrow keys are claimed here, and only while a node
+  // is inspected (Blazor marks the host); every other key and page scrolling behave as usual.
+  const claimArrows = event => {
+    if (event.target === host && event.key.startsWith('Arrow') && host.dataset.graphInspecting === 'true') event.preventDefault();
+  };
+  host.addEventListener('keydown', claimArrows);
   host.addEventListener('wheel', record, { passive: true });
   host.addEventListener('pointerdown', record, { passive: true });
   host.addEventListener('pointermove', recordDrag, { passive: true });
@@ -600,6 +626,9 @@ export function mount(host, dotNetCallbacks) {
     inspect: id => call('InspectGraphItem', id),
     follow: id => call('FollowGraphNode', id),
     loadMore: id => call('LoadMoreForNode', id)
+  });
+  cy.on('tap', event => {
+    if (event.target === cy) renderer.tapBackground(event.position);
   });
 
   const diagram = {
@@ -637,6 +666,18 @@ export function mount(host, dotNetCallbacks) {
       renderer.flyTo(id);
     },
 
+    moveBy(id, dx, dy) {
+      renderer.moveBy(id, dx, dy);
+    },
+
+    armMove(id) {
+      renderer.armMove(id);
+    },
+
+    disarm() {
+      renderer.disarm();
+    },
+
     zoomBy(factor) {
       cy.zoom({
         level: cy.zoom() * factor,
@@ -656,6 +697,7 @@ export function mount(host, dotNetCallbacks) {
 
     dispose() {
       disposed = true;
+      host.removeEventListener('keydown', claimArrows);
       host.removeEventListener('wheel', record);
       host.removeEventListener('pointerdown', record);
       host.removeEventListener('pointermove', recordDrag);

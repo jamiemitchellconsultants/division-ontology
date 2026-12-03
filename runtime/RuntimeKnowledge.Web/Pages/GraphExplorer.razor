@@ -75,6 +75,7 @@ else
     @if (frame is not null)
     {
         <p role="status" aria-live="polite" data-graph-expansion>@ExpansionStatus</p>
+        <p role="status" aria-live="polite" data-graph-move-status>@moveStatus</p>
         @if (diagramFailed is false && frame.View.OutOfDate is false && scheduler.Stop == ExpansionStop.Failed)
         {
             <button type="button" data-graph-expansion-retry @onclick="RetryExpansion">Retry</button>
@@ -128,14 +129,14 @@ else
             }
         }
 
-        <GraphDiagram @key="diagramAttempt" @ref="diagram" Exploration="view" Focus="focus" SelectedId="@current.SelectedId"
+        <GraphDiagram @key="diagramAttempt" @ref="diagram" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" Inspecting="current.InspectorOpen"
             ModulePath="@DiagramModulePath" OnRetry="RetryDiagram" OnFollow="Follow" OnInspect="Inspect"
             OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; }"
-            Memory="memory" OnRendered="DiagramRendered" OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()" />
+            Memory="memory" OnMoved="Moved" OnMoveCancelled="() => moveStatus = null" OnRendered="DiagramRendered" OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()" />
         <GraphNeighbourList @ref="neighbours" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnInspect="InspectNeighbour" />
         @if (current.InspectorOpen)
         {
-            <GraphInspector Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnClose="CloseInspector"
+            <GraphInspector Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnClose="CloseInspector" OnMove="ArmMove"
                 OnSnapshotObserved="snapshot => ObserveSnapshot(view, current.SelectedId, snapshot)"
                 CanManage="@(session?.CanManage == true)" ResumeEditor="current.ResumeEditor" FocusRequest="current.FocusRequest"
                 DetachedRelationshipId="current.DetachedRelationshipId" OnSaved="result => Saved(focus, result)" />
@@ -211,6 +212,19 @@ else
             ExpansionStop.OutOfDate => "These graph results have changed.",
             _ => "Filling in the graph…"
         };
+
+    private string? moveStatus;
+
+    private void Moved(PublishedKey key) => moveStatus = $"Moved {Name(key)}";
+
+    private async Task ArmMove()
+    {
+        if (frame is not { } current || diagram is null) return;
+        var key = current.View.Nodes.Keys.FirstOrDefault(node => WorkspaceLinks.GraphNodeId(node) == current.SelectedId);
+        if (key is null) return;
+        moveStatus = $"Click where to put {Name(key)}";
+        await diagram.ArmMoveAsync(current.SelectedId);
+    }
 
     private Task OfferCandidates(GraphDiagram.GraphCandidates candidates)
     {
