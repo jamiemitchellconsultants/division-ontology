@@ -26,9 +26,6 @@
     scrollY: function () { return window.scrollY; },
     scrollTo: function (y) { window.scrollTo(0, y); },
     dialogOpen: function () { return !!document.querySelector('.graph-explorer dialog[open]'); },
-    formOpen: function () {
-      var active = document.activeElement;
-      return !!document.querySelector('.graph-explorer form') || !!(active && active.tagName === 'SELECT');
-    }
+    formOpen: function () { return !!document.querySelector('.graph-explorer form'); }
   };
 })();

@@ -253,7 +253,6 @@ else
     private async Task OnKey(KeyboardEventArgs args)
     {
         if (args.Key != "Escape" || !maximised) return;
-        if (frame is { InspectorOpen: true, ResumeEditor: not null }) return;
         if (await JS.InvokeAsync<bool>("graphExplorer.dialogOpen") || await JS.InvokeAsync<bool>("graphExplorer.formOpen")) return;
         Restore();
     }

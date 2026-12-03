@@ -132,6 +132,34 @@ public sealed class GraphExplorerMaximiseTests
     }
 
     [Fact]
+    public void EscapeRestoresAfterTheDirectionWasChanged()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var graph = Maximised(context);
+        graph.Find("select[aria-label=Direction]").Change("incoming");
+        graph.WaitForAssertion(() => Assert.Contains("incoming", graph.Markup));
+
+        graph.Find(".graph-explorer").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+
+        graph.WaitForAssertion(() => Assert.Equal("false", Frame(graph)));
+    }
+
+    [Fact]
+    public void TheToolbarComesBeforeTheDiagramInsideTheFrame()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var graph = Maximised(context);
+        var frame = graph.Find(".graph-explorer");
+        var children = frame.Children.ToList();
+
+        var toolbar = children.FindIndex(child => child.ClassList.Contains("actions"));
+        var diagram = children.FindIndex(child => child.HasAttribute("data-graph-diagram"));
+
+        Assert.True(toolbar >= 0 && diagram > toolbar);
+        Assert.Contains(frame.QuerySelectorAll(".actions button"), button => button.TextContent.Trim() == "Restore");
+    }
+
+    [Fact]
     public void ANewRenderOfThePageStartsNormal()
     {
         using var context = GraphTestContext.Create(Api());

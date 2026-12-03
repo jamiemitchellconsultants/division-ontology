@@ -35,4 +35,6 @@ li { margin-block: .5rem; }
 
 .graph-explorer[data-graph-maximised=true] { position: fixed; inset: 0; z-index: 50; overflow: auto;
   background: Canvas; padding: 0.5rem 1rem; display: flex; flex-direction: column; }
-.graph-explorer[data-graph-maximised=true] .graph-diagram { flex: 1 1 auto; min-height: 0; height: auto; }
+/* B25/B26: the maximised graph always fills the window below the toolbar. It grows into any spare height but never
+   shrinks below the viewport less about 6rem of toolbar, so the frame scrolls the list and inspector underneath it. */
+.graph-explorer[data-graph-maximised=true] .graph-diagram { flex: 1 0 auto; min-height: calc(100svh - 6rem); height: auto; }

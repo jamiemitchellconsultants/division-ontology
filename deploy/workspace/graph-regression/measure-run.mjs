@@ -319,7 +319,7 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
     const state = await withDiagram(page, 'inspectState');
     return { x: (state.extent.x1 + state.extent.x2) / 2 * state.zoom, y: (state.extent.y1 + state.extent.y2) / 2 * state.zoom };
   };
-  // What the frame leaves for the diagram: the explorer's content box less its other children.
+  // The diagram fills what the frame leaves, but never less than the window height less about 6rem of toolbar (B25).
   const maximisedTarget = () => page.evaluate(() => {
     const frame = document.querySelector('.graph-explorer');
     const host = document.querySelector('[data-graph-diagram]');
@@ -329,9 +329,12 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
       return element.offsetHeight + parseFloat(box.marginTop) + parseFloat(box.marginBottom);
     };
     const others = [...frame.children].filter(child => child !== host).reduce((sum, child) => sum + outer(child), 0);
+    const leftover = frame.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - others -
+      parseFloat(hostStyle.marginTop) - parseFloat(hostStyle.marginBottom);
+    const floor = window.innerHeight - 6 * parseFloat(getComputedStyle(document.documentElement).fontSize);
     return {
       w: frame.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - parseFloat(hostStyle.marginLeft) - parseFloat(hostStyle.marginRight),
-      h: frame.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - others - parseFloat(hostStyle.marginTop) - parseFloat(hostStyle.marginBottom)
+      h: Math.max(floor, leftover)
     };
   });
   const fitSteps = [];
@@ -339,15 +342,18 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
     const before = await centreOf();
     const started = Date.now();
     await act();
-    // Sample within 500 ms of the change: the size at that bound is the one the check judges.
-    let size = await diagramSize(), target = await targetOf();
-    while (Date.now() - started < fitBoundMs && (Math.abs(size.w - target.w) > 1 || Math.abs(size.h - target.h) > 1)) {
-      await pause(20);
+    // Sample once the size fits and the centre has stopped moving, or when the 500 ms budget is spent, so the
+    // keep-centre adjustment has applied before the shift is read.
+    let size = await diagramSize(), target = await targetOf(), after = await centreOf(), last = null;
+    const fits = () => Math.abs(size.w - target.w) <= 1 && Math.abs(size.h - target.h) <= 1;
+    while (Date.now() - started < fitBoundMs && !(fits() && last && Math.hypot(after.x - last.x, after.y - last.y) < 0.5)) {
+      await pause(30);
+      last = after;
       size = await diagramSize();
       target = await targetOf();
+      after = await centreOf();
     }
     const elapsedMs = Date.now() - started;
-    const after = await centreOf();
     const check = checkFit({ elapsedMs, size, target, centreShift: Math.hypot(after.x - before.x, after.y - before.y) });
     fitSteps.push({ step, elapsedMs, size, target, ...check });
   };
