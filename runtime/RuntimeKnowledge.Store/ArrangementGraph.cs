@@ -43,13 +43,14 @@ internal static class ArrangementGraph
         var snapshot = state.RequireSnapshot();
         var start = page * PageSize;
         var slice = ordered.Skip(start).Take(PageSize).ToArray();
-        var endpoints = new Dictionary<string, EndpointContext?>(StringComparer.Ordinal);
+        // The slice resolves in one batch, as traversal resolves each key (ResolveEndpointAsync's two reads).
+        var endpoints = await GraphQueries.EndpointsAsync(tx, state, slice, token);
 
         var entities = new List<TraversalEntity>();
         var unavailable = new List<PublishedKey>();
         foreach (var key in slice)
         {
-            if (await ResolveAsync(key) is { Available: true } endpoint)
+            if (endpoints[key.StorageKey] is { Available: true } endpoint)
                 entities.Add(new TraversalEntity(endpoint.Key, endpoint.Label, endpoint.Provenance, true, ContributionPage.Empty));
             else
                 unavailable.Add(key);
@@ -67,6 +68,9 @@ internal static class ArrangementGraph
             edges.AddRange(await AgeGraph.EdgesAmongAsync(tx, state.GraphName, earlierKeys, sliceKeys, snapshot, token));
         }
 
+        // Every published relationship's record in one read, rather than one ReadPublishedAsync per edge.
+        var published = await GraphQueries.ReadPublishedManyAsync(tx, state,
+            edges.Where(edge => edge.Scope != "runtime").Select(edge => edge.EdgeKey).ToArray(), token);
         var steps = new List<TraversalStep>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (scope, edgeKey, _, _) in edges)
@@ -87,7 +91,7 @@ internal static class ArrangementGraph
             else
             {
                 if (!seen.Add("p:" + edgeKey)) continue;
-                var raw = await GraphQueries.ReadPublishedAsync(tx, state, edgeKey, token) ??
+                var raw = published.GetValueOrDefault(edgeKey) ??
                     throw new InvalidOperationException("AGE edge lacks a published record.");
                 steps.Add(GraphQueries.PublishedStep(ReadJson<PublishedEdge>(raw), "outgoing"));
             }

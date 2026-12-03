@@ -305,6 +305,21 @@ public sealed class GraphQueries(Db db)
             entity.Provenance.SnapshotId == state.RequireSnapshot());
     }
 
+    /// <summary><see cref="EndpointAsync"/> for many keys in at most two round trips, keyed by storage key; a key that
+    /// does not resolve maps to null.</summary>
+    internal static async Task<Dictionary<string, EndpointContext?>> EndpointsAsync(NpgsqlTransaction tx,
+        ProjectionState state, IReadOnlyCollection<PublishedKey> keys, CancellationToken token)
+    {
+        var snapshot = state.RequireSnapshot();
+        var entities = await ContributionStore.ResolveEndpointsAsync(tx, state, keys, token);
+        var endpoints = new Dictionary<string, EndpointContext?>(StringComparer.Ordinal);
+        foreach (var key in keys)
+            endpoints[key.StorageKey] = entities.TryGetValue(key.StorageKey, out var entity)
+                ? new EndpointContext(key, entity.Label, entity.Provenance, entity.Provenance.SnapshotId == snapshot)
+                : null;
+        return endpoints;
+    }
+
     /// <summary>A published relationship as a traversal step, with its direction relative to the node walked from.</summary>
     internal static TraversalStep PublishedStep(PublishedEdge edge, string direction) =>
         new(edge.Key, null, edge.From, edge.To, edge.Label, direction, "published", edge.Provenance, Context: edge.Context);
@@ -386,6 +401,22 @@ public sealed class GraphQueries(Db db)
             SELECT body::text FROM workspace_projection.published_records
                 WHERE generation = $1 AND snapshot_id = $2 AND record_key = $3
             """, token, state.Generation, state.RequireSnapshot(), key);
+
+    /// <summary><see cref="ReadPublishedAsync"/> for many keys in one round trip, keyed by record key; keys without a
+    /// record in the active snapshot are absent.</summary>
+    internal static async Task<Dictionary<string, string>> ReadPublishedManyAsync(NpgsqlTransaction tx,
+        ProjectionState state, IReadOnlyCollection<string> keys, CancellationToken token)
+    {
+        var bodies = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (keys.Count == 0) return bodies;
+        await using var command = Command(tx, """
+            SELECT record_key, body::text FROM workspace_projection.published_records
+                WHERE generation = $1 AND snapshot_id = $2 AND record_key = ANY($3::text[])
+            """, state.Generation, state.RequireSnapshot(), keys.Distinct(StringComparer.Ordinal).ToArray());
+        await using var rows = await command.ExecuteReaderAsync(token);
+        while (await rows.ReadAsync(token)) bodies[rows.GetString(0)] = rows.GetString(1);
+        return bodies;
+    }
 
     private static string DecodeCursor(PageRequest request, string snapshot)
     {
