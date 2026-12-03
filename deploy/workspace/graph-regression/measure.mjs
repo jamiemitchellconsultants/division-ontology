@@ -152,3 +152,10 @@ export function checkFidelity(saved, drawn, savedView, drawnView) {
       Math.round(zoomChange * 10000) / 100 + '%'] : [])];
   return { ok: reasons.length === 0, moved, missing, centreShift, zoomChange, reasons };
 }
+
+// A run passes only when every step passed: a skipped stage (Q1 and Q9 without write approval) leaves it incomplete.
+export function runStatus(steps) {
+  if (steps.some(step => step.status === 'FAIL')) return 'fail';
+  if (steps.some(step => step.status === 'SKIP')) return 'incomplete';
+  return 'pass';
+}

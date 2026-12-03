@@ -847,6 +847,24 @@ test('restoring a view captured at another size puts the same point at the centr
   }
 });
 
+test('restoring a view whose zoom is outside the allowed range clamps it first and still centres the point', async () => {
+  const { default: cytoscape } = await import(new URL('cytoscape.esm.min.mjs', vendor));
+  const { captureView, restoreView } = await import(new URL('graph-diagram.mjs', web));
+  for (const [zoom, expected] of [[10, 3], [0.01, 0.08]]) {
+    const cy = cytoscape({ headless: true, minZoom: 0.08, maxZoom: 3 });
+    cy.width = () => 800; cy.height = () => 600;
+    try {
+      restoreView(cy, { centreX: 120, centreY: -45, zoom });
+      const after = captureView(cy);
+      assert.equal(cy.zoom(), expected);
+      assert.ok(Math.abs(after.centreX - 120) <= 1e-9 && Math.abs(after.centreY + 45) <= 1e-9,
+        `zoom ${zoom}: centre ${after.centreX}, ${after.centreY}`);
+    } finally {
+      cy.destroy();
+    }
+  }
+});
+
 test('a resize observed after teardown leaves a destroyed Cytoscape alone', async () => {
   const { followResize } = await import(new URL('graph-diagram.mjs', web));
   const { cy } = await sizedCy();

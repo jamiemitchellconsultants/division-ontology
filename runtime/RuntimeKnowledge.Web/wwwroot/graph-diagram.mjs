@@ -632,11 +632,14 @@ export function captureView(cy) {
   return { centreX: (cy.width() / 2 - pan.x) / zoom, centreY: (cy.height() / 2 - pan.y) / zoom, zoom };
 }
 
-// Puts the view's graph point at the middle of the current area at its zoom, whatever the area's size.
+// Puts the view's graph point at the middle of the current area at its zoom, whatever the area's size. The zoom is
+// clamped to Cytoscape's range first, so the pan is computed for the zoom actually applied and the point still centres
+// (Cytoscape ignores an out-of-range zoom rather than clamping it).
 export function restoreView(cy, view, apply = viewport => cy.viewport(viewport)) {
+  const zoom = Math.min(cy.maxZoom(), Math.max(cy.minZoom(), view.zoom));
   apply({
-    pan: { x: cy.width() / 2 - view.centreX * view.zoom, y: cy.height() / 2 - view.centreY * view.zoom },
-    zoom: view.zoom
+    pan: { x: cy.width() / 2 - view.centreX * zoom, y: cy.height() / 2 - view.centreY * zoom },
+    zoom
   });
 }
 

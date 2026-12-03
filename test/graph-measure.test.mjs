@@ -175,3 +175,12 @@ test('Q9 fidelity reports saved entities that are not drawn and fails when none 
   assert.equal(checkFidelity({}, {}, view, view).ok, false);
   assert.equal(checkFidelity({ a: { x: 0, y: 0 } }, { a: { x: 0, y: 0 } }, view, null).ok, false);
 });
+
+test('the run status is pass only when no step failed or was skipped', async () => {
+  const { runStatus } = await import('../deploy/workspace/graph-regression/measure.mjs');
+  const step = status => ({ status, test: 't', expected: 'e', actual: 'a' });
+  assert.equal(runStatus([step('PASS'), step('PASS')]), 'pass');
+  assert.equal(runStatus([step('PASS'), step('SKIP')]), 'incomplete');
+  assert.equal(runStatus([step('SKIP'), step('FAIL')]), 'fail');
+  assert.equal(runStatus([]), 'pass');
+});
