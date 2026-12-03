@@ -4,8 +4,10 @@ name: Refresh project narrative
 # open proposal conflicts. This merges main into each open automation/narrative-pr-* branch and
 # recompiles it. It pushes an ordinary merge commit (never a force push) and fails, changing
 # nothing, if any file other than the compiled output conflicts.
-# Pushes made with GITHUB_TOKEN start no workflows, so the required checks on a refreshed proposal
-# have to be started by hand, the same way as on a newly created one.
+# It pushes with a division-writer App token so the push starts the required checks (pushes made
+# with GITHUB_TOKEN start no workflows, which left refreshed proposals blocked on a missing
+# merge-policy check). Until the App is configured it falls back to GITHUB_TOKEN, and the checks on
+# a refreshed proposal have to be started by hand, the same way as on a newly created one.
 on:
   push:
     branches: [main]
@@ -34,12 +36,36 @@ jobs:
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
+      - name: Check App setup
+        id: setup
+        env:
+          APP_CLIENT_ID: ${{ vars.DIVISION_SYNC_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.DIVISION_SYNC_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APP_CLIENT_ID" ] || [ -z "$APP_PRIVATE_KEY" ]; then
+            echo '::warning::Division-writer App is not configured; pushing with GITHUB_TOKEN, so checks on refreshed proposals must be started by hand.'
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'configured=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Create division-writer token
+        if: steps.setup.outputs.configured == 'true'
+        id: writer-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.DIVISION_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DIVISION_SYNC_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: read
       - uses: actions/checkout@v4
         with:
           # Always run the trusted default-branch workflow, never a proposal's checkout.
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
+          # The Narrative action pushes with the credentials checkout persists, so this token
+          # decides whether the push starts workflows.
+          token: ${{ steps.writer-token.outputs.token || secrets.GITHUB_TOKEN }}
       - uses: jamiemitchellconsultants/Narrative@1c5cf0ad7e10b9b197081280019cb36f5455943b
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          github-token: ${{ steps.writer-token.outputs.token || secrets.GITHUB_TOKEN }}
           mode: refresh
