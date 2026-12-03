@@ -11,7 +11,12 @@ COPY --from=build /out/wwwroot /srv
 COPY <<'CADDYFILE' /etc/caddy/Caddyfile
 :8080 {
     root * /srv
-    header /appsettings.json Cache-Control no-store
+    # Match the production bucket: browsers revalidate every file, so they never pair new assemblies with
+    # a stale entry page or module.
+    @settings path /appsettings.json
+    @static not path /appsettings.json
+    header @settings Cache-Control no-store
+    header @static Cache-Control no-cache
     try_files {path} /index.html
     file_server {
         precompressed br gzip

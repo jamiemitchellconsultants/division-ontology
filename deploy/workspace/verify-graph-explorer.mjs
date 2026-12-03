@@ -143,21 +143,25 @@ export async function verifyGraphDelivery({ page, origin }) {
   const response = await page.goto(origin + graphPath(order));
   assert.equal(response?.status(), 200, 'The direct graph URL must serve the workspace entry point');
   assert.match(await response.text(), /id="app"/, 'The direct graph URL must serve the Blazor host');
+  // Unversioned files must be revalidated, or a browser can pair new assemblies with a stale entry page or module.
+  const revalidated = /\bno-(?:cache|store)\b/i;
+  assert.match(response.headers()['cache-control'] ?? '', revalidated, 'The entry page must be revalidated');
   const paths = ['/graph-diagram.mjs', '/vendor/cytoscape/3.35.0/cytoscape.esm.min.mjs'];
   const assets = await page.evaluate(async paths => Promise.all(paths.map(async path => {
-    const response = await fetch(path);
-    return { url: response.url, status: response.status, type: response.headers.get('content-type') };
+    const response = await fetch(path, { cache: 'no-store' });
+    return { url: response.url, status: response.status, type: response.headers.get('content-type'), cache: response.headers.get('cache-control') };
   })), paths);
   for (const [index, asset] of assets.entries()) {
     assert.equal(new URL(asset.url).origin, new URL(origin).origin);
     assert.equal(asset.status, 200, paths[index]);
     assert.match(asset.type ?? '', /^(?:text|application)\/javascript\b/i, `${paths[index]} must be JavaScript`);
+    assert.match(asset.cache ?? '', revalidated, `${paths[index]} must be revalidated`);
   }
   await heading(page, 'Order', ecommerce).waitFor();
 }
 
 async function checkDiagramFallback(page, origin) {
-  const module = '**/graph-diagram.mjs';
+  const module = /\/graph-diagram\.mjs(?:\?|$)/;
   const block = route => route.abort();
   await page.route(module, block);
   await withFinalChecks(async () => {

@@ -185,7 +185,7 @@ else
     private bool invalidEntry, refreshed, diagramAvailable;
 
     private string Heading => frame is null ? "Knowledge graph" : Name(frame.Focus);
-    private string DiagramModulePath => diagramAttempt == 0 ? "./graph-diagram.mjs" : $"./graph-diagram.mjs?retry={diagramAttempt}";
+    private string DiagramModulePath => GraphDiagramModule.Path(diagramAttempt);
     private string Name(PublishedKey key) => $"{frame?.View.Nodes.GetValueOrDefault(key)?.Label ?? key.Identifier} · {key.SourceId}";
 
     protected override void OnInitialized()
