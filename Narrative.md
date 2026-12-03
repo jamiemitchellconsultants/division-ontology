@@ -108,6 +108,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [98](#entry-fix-send-the-graph-diagram-only-what-changed-282-q2-amendment) | 2026-12-03 | fix: send the graph diagram only what changed (#282 Q2 amendment) | product | - Send the diagram only what changed, instead of the whole graph on every change. Everything in an exploration is append-only, so no removal protocol is needed. - No behaviour, component or ADR changes. |
 | [99](#entry-docs-feature-vision-for-rearranging-and-saving-graph-layouts) | 2026-12-03 | docs(feature): vision for rearranging and saving graph layouts | product | Readers can drag entities to rearrange the graph and save named arrangements for themselves. Workspace managers can also share arrangements and mark one as the default for an entity. Arrangements reopen by focus entity, by name or by link. |
 | [100](#entry-docs-record-the-deployed-q2-rerun-for-incremental-graph-expansion) | 2026-12-03 | docs: record the deployed Q2 rerun for incremental graph expansion | product | - Clear the Q2 exception on the strength of the deployed rerun at the amended build. - Keep the 2 December failure in the record as history. - Leave the VoiceOver deferral as it stands. |
+| [101](#entry-fix-reject-altered-traversal-cursors-whose-frontier-is-not-a-walk) | 2026-12-03 | fix: reject altered traversal cursors whose frontier is not a walk | product | - Validate restored frontiers against the same walk rules as the forward traversal, and reject violations as `invalidCursor`. - Keep cursors unsigned, as ADR 0020 decided. |
 
 ---
 
@@ -2746,3 +2747,32 @@ User acceptance closed on 2 December with deployed Q2 failing at 702 ms. The res
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
 AI-Fingerprint: sha256:72c9f16ab2e3
+
+---
+
+<a id="entry-fix-reject-altered-traversal-cursors-whose-frontier-is-not-a-walk"></a>
+
+## Entry 101 — 2026-12-03 — fix: reject altered traversal cursors whose frontier is not a walk
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+ADR 0020 accepts a resolvable cursor alteration as "a client-chosen continuation inside what the caller's read role could already request directly". #162 showed that resolving each reference doesn't guarantee that: an alteration could produce paths no direct request could.
+
+## Decision
+
+- Validate restored frontiers against the same walk rules as the forward traversal, and reject violations as `invalidCursor`.
+- Keep cursors unsigned, as ADR 0020 decided. The rule narrows what an alteration can do instead of preventing alteration.
+
+## Consequences
+
+- Cursors the service issues are unaffected.
+- Hand-altered cursors can only resume walks that a direct request could have produced.
+- Restoration still does one lookup per step. Bounding that work remains #143.
+
+---
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+AI-Fingerprint: sha256:d7819cb4d5ae
