@@ -112,6 +112,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [102](#entry-let-phase-prs-link-and-retire-other-features-adrs) | 2026-12-03 | Let phase PRs link and retire other features' ADRs | product | ADRs stay owned by their feature, but another feature may retire one. It may change the status to superseded or deprecated and set `superseded-by` to an ADR that lists it in `supersedes`, and nothing else. |
 | [103](#entry-fix-stop-a-cached-graph-module-blanking-the-diagram-on-click) | 2026-12-03 | fix: stop a cached graph module blanking the diagram on click | product | The module URL names its content: a build-time hash of `graph-diagram.mjs` goes into the import path. Both Caddy configurations also send `no-cache` for static files, as production does. |
 | [104](#entry-ci-push-narrative-refreshes-with-the-division-writer-app-token) | 2026-12-03 | ci: push narrative refreshes with the division-writer App token | product | Narrative refreshes now push with the division-writer App token, so the push starts the required checks itself. `GITHUB_TOKEN` is kept only as a fallback for repositories where the App isn't configured. |
+| [105](#entry-ci-fall-back-to-github-token-when-the-narrative-refresh-cannot-mint-its) | 2026-12-03 | ci: fall back to GITHUB_TOKEN when the narrative refresh cannot mint its App token | product | The narrative refresh treats a failed App-token mint the same way it treats an unconfigured App: it warns and pushes with `GITHUB_TOKEN`. Keeping proposals up to date matters more than having their checks start on their own. |
 
 ---
 
@@ -2851,3 +2852,23 @@ Narrative refreshes now push with the division-writer App token, so the push sta
 ## Consequences
 
 Refreshed proposals become mergeable without manual intervention. The division-writer App now also writes to `automation/narrative-pr-*` branches, which widens where its credential is used. Newly created proposals are still opened with `GITHUB_TOKEN`, so their checks still have to be started by hand. If a refresh merges workflow-file changes from `main`, the push still needs a `workflows` permission that neither token has, and the action skips that branch with a warning, the same as before.
+
+---
+
+<a id="entry-ci-fall-back-to-github-token-when-the-narrative-refresh-cannot-mint-its"></a>
+
+## Entry 105 — 2026-12-03 — ci: fall back to GITHUB_TOKEN when the narrative refresh cannot mint its App token
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+#328 moved the narrative refresh to push with the division-writer App token, so a refreshed proposal would start its required checks. The App's variable and secret are still configured, but the App itself is gone. The refresh failed outright instead of falling back.
+
+## Decision
+
+The narrative refresh treats a failed App-token mint the same way it treats an unconfigured App: it warns and pushes with `GITHUB_TOKEN`. Keeping proposals up to date matters more than having their checks start on their own.
+
+## Consequences
+
+Proposals keep being refreshed whatever state the App is in. While the App is missing, a refreshed proposal's checks again have to be started by hand, and each run shows a warning saying why. Restoring the App, or removing the stale `DIVISION_SYNC_APP_*` settings, is a separate decision.
