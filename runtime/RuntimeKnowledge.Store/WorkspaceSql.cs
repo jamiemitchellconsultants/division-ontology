@@ -129,6 +129,35 @@ internal static class AgeGraph
     /// <summary>The largest key list <see cref="EdgesAmongAsync"/> takes on either side: one open page of held entities.</summary>
     public const int MaxAmongKeys = ArrangementGraph.PageSize;
 
+    /// <summary>
+    /// The keys of every relationship of one scope that one of <paramref name="atKeys"/> has in the direction, as
+    /// <see cref="NeighborsAsync"/> finds them key by key: <c>outgoing</c> leaves the key, <c>incoming</c> reaches it and
+    /// <c>both</c> does either. Each edge key is returned once, in no particular order. At most <see cref="MaxAmongKeys"/> keys at a time.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> EdgeKeysAtAsync(NpgsqlTransaction tx, string graph,
+        IReadOnlyCollection<string> atKeys, string scope, string direction, CancellationToken token)
+    {
+        if (atKeys.Count > MaxAmongKeys) throw new ArgumentOutOfRangeException(nameof(atKeys));
+        if (atKeys.Count == 0) return [];
+        var pattern = direction switch
+        {
+            "outgoing" => "(a:Entity)-[r:Relationship]->(b:Entity)",
+            "incoming" => "(a:Entity)<-[r:Relationship]-(b:Entity)",
+            "both" => "(a:Entity)-[r:Relationship]-(b:Entity)",
+            _ => throw new ArgumentOutOfRangeException(nameof(direction))
+        };
+        await using var command = await PrepareAsync(tx, graph, $"""
+            MATCH {pattern}
+            WHERE a.key IN $at AND r.scope = $scope
+            RETURN DISTINCT r.key
+            """, "edge_key ag_catalog.agtype", "edge_key::text", new { at = atKeys.ToArray(), scope }, token);
+        await using var rows = await command.ExecuteReaderAsync(token);
+        var result = new List<string>();
+        while (await rows.ReadAsync(token))
+            result.Add(rows.GetString(0));
+        return result;
+    }
+
     /// <summary>Every relationship of the snapshot scope or runtime that leaves one of <paramref name="fromKeys"/> and
     /// reaches one of <paramref name="toKeys"/>, both given in their storage form, ordered by scope and edge key.</summary>
     public static async Task<IReadOnlyList<(string Scope, string EdgeKey, string FromKey, string ToKey)>> EdgesAmongAsync(

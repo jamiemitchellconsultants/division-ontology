@@ -367,14 +367,15 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
             SELECT concat_ws(' ', assessment_id, version, encode(sha256(frozen), 'hex'), encode(sha256(markdown), 'hex'))
               FROM workspace_projection.assessment_revisions WHERE generation = $1 ORDER BY assessment_id, version
             """, state.Generation);
+        // R25: every column but the generation, as JSON, so no column is left out and no value can run into the next
+        // (concat_ws would read a name with spaces the same as two fields).
         await AddRowsAsync("""
-            SELECT concat_ws(' ', arrangement_id, version, name, scope, focus_key, direction, centre_x, centre_y, zoom,
-                             encode(sha256(convert_to(positions::text, 'UTF8')), 'hex'), fingerprint, deleted)
-              FROM workspace_projection.arrangements WHERE generation = $1 ORDER BY arrangement_id
+            SELECT (to_jsonb(a) - 'generation')::text
+              FROM workspace_projection.arrangements a WHERE generation = $1 ORDER BY arrangement_id
             """, state.Generation);
         await AddRowsAsync("""
-            SELECT concat_ws(' ', focus_key, arrangement_id)
-              FROM workspace_projection.arrangement_defaults WHERE generation = $1 ORDER BY focus_key
+            SELECT (to_jsonb(d) - 'generation')::text
+              FROM workspace_projection.arrangement_defaults d WHERE generation = $1 ORDER BY focus_key
             """, state.Generation);
         foreach (var edge in await AgeGraph.ReadActiveEdgesAsync(tx, state.GraphName, snapshot, token))
             Add(edge);

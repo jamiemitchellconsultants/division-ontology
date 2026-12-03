@@ -16,6 +16,10 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
     public const string DefaultMarked = "arrangementDefaultMarked";
     public const string DefaultCleared = "arrangementDefaultCleared";
 
+    // R26: replay re-validates every journalled save against these same rules (RequireRecordable), so once arrangements are
+    // released the limits and validators below may only ever be loosened: tightening one would make an accepted journal
+    // fail to rebuild. Name uniqueness ignores case through lower(name), which follows the database's LC_CTYPE, so the
+    // live and rebuilt databases must share it.
     private const int MaxNameLength = 100;
     private const int MaxPositions = 5000;
 
@@ -23,6 +27,16 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
 
     /// <summary>Test hook, awaited just before commit, to prove a save is atomic.</summary>
     internal Func<Task>? BeforeCommit { get; set; }
+
+    /// <summary>Test hook, awaited after the read before the lock and before the journal head lock is taken.</summary>
+    internal Func<Task>? BeforeLock { get; set; }
+
+    /// <summary>Test hook, awaited just after the journal head lock is taken.</summary>
+    internal Func<Task>? AfterLock { get; set; }
+
+    /// <summary>How many relationship fingerprints this store has computed, for tests.</summary>
+    internal int Fingerprints => _fingerprints;
+    private int _fingerprints;
 
     public async Task<ArrangementSaved> CreateAsync(Actor actor, bool canManage, ArrangementDraft draft, CancellationToken token)
     {
@@ -34,10 +48,11 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         ValidContent(draft.Focus, draft.Direction, draft.Viewport, draft.Positions);
         if (draft.Scope == "shared" && !canManage)
             throw NotAllowed("Only a knowledge graph manager can save a shared arrangement.");
+        var prepared = await PrepareAsync(null, draft.Positions, draft.Direction, token);
 
         await using var connection = await db.OpenAsync(token);
         await using var tx = await connection.BeginTransactionAsync(token);
-        await LockHeadAsync(tx, token);
+        var head = await LockAsync(tx, token);
         var state = await ReadWritableAsync(tx, token);
         var snapshot = state.RequireSnapshot();
         var now = Now();
@@ -53,7 +68,7 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         }
 
         var id = Guid.NewGuid();
-        var fingerprint = await ArrangementGraph.FingerprintAsync(tx, state, Keys(draft.Positions), draft.Direction, token);
+        var fingerprint = await FingerprintUnderLockAsync(tx, prepared, state, head, draft.Positions, draft.Direction, token);
         var payload = new ArrangementEvent(id, 1, name, draft.Scope, actor, draft.Focus, draft.Direction, draft.Viewport,
             draft.Positions, fingerprint);
         var position = await AppendAsync(tx, Saved, snapshot, id, 1, actor, now, payload, token);
@@ -69,17 +84,20 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         RequireActor(actor);
         if (changes is null) throw Invalid("Supply the arrangement to save.");
         ValidContent(changes.Focus, changes.Direction, changes.Viewport, changes.Positions);
+        var prepared = await PrepareAsync((tx, state) =>
+            ReadChangeableAsync(tx, state, actor, canManage, id, changes.ExpectedVersion, forUpdate: false, token),
+            changes.Positions, changes.Direction, token);
 
         await using var connection = await db.OpenAsync(token);
         await using var tx = await connection.BeginTransactionAsync(token);
-        await LockHeadAsync(tx, token);
+        var head = await LockAsync(tx, token);
         var state = await ReadWritableAsync(tx, token);
         var snapshot = state.RequireSnapshot();
-        var current = await ReadChangeableAsync(tx, state, actor, canManage, id, changes.ExpectedVersion, token);
+        var current = await ReadChangeableAsync(tx, state, actor, canManage, id, changes.ExpectedVersion, forUpdate: true, token);
 
         var version = current.Version + 1;
         var now = Now();
-        var fingerprint = await ArrangementGraph.FingerprintAsync(tx, state, Keys(changes.Positions), changes.Direction, token);
+        var fingerprint = await FingerprintUnderLockAsync(tx, prepared, state, head, changes.Positions, changes.Direction, token);
         var payload = new ArrangementEvent(id, version, current.Name, current.Scope, current.Owner, changes.Focus,
             changes.Direction, changes.Viewport, changes.Positions, fingerprint);
         var position = await AppendAsync(tx, Saved, snapshot, id, version, actor, now, payload, token);
@@ -96,13 +114,15 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
     {
         RequireActor(actor);
         var newName = ValidName(name);
+        await PrepareAsync((tx, state) =>
+            ReadChangeableAsync(tx, state, actor, canManage, id, expectedVersion, forUpdate: false, token), null, null, token);
 
         await using var connection = await db.OpenAsync(token);
         await using var tx = await connection.BeginTransactionAsync(token);
-        await LockHeadAsync(tx, token);
+        await LockAsync(tx, token);
         var state = await ReadWritableAsync(tx, token);
         var snapshot = state.RequireSnapshot();
-        var current = await ReadChangeableAsync(tx, state, actor, canManage, id, expectedVersion, token);
+        var current = await ReadChangeableAsync(tx, state, actor, canManage, id, expectedVersion, forUpdate: true, token);
         if (await SameNameAsync(tx, state, current.Scope, current.Owner, newName, token) is { } existing && existing.Id != id)
             throw new WorkspaceException("arrangementNameTaken", "An arrangement with that name already exists. Choose another name.");
 
@@ -122,12 +142,15 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
     public async Task DeleteAsync(Actor actor, bool canManage, Guid id, int expectedVersion, CancellationToken token)
     {
         RequireActor(actor);
+        await PrepareAsync((tx, state) =>
+            ReadChangeableAsync(tx, state, actor, canManage, id, expectedVersion, forUpdate: false, token), null, null, token);
+
         await using var connection = await db.OpenAsync(token);
         await using var tx = await connection.BeginTransactionAsync(token);
-        await LockHeadAsync(tx, token);
+        await LockAsync(tx, token);
         var state = await ReadWritableAsync(tx, token);
         var snapshot = state.RequireSnapshot();
-        var current = await ReadChangeableAsync(tx, state, actor, canManage, id, expectedVersion, token);
+        var current = await ReadChangeableAsync(tx, state, actor, canManage, id, expectedVersion, forUpdate: true, token);
 
         var payload = new ArrangementDeletedEvent(id, current.Version + 1);
         var now = Now();
@@ -135,6 +158,70 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         await ApplyDeletedAsync(tx, state, id, payload.Version, now, token);
         if (BeforeCommit is { } hook) await hook();
         await tx.CommitAsync(token);
+    }
+
+    /// <summary>What the read before the lock saw: the projection state, the journal head and, for a save, the fingerprint.</summary>
+    private sealed record Prepared(ProjectionState State, long Head, string? Fingerprint);
+
+    /// <summary>
+    /// R21, R22: the read before the journal head lock. In one repeatable-read snapshot it refuses a request that paused
+    /// writes, a missing snapshot or <paramref name="refuse"/> would refuse (existence, permission and version), and only
+    /// then computes the save's relationship fingerprint, so that expensive read neither holds the global lock nor runs for
+    /// a refused request. The lock's transaction checks everything again and recomputes the fingerprint if anything it
+    /// reads may have changed since (<see cref="FingerprintUnderLockAsync"/>).
+    /// </summary>
+    private async Task<Prepared> PrepareAsync(Func<NpgsqlTransaction, ProjectionState, Task>? refuse,
+        IReadOnlyList<HeldPosition>? positions, string? direction, CancellationToken token)
+    {
+        Prepared prepared;
+        await using (var connection = await db.OpenAsync(token))
+        await using (var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token))
+        {
+            // The first statement fixes the snapshot, so the head, the state and the graph are read as of one moment.
+            var head = (long)(await ScalarAsync(tx, "SELECT position FROM workspace_journal.head WHERE singleton", token) ??
+                throw new InvalidOperationException("Workspace journal head is missing."));
+            var state = await ReadWritableAsync(tx, token);
+            state.RequireSnapshot();
+            if (refuse is not null) await refuse(tx, state);
+            var fingerprint = positions is null ? null : await FingerprintAsync(tx, state, positions, direction!, token);
+            await tx.CommitAsync(token);
+            prepared = new Prepared(state, head, fingerprint);
+        }
+        if (BeforeLock is { } hook) await hook();
+        return prepared;
+    }
+
+    private async Task<long> LockAsync(NpgsqlTransaction tx, CancellationToken token)
+    {
+        var head = await LockHeadAsync(tx, token);
+        if (AfterLock is { } hook) await hook();
+        return head;
+    }
+
+    /// <summary>
+    /// The fingerprint the save records, under the lock. The one read before the lock stands when the projection state is
+    /// the same (generation, active snapshot and activation position) and the journal has gained no event but arrangement
+    /// events since, as those cannot change a relationship. Otherwise, which is rare, it is computed again here, under the
+    /// snapshot the event records.
+    /// </summary>
+    private async Task<string> FingerprintUnderLockAsync(NpgsqlTransaction tx, Prepared prepared, ProjectionState state,
+        long head, IReadOnlyList<HeldPosition> positions, string direction, CancellationToken token)
+    {
+        if (prepared.Fingerprint is { } fingerprint && prepared.State == state &&
+            (prepared.Head == head || await ScalarAsync(tx, """
+                SELECT NOT EXISTS (
+                    SELECT FROM workspace_journal.events
+                     WHERE position > $1 AND event_type NOT IN ($2, $3, $4, $5))
+                """, token, prepared.Head, Saved, Deleted, DefaultMarked, DefaultCleared) is true))
+            return fingerprint;
+        return await FingerprintAsync(tx, state, positions, direction, token);
+    }
+
+    private async Task<string> FingerprintAsync(NpgsqlTransaction tx, ProjectionState state,
+        IReadOnlyList<HeldPosition> positions, string direction, CancellationToken token)
+    {
+        Interlocked.Increment(ref _fingerprints);
+        return await ArrangementGraph.FingerprintAsync(tx, state, Keys(positions), direction, token);
     }
 
     /// <summary>Any signed-in reader may read an arrangement by its id (B12). Null when it is unknown or deleted.</summary>
@@ -254,14 +341,16 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         }
         if (await ExecuteAsync(tx, """
                 UPDATE workspace_projection.arrangements
-                   SET version = $3, name = $4, scope = $5, owner_issuer = $6, owner_subject = $7, focus_key = $8,
+                   SET version = $3, name = $4, focus_key = $8,
                        direction = $9, centre_x = $10, centre_y = $11, zoom = $12, positions = $13::jsonb, snapshot_id = $14,
                        fingerprint = $15, saved_by_issuer = $16, saved_by_subject = $17, saved_at = $18, changed_at = $18
                  WHERE generation = $1 AND arrangement_id = $2 AND version = $3 - 1 AND NOT deleted
+                   AND scope = $5 AND owner_issuer = $6 AND owner_subject = $7
                 """, token, state.Generation, id, version, name, scope, owner.Issuer, owner.Subject, focus.StorageKey, direction,
                 viewport.CentreX, viewport.CentreY, viewport.Zoom, positionsJson, snapshotId, fingerprint,
                 actor.Issuer, actor.Subject, at) != 1)
-            throw InvalidJournal("Arrangement save does not follow a live arrangement's previous version.");
+            // R25: a later save keeps the arrangement's scope and owner; only the first save sets them.
+            throw InvalidJournal("Arrangement save does not follow a live arrangement's previous version with the same scope and owner.");
     }
 
     // A deleted arrangement keeps its row, marked deleted, and loses any default it was for (R12).
@@ -316,9 +405,9 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
     /// <summary>Reads a live arrangement for a change, refusing a missing one, a caller who may not change it, and a
     /// stale version, in that order.</summary>
     private static async Task<StoredArrangement> ReadChangeableAsync(NpgsqlTransaction tx, ProjectionState state, Actor actor,
-        bool canManage, Guid id, int expectedVersion, CancellationToken token)
+        bool canManage, Guid id, int expectedVersion, bool forUpdate, CancellationToken token)
     {
-        var current = await ReadAsync(tx, state, id, forUpdate: true, token) ??
+        var current = await ReadAsync(tx, state, id, forUpdate, token) ??
             throw new WorkspaceException("arrangementNotFound", "The arrangement was not found.");
         if (!CanChange(current, actor, canManage))
             throw NotAllowed("Only the owner can change a personal arrangement, and only a manager can change a shared one.");
@@ -376,8 +465,13 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         var trimmed = name?.Trim() ?? "";
         if (trimmed.Length is < 1 or > MaxNameLength)
             throw Invalid($"Name the arrangement with 1 to {MaxNameLength} characters.");
+        // Postgres cannot store NUL in text, and no other C0 control character belongs in a name either.
+        if (HasControl(trimmed))
+            throw Invalid("An arrangement's name cannot contain control characters.");
         return trimmed;
     }
+
+    private static bool HasControl(string value) => value.AsSpan().ContainsAnyInRange('\u0000', '\u001f');
 
     private static void ValidContent(PublishedKey? focus, string? direction, ArrangementViewport? viewport,
         IReadOnlyList<HeldPosition>? positions)
@@ -403,9 +497,11 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
             throw Invalid("The arrangement's focus must be one of its held positions.");
     }
 
+    // A key is stored in text and jsonb, which refuse NUL, so a key with any C0 control character is refused here.
     private static bool ValidKey(PublishedKey? key) =>
         key is not null && !string.IsNullOrWhiteSpace(key.SourceId) && !string.IsNullOrWhiteSpace(key.Kind) &&
-        !string.IsNullOrWhiteSpace(key.Identifier);
+        !string.IsNullOrWhiteSpace(key.Identifier) && !HasControl(key.SourceId) && !HasControl(key.Kind) &&
+        !HasControl(key.Identifier);
 
     private static PublishedKey KeyFromStorage(string storage)
     {

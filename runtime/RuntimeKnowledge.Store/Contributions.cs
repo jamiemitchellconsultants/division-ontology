@@ -243,6 +243,21 @@ public sealed class ContributionStore(Db db, TimeProvider? clock = null)
         return body is null ? null : ReadJson<RuntimeContribution>(body);
     }
 
+    /// <summary><see cref="FindAsync"/> for many ids in one round trip, keyed by id; unknown ids are absent.</summary>
+    internal static async Task<Dictionary<Guid, RuntimeContribution>> FindManyAsync(NpgsqlTransaction tx,
+        ProjectionState state, IReadOnlyCollection<Guid> ids, CancellationToken token)
+    {
+        var found = new Dictionary<Guid, RuntimeContribution>();
+        if (ids.Count == 0) return found;
+        await using var command = Command(tx, """
+            SELECT contribution_id, body::text FROM workspace_projection.contributions
+             WHERE generation = $1 AND contribution_id = ANY($2::uuid[])
+            """, state.Generation, ids.Distinct().ToArray());
+        await using var rows = await command.ExecuteReaderAsync(token);
+        while (await rows.ReadAsync(token)) found[rows.GetGuid(0)] = ReadJson<RuntimeContribution>(rows.GetString(1));
+        return found;
+    }
+
     internal static async Task ApplyRecordedAsync(NpgsqlTransaction tx, ProjectionState state,
         ContributionChange change, CancellationToken token)
     {

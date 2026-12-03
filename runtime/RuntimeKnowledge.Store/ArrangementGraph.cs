@@ -12,8 +12,6 @@ internal static class ArrangementGraph
     /// <summary>Held entities per open page (Global constraints).</summary>
     public const int PageSize = 200;
 
-    private const int NeighbourPage = 101;
-
     /// <summary>
     /// The order in which an arrangement opens: the focus first, then every other held key by squared distance from
     /// the focus's saved position, then by the key's storage form with ordinal comparison.
@@ -68,9 +66,18 @@ internal static class ArrangementGraph
             edges.AddRange(await AgeGraph.EdgesAmongAsync(tx, state.GraphName, earlierKeys, sliceKeys, snapshot, token));
         }
 
-        // Every published relationship's record in one read, rather than one ReadPublishedAsync per edge.
+        // Every published relationship's record in one read, rather than one ReadPublishedAsync per edge; likewise every
+        // runtime relationship, and every runtime endpoint the slice did not already resolve.
         var published = await GraphQueries.ReadPublishedManyAsync(tx, state,
             edges.Where(edge => edge.Scope != "runtime").Select(edge => edge.EdgeKey).ToArray(), token);
+        var runtimeIds = edges.Where(edge => edge.Scope == "runtime").Select(edge => Guid.Parse(edge.EdgeKey)).Distinct().ToArray();
+        var runtimes = await RuntimeRelationshipsAsync(tx, state, runtimeIds, token);
+        var unresolved = runtimes.Values.SelectMany(runtime => new[] { runtime.Relationship!.From, runtime.Relationship.To })
+            .Where(key => !endpoints.ContainsKey(key.StorageKey)).DistinctBy(key => key.StorageKey, StringComparer.Ordinal).ToArray();
+        if (unresolved.Length > 0)
+            foreach (var (key, endpoint) in await GraphQueries.EndpointsAsync(tx, state, unresolved, token))
+                endpoints[key] = endpoint;
+
         var steps = new List<TraversalStep>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (scope, edgeKey, _, _) in edges)
@@ -78,12 +85,11 @@ internal static class ArrangementGraph
             if (scope == "runtime")
             {
                 if (!seen.Add("r:" + edgeKey)) continue;
-                var runtime = await ContributionStore.FindAsync(tx, state, Guid.Parse(edgeKey), token);
-                if (runtime is not { Relationship: { } relationship, Removed: false })
-                    throw new InvalidOperationException("AGE edge lacks an active runtime relationship.");
-                var from = await ResolveAsync(relationship.From) ??
+                var runtime = runtimes[Guid.Parse(edgeKey)];
+                var relationship = runtime.Relationship!;
+                var from = endpoints[relationship.From.StorageKey] ??
                     throw new InvalidOperationException("Missing recorded runtime endpoint.");
-                var to = await ResolveAsync(relationship.To) ??
+                var to = endpoints[relationship.To.StorageKey] ??
                     throw new InvalidOperationException("Missing recorded runtime endpoint.");
                 if (!from.Available || !to.Available) continue;
                 steps.Add(GraphQueries.RuntimeStep(runtime, relationship, from, to, "outgoing"));
@@ -97,68 +103,57 @@ internal static class ArrangementGraph
             }
         }
         return new ArrangementSlice(entities, steps, unavailable);
-
-        async Task<EndpointContext?> ResolveAsync(PublishedKey key)
-        {
-            if (endpoints.TryGetValue(key.StorageKey, out var known)) return known;
-            return endpoints[key.StorageKey] = await GraphQueries.EndpointAsync(tx, state, key, token);
-        }
     }
 
     /// <summary>
     /// Lowercase hex SHA-256 over the sorted, <c>\n</c>-joined identities of every relationship a held key has in
     /// the direction: <c>p:&lt;edge storage key&gt;</c> for the active snapshot's relationships, and
     /// <c>r:&lt;guid D&gt;</c> for runtime relationships whose endpoints are both available, as traversal decides by
-    /// default. Identities are compared ordinally and counted once.
+    /// default. Identities are compared ordinally and counted once. The held keys are read set by set, a bounded
+    /// chunk per graph query, and the runtime relationships and their endpoints in one batch each.
     /// </summary>
     public static async Task<string> FingerprintAsync(NpgsqlTransaction tx, ProjectionState state,
         IReadOnlyCollection<PublishedKey> keys, string direction, CancellationToken token)
     {
         var snapshot = state.RequireSnapshot();
         var identities = new HashSet<string>(StringComparer.Ordinal);
-        var available = new Dictionary<string, bool>(StringComparer.Ordinal);
-        var seenRuntime = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var at in keys.Select(key => key.StorageKey).Distinct(StringComparer.Ordinal))
+        var runtimeKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var chunk in keys.Select(key => key.StorageKey).Distinct(StringComparer.Ordinal).Chunk(FingerprintChunk))
         {
-            foreach (var edgeKey in await EdgeKeysAsync(tx, state.GraphName, at, snapshot, direction, token))
+            foreach (var edgeKey in await AgeGraph.EdgeKeysAtAsync(tx, state.GraphName, chunk, snapshot, direction, token))
                 identities.Add("p:" + edgeKey);
-            foreach (var edgeKey in await EdgeKeysAsync(tx, state.GraphName, at, "runtime", direction, token))
-            {
-                if (!seenRuntime.Add(edgeKey)) continue;
-                var runtime = await ContributionStore.FindAsync(tx, state, Guid.Parse(edgeKey), token);
-                if (runtime is not { Relationship: { } relationship, Removed: false })
-                    throw new InvalidOperationException("AGE edge lacks an active runtime relationship.");
-                if (await AvailableAsync(relationship.From) && await AvailableAsync(relationship.To))
-                    identities.Add("r:" + runtime.Id.ToString("D"));
-            }
+            runtimeKeys.UnionWith(await AgeGraph.EdgeKeysAtAsync(tx, state.GraphName, chunk, "runtime", direction, token));
         }
+
+        var runtimes = await RuntimeRelationshipsAsync(tx, state, runtimeKeys.Select(Guid.Parse).Distinct().ToArray(), token);
+        var resolved = await ContributionStore.ResolveEndpointsAsync(tx, state,
+            runtimes.Values.SelectMany(runtime => new[] { runtime.Relationship!.From, runtime.Relationship.To }).ToArray(), token);
+        foreach (var runtime in runtimes.Values)
+            if (Available(runtime.Relationship!.From) && Available(runtime.Relationship.To))
+                identities.Add("r:" + runtime.Id.ToString("D"));
 
         var text = string.Join('\n', identities.Order(StringComparer.Ordinal));
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
-        async Task<bool> AvailableAsync(PublishedKey key)
-        {
-            if (available.TryGetValue(key.StorageKey, out var known)) return known;
-            var entity = await ContributionStore.ResolveEndpointAsync(tx, state, key, token);
-            return available[key.StorageKey] = entity is not null && entity.Provenance.SnapshotId == snapshot;
-        }
+        bool Available(PublishedKey key) =>
+            resolved.TryGetValue(key.StorageKey, out var entity) && entity.Provenance.SnapshotId == snapshot;
     }
 
-    private static async Task<List<string>> EdgeKeysAsync(NpgsqlTransaction tx, string graph, string at, string scope,
-        string direction, CancellationToken token)
+    // The keys of the held entities per fingerprint graph query: AGE checks list membership row by row, so the list is bounded.
+    private const int FingerprintChunk = AgeGraph.MaxAmongKeys;
+
+    // Every runtime relationship an AGE edge names, in one read. An edge without an active runtime relationship is a broken
+    // projection, as it was when each edge was read on its own.
+    private static async Task<Dictionary<Guid, RuntimeContribution>> RuntimeRelationshipsAsync(NpgsqlTransaction tx,
+        ProjectionState state, IReadOnlyCollection<Guid> ids, CancellationToken token)
     {
-        var keys = new List<string>();
-        var after = "";
-        while (true)
-        {
-            var page = await AgeGraph.NeighborsAsync(tx, graph, at, scope, direction, token, after, NeighbourPage);
-            keys.AddRange(page.Select(row => row.EdgeKey));
-            if (page.Count < NeighbourPage) return keys;
-            after = page[^1].EdgeKey;
-        }
+        var found = await ContributionStore.FindManyAsync(tx, state, ids, token);
+        foreach (var id in ids)
+            if (found.GetValueOrDefault(id) is not { Relationship: not null, Removed: false })
+                throw new InvalidOperationException("AGE edge lacks an active runtime relationship.");
+        return found;
     }
 }
-
 /// <summary>One open page's entities, relationships and unavailable keys.</summary>
 internal sealed record ArrangementSlice(IReadOnlyList<TraversalEntity> Entities, IReadOnlyList<TraversalStep> Relationships,
     IReadOnlyList<PublishedKey> Unavailable);

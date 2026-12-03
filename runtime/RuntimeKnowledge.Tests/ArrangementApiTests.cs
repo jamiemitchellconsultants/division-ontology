@@ -256,6 +256,23 @@ public sealed class ArrangementApiTests
     }
 
     [Fact]
+    public async Task A_name_or_key_with_a_nul_character_is_invalid_not_a_server_error()
+    {
+        await using var api = await OpenAsync();
+        var client = api.ClientWithToken(Read);
+        await AssertProblemAsync(await client.PostAsJsonAsync("/api/arrangements", Draft(api.Scenario, "Ordering\0view"),
+            WorkspaceJson.Options), (HttpStatusCode)422, "invalidArrangement");
+        var good = Draft(api.Scenario);
+        var nul = new PublishedKey("fixture/source", "node", "https://example.test/x\0");
+        await AssertProblemAsync(await client.PostAsJsonAsync("/api/arrangements",
+            good with { Positions = [.. good.Positions, new HeldPosition(nul, 1, 1)] }, WorkspaceJson.Options),
+            (HttpStatusCode)422, "invalidArrangement");
+        var saved = await CreateAsync(client, good);
+        await AssertProblemAsync(await RenameAsync(client, saved.Id, 1, "Hand\0offs"), (HttpStatusCode)422, "invalidArrangement");
+        Assert.Equal(1L, await RowCountAsync(api));
+    }
+
+    [Fact]
     public async Task Opening_pages_through_the_arrangement_and_links_the_next_page()                     // B14
     {
         await using var api = await OpenAsync();

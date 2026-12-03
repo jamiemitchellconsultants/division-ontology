@@ -86,6 +86,50 @@ public sealed class ArrangementStoreTests
         Assert.Equal(new string('n', 100), (await store.GetAsync(scenario.Actor, false, saved.Id, None))!.Name);
     }
 
+    // Postgres refuses NUL in text and jsonb, so a control character must be refused as invalid, not reach the database.
+    [Theory]
+    [InlineData("Ordering\0view")]
+    [InlineData("Ordering\u0001view")]
+    [InlineData("Ordering\tview")]
+    [InlineData("Ordering\nview")]
+    [InlineData("Ordering\u001fview")]
+    public async Task A_name_with_a_control_character_is_invalid(string name)
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.CreateAsync(scenario.Actor, false, Draft(scenario, name), None));
+        Assert.Equal("invalidArrangement", error.Code);
+        var saved = await store.CreateAsync(scenario.Actor, false, Draft(scenario), None);
+        var rename = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.RenameAsync(scenario.Actor, false, saved.Id, 1, name, None));
+        Assert.Equal("invalidArrangement", rename.Code);
+        Assert.Equal(1L, await EventCount(scenario, ArrangementStore.Saved));
+    }
+
+    [Theory]
+    [InlineData("fixture\0source", "node", "x")]
+    [InlineData("fixture/source", "no\u0002de", "x")]
+    [InlineData("fixture/source", "node", "https://example.test/x\0")]
+    [InlineData("fixture/source", "node", "https://example.test/\nx")]
+    public async Task A_key_with_a_control_character_is_invalid(string source, string kind, string identifier)
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var good = Draft(scenario);
+        var bad = new PublishedKey(source, kind, identifier);
+        foreach (var draft in new[]
+                 {
+                     good with { Positions = [.. good.Positions, new HeldPosition(bad, 1, 1)] },
+                     good with { Focus = bad, Positions = [.. good.Positions, new HeldPosition(bad, 1, 1)] }
+                 })
+        {
+            var error = await Assert.ThrowsAsync<WorkspaceException>(() => store.CreateAsync(scenario.Actor, false, draft, None));
+            Assert.Equal("invalidArrangement", error.Code);
+        }
+        Assert.Equal(0L, await EventCount(scenario, ArrangementStore.Saved));
+    }
+
     [Theory]
     [InlineData("sideways", 1.0)]
     [InlineData("outgoing", 0.0)]
@@ -365,6 +409,105 @@ public sealed class ArrangementStoreTests
         await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Replaced", replace: true), None);
         Assert.Equal(0L, await DefaultCount(scenario));
     }
+
+    // R21, R22: the fingerprint is read before the journal head lock, after the cheap refusals.
+    [Fact]
+    public async Task A_refused_change_is_refused_before_any_fingerprint_or_lock()
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var created = await store.CreateAsync(scenario.Actor, false, Draft(scenario), None);
+        Assert.Equal(1, store.Fingerprints);
+        store.BeforeLock = () => throw new InvalidOperationException("The lock was reached.");
+        var changes = new ArrangementChanges(1, scenario.Hub, "both", new ArrangementViewport(0, 0, 1), Positions(scenario, 450));
+
+        foreach (var (attempt, code) in new (Func<Task>, string)[]
+                 {
+                     (() => store.SaveAsync(scenario.Actor, false, created.Id, changes with { ExpectedVersion = 2 }, None), "versionConflict"),
+                     (() => store.SaveAsync(Other, false, created.Id, changes, None), "arrangementNotAllowed"),
+                     (() => store.SaveAsync(scenario.Actor, false, Guid.NewGuid(), changes, None), "arrangementNotFound"),
+                     (() => store.RenameAsync(scenario.Actor, false, created.Id, 2, "New name", None), "versionConflict"),
+                     (() => store.RenameAsync(Other, false, created.Id, 1, "New name", None), "arrangementNotAllowed"),
+                     (() => store.DeleteAsync(scenario.Actor, false, created.Id, 2, None), "versionConflict"),
+                     (() => store.DeleteAsync(Other, false, Guid.NewGuid(), 1, None), "arrangementNotFound")
+                 })
+            Assert.Equal(code, (await Assert.ThrowsAsync<WorkspaceException>(attempt)).Code);
+        Assert.Equal(1, store.Fingerprints);
+
+        // A rename keeps the stored fingerprint, so it computes none.
+        store.BeforeLock = null;
+        await store.RenameAsync(scenario.Actor, false, created.Id, 1, "New name", None);
+        Assert.Equal(1, store.Fingerprints);
+        Assert.Equal(2L, await EventCount(scenario, ArrangementStore.Saved));
+    }
+
+    [Fact]
+    public async Task A_snapshot_activated_between_the_read_and_the_lock_is_the_one_recorded_and_fingerprinted()
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var before = await FingerprintAsync(scenario, Keys(Positions(scenario, 450)), "outgoing");
+        string? shrunk = null;
+        store.BeforeLock = async () =>
+        {
+            store.BeforeLock = null;
+            shrunk = await scenario.ActivateTraversalAsync("arrangement-shrunk");
+        };
+
+        var saved = await store.CreateAsync(scenario.Actor, false, Draft(scenario), None);
+
+        var after = await FingerprintAsync(scenario, Keys(Positions(scenario, 450)), "outgoing");
+        Assert.NotEqual(before, after);
+        Assert.Equal(after, await FingerprintColumn(scenario, saved.Id));
+        Assert.Equal(shrunk, (await store.GetAsync(scenario.Actor, false, saved.Id, None))!.SnapshotId);
+        Assert.Equal(shrunk, await ScalarAsync<string>(scenario,
+            "SELECT snapshot_id FROM workspace_journal.events WHERE aggregate_id = $1 AND aggregate_revision = 1", saved.Id));
+        Assert.Equal(2, store.Fingerprints);
+    }
+
+    [Fact]
+    public async Task A_runtime_relationship_added_between_the_read_and_the_lock_is_fingerprinted()
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var created = await store.CreateAsync(scenario.Actor, false, Draft(scenario), None);
+        store.BeforeLock = async () =>
+        {
+            store.BeforeLock = null;
+            await new ContributionStore(scenario.Db).ApplyAsync(scenario.Actor,
+                new CreateRelationship(scenario.Hub, Scenario.TraversalKey("s0"), RelationshipMeaning.Published(Scenario.TraversalType)), None);
+        };
+
+        await store.SaveAsync(scenario.Actor, false, created.Id,
+            new ArrangementChanges(1, scenario.Hub, "outgoing", new ArrangementViewport(0, 0, 1), Positions(scenario, 450)), None);
+
+        Assert.Equal(await FingerprintAsync(scenario, Keys(Positions(scenario, 450)), "outgoing"),
+            await FingerprintColumn(scenario, created.Id));
+        Assert.NotEqual(await FingerprintColumn(scenario, created.Id), await ScalarAsync<string>(scenario,
+            "SELECT payload->>'fingerprint' FROM workspace_journal.events WHERE aggregate_id = $1 AND aggregate_revision = 1", created.Id));
+        Assert.Equal(3, store.Fingerprints);
+    }
+
+    [Fact]
+    public async Task Only_arrangement_events_between_the_read_and_the_lock_keep_the_fingerprint_read_before_it()
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        store.BeforeLock = async () =>
+        {
+            store.BeforeLock = null;
+            await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Another view"), None);
+        };
+
+        var saved = await store.CreateAsync(scenario.Actor, false, Draft(scenario), None);
+
+        // One fingerprint for each create, and none again under the lock.
+        Assert.Equal(2, store.Fingerprints);
+        Assert.Equal(await FingerprintAsync(scenario, Keys(Positions(scenario, 450)), "outgoing"), await FingerprintColumn(scenario, saved.Id));
+    }
+
+    private static IReadOnlyCollection<PublishedKey> Keys(IReadOnlyList<HeldPosition> positions) =>
+        positions.Select(position => position.Key).ToArray();
 
     [Fact]
     public async Task The_outgoing_fingerprint_covers_only_relationships_leaving_held_keys()  // ADR 0050

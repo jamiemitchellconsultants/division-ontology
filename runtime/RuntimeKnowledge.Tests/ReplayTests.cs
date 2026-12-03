@@ -154,13 +154,14 @@ public sealed class ReplayTests
 
     [Fact]
     [Trait("Category", "Database")]
-    public async Task A_held_key_with_quotes_newlines_and_backslashes_still_digests_and_rebuilds()  // Q7, R15
+    public async Task A_held_key_with_quotes_and_backslashes_still_digests_and_rebuilds()  // Q7, R15
     {
         await using var s = await Scenario.OpenAsync();
         await s.ActivateTraversalAsync("arrangement");
         var store = new ArrangementStore(s.Db);
-        // Any reader can hold such a key; the digest must not depend on its text being valid bytea input.
-        var awkward = new PublishedKey("fixture/T", "node", "https://fixture.test/t#a\"b\nc\\d\\\\x41\\u0000");
+        // Any reader can hold such a key; the digest must not depend on its text being valid bytea input. A control
+        // character such as a newline is refused when the arrangement is saved, so the key has only escapes in text.
+        var awkward = new PublishedKey("fixture/T", "node", "https://fixture.test/t#a\"b\\nc\\d\\\\x41\\u0000");
         var draft = Draft(s, "Awkward keys") with { Positions = [.. Positions(s, 3), new HeldPosition(awkward, 99, -1)] };
         var saved = await store.CreateAsync(s.Actor, false, draft, None);
         Assert.Contains(awkward, (await store.GetAsync(s.Actor, false, saved.Id, None))!.Positions.Select(p => p.Key));
@@ -180,7 +181,9 @@ public sealed class ReplayTests
     [InlineData("zoomNotPositive")]
     [InlineData("payloadNotAnArrangement")]
     [InlineData("defaultMarked")]
-    public async Task A_journal_with_an_impossible_arrangement_event_fails_the_rebuild(string mutation)  // ADR 0049
+    [InlineData("ownerFlipped")]
+    [InlineData("scopeFlipped")]
+    public async Task A_journal_with_an_impossible_arrangement_event_fails_the_rebuild(string mutation)  // ADR 0049, R25
     {
         await using var s = await Scenario.OpenAsync();
         await s.ActivateTraversalAsync("arrangement");
@@ -195,6 +198,9 @@ public sealed class ReplayTests
             "fingerprintNotHex" => "jsonb_set(jsonb_set(payload, '{fingerprint}', '\"not hex\"'), '{version}', '2')",
             "zoomNotPositive" => "jsonb_set(jsonb_set(payload, '{viewport,zoom}', '0'), '{version}', '2')",
             "payloadNotAnArrangement" => "jsonb_build_object('arrangementId', 'not an id', 'version', 2)",
+            // A later save may not move the arrangement to another owner or scope (R25).
+            "ownerFlipped" => "jsonb_set(jsonb_set(payload, '{owner,subject}', '\"someone-else\"'), '{version}', '2')",
+            "scopeFlipped" => "jsonb_set(jsonb_set(payload, '{scope}', '\"shared\"'), '{version}', '2')",
             _ => "jsonb_build_object('focusKey', 'x', 'arrangementId', $2::uuid)"
         };
         var type = mutation switch
@@ -218,6 +224,37 @@ public sealed class ReplayTests
         var error = await Assert.ThrowsAsync<WorkspaceException>(() => replay.RebuildAsync(live.ThroughPosition, None));
         Assert.Equal("invalidJournal", error.Code);
         Assert.Equal(live, await replay.DescribeCurrentAsync(None));
+    }
+
+    [Fact]
+    [Trait("Category", "Database")]
+    public async Task The_digest_covers_every_arrangement_column_but_the_generation()  // R25
+    {
+        await using var s = await Scenario.OpenAsync();
+        await s.ActivateTraversalAsync("arrangement");
+        var store = new ArrangementStore(s.Db);
+        var saved = await store.CreateAsync(s.Actor, false, Draft(s, "Ordering view by warehouse"), None);
+        var replay = new ReplayStore(s.Db, s.Bundles);
+        var live = await replay.DescribeCurrentAsync(None);
+        Assert.Equal(live.StateDigest, (await replay.RebuildAsync(live.ThroughPosition, None)).StateDigest);
+
+        // Each change to a column the old digest left out, or could not tell apart, changes the digest.
+        var digest = (await replay.DescribeCurrentAsync(None)).StateDigest;
+        foreach (var change in new[]
+                 {
+                     "owner_subject = 'someone-else'", "owner_issuer = 'https://elsewhere.test'",
+                     "created_by_subject = 'someone-else'", "saved_by_issuer = 'https://elsewhere.test'",
+                     "saved_at = saved_at + interval '1 second'", "changed_at = changed_at + interval '1 second'",
+                     "snapshot_id = repeat('0', 64)", "name = 'Ordering view', focus_key = focus_key || ' by warehouse'"
+                 })
+        {
+            var current = await replay.DescribeCurrentAsync(None);
+            await Execute(s, $"UPDATE workspace_projection.arrangements SET {change} WHERE generation = $1 AND arrangement_id = $2",
+                current.Generation, saved.Id);
+            var next = (await replay.DescribeCurrentAsync(None)).StateDigest;
+            Assert.True(digest != next, $"The digest did not change with {change}");
+            digest = next;
+        }
     }
 
     private static IReadOnlyList<HeldPosition> Positions(Scenario scenario, int count, double y = 0) =>

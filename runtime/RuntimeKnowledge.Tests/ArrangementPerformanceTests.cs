@@ -12,8 +12,8 @@ public sealed class ArrangementPerformanceCollection;
 
 /// <summary>
 /// A database-level stand-in for Q1 (ruling R20): page one of an opened arrangement against the one-hop traversal that
-/// automatic placement requests first, on the 450-entity <c>arrangement</c> fixture. Also reports how long a save holds
-/// the journal head lock, how long the last page takes and how large page one is.
+/// automatic placement requests first, on the 450-entity <c>arrangement</c> fixture. Also reports how long a save reads its
+/// fingerprint before the journal head lock and then holds the lock, how long the last page takes and how large page one is.
 /// </summary>
 [Collection("Arrangement performance")]
 [Trait("Category", "Performance")]
@@ -34,22 +34,30 @@ public sealed class ArrangementPerformanceTests(ITestOutputHelper output)
         ArrangementDraft Draft(int n) => new($"Performance {n}", "personal", scenario.Hub, "outgoing",
             new ArrangementViewport(0, 0, 1), positions);
 
-        // The journal head lock is taken straight after the transaction begins and released by its commit, so the
-        // whole CreateAsync bounds it from above; BeforeCommit marks the point just before the commit.
+        // R21, R22: the fingerprint is read before the journal head lock. BeforeLock marks the end of that read,
+        // AfterLock the moment the lock is held and BeforeCommit the point just before the commit that releases it, so
+        // the lock is held from AfterLock until CreateAsync returns.
         var watch = new Stopwatch();
-        double beforeCommitMs = 0;
+        double preparedMs = 0, lockedMs = 0, beforeCommitMs = 0;
+        store.BeforeLock = () => { preparedMs = watch.Elapsed.TotalMilliseconds; return Task.CompletedTask; };
+        store.AfterLock = () => { lockedMs = watch.Elapsed.TotalMilliseconds; return Task.CompletedTask; };
         store.BeforeCommit = () => { beforeCommitMs = watch.Elapsed.TotalMilliseconds; return Task.CompletedTask; };
         var saved = await store.CreateAsync(scenario.Actor, false, Draft(0), None);       // warm-up
-        List<double> createMs = [], untilCommitMs = [];
+        List<double> createMs = [], preLockMs = [], lockHoldMs = [], lockedUntilCommitMs = [];
         for (var n = 1; n <= Samples; n++)
         {
             watch.Restart();
             await store.CreateAsync(scenario.Actor, false, Draft(n), None);
             watch.Stop();
             createMs.Add(watch.Elapsed.TotalMilliseconds);
-            untilCommitMs.Add(beforeCommitMs);
+            preLockMs.Add(preparedMs);
+            lockHoldMs.Add(watch.Elapsed.TotalMilliseconds - lockedMs);
+            lockedUntilCommitMs.Add(beforeCommitMs - lockedMs);
         }
+        store.BeforeLock = null;
+        store.AfterLock = null;
         store.BeforeCommit = null;
+        Assert.Equal(Samples + 1, store.Fingerprints);
 
         var traversal = new TraversalRequest(scenario.Hub, "outgoing", MaxDepth: 1);
         var first = await store.OpenAsync(scenario.Actor, false, saved.Id, null, None) ?? throw new InvalidOperationException();
@@ -91,8 +99,10 @@ public sealed class ArrangementPerformanceTests(ITestOutputHelper output)
             lastPage = new { medianMs = Median(lastPageMs), samplesMs = lastPageMs },
             save = new
             {
-                lockHoldUpperBoundMedianMs = Median(createMs), samplesMs = createMs,
-                untilBeforeCommitMedianMs = Median(untilCommitMs), untilBeforeCommitSamplesMs = untilCommitMs
+                wholeCreateMedianMs = Median(createMs), wholeCreateSamplesMs = createMs,
+                preLockFingerprintMedianMs = Median(preLockMs), preLockFingerprintSamplesMs = preLockMs,
+                lockHoldMedianMs = Median(lockHoldMs), lockHoldSamplesMs = lockHoldMs,
+                lockedUntilBeforeCommitMedianMs = Median(lockedUntilCommitMs), lockedUntilBeforeCommitSamplesMs = lockedUntilCommitMs
             }
         }, WorkspaceJson.Options));
 
