@@ -112,6 +112,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [102](#entry-let-phase-prs-link-and-retire-other-features-adrs) | 2026-12-03 | Let phase PRs link and retire other features' ADRs | product | ADRs stay owned by their feature, but another feature may retire one. It may change the status to superseded or deprecated and set `superseded-by` to an ADR that lists it in `supersedes`, and nothing else. |
 | [103](#entry-fix-stop-a-cached-graph-module-blanking-the-diagram-on-click) | 2026-12-03 | fix: stop a cached graph module blanking the diagram on click | product | The module URL names its content: a build-time hash of `graph-diagram.mjs` goes into the import path. Both Caddy configurations also send `no-cache` for static files, as production does. |
 | [104](#entry-ci-push-narrative-refreshes-with-the-division-writer-app-token) | 2026-12-03 | ci: push narrative refreshes with the division-writer App token | product | Narrative refreshes now push with the division-writer App token, so the push starts the required checks itself. `GITHUB_TOKEN` is kept only as a fallback for repositories where the App isn't configured. |
+| [105](#entry-docs-feature-rearrange-and-save-graph-layout-behaviours-307) | 2026-12-03 | docs(feature): rearrange and save graph layout behaviours (#307) | product | - An arrangement holds every entity drawn at save time, plus the viewport and direction. Entities are referenced by published identity, never copied, and never matched by label. |
 
 ---
 
@@ -2851,3 +2852,37 @@ Narrative refreshes now push with the division-writer App token, so the push sta
 ## Consequences
 
 Refreshed proposals become mergeable without manual intervention. The division-writer App now also writes to `automation/narrative-pr-*` branches, which widens where its credential is used. Newly created proposals are still opened with `GITHUB_TOKEN`, so their checks still have to be started by hand. If a refresh merges workflow-file changes from `main`, the push still needs a `workflows` permission that neither token has, and the action skips that branch with a warning, the same as before.
+
+---
+
+<a id="entry-docs-feature-rearrange-and-save-graph-layout-behaviours-307"></a>
+
+## Entry 105 — 2026-12-03 — docs(feature): rearrange and save graph layout behaviours (#307)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The vision for #305 lets readers drag graph entities and save named arrangements, managers share arrangements and mark defaults, arrangements survive graph changes, and the graph fill the window. Its handoff left open several questions: what an arrangement holds, how it relates to direction, what opens when a reader has their own arrangement, how links to personal arrangements behave, and how dragged positions interact with #277's Follow, Back and restarts.
+
+## Decision
+
+- An arrangement holds every entity drawn at save time, plus the viewport and direction. Entities are referenced by published identity, never copied, and never matched by label.
+- Opening an entity picks the reader's own most recently saved arrangement for it, then a manager's default, then automatic placement. An always-visible view picker shows and switches between the views for the current focus.
+- Personal arrangements are unlisted but readable by link to any signed-in reader, who can copy them. Only `ManageKnowledgeGraph` users share arrangements, change shared ones and mark defaults.
+- Held (dragged or restored) positions are never moved by expansion, and they survive Follow, Back and every restart for the life of the open explorer.
+- Moving without dragging, by keyboard or by a select-then-place action, is P1 for WCAG 2.2 2.5.7.
+- Rejected: opening the manager's default ahead of the reader's own arrangement; keeping personal arrangements private to their owner; discarding unsaved positions on restart.
+
+## Consequences
+
+- Readers keep their own picture of an entity even after a manager marks a default; B29 (P2) marks new or changed shared views in the picker.
+- Two of the analyst's calls are deferred to the user phase's walkthroughs (U25, U26). Quick multi-select of related entities is parked as #332. Arrangement retention for departed readers is deferred to #53.
+- Marking entities that are new to a reopened arrangement (B22) stays P2.
+- Storage, and how saved entities are fetched without walking the graph, are for the architect.
+
+---
+
+AI-Fingerprint: sha256:4ce5048d6239
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
