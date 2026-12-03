@@ -690,3 +690,28 @@ test('disarm makes the next background tap do nothing', async () => {
     cy.destroy();
   }
 });
+
+test('a move or drag of the armed node disarms it so the next background tap does nothing', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']]));
+    flush();
+    renderer.armMove('b');
+    renderer.moveBy('b', 10, 0);
+    assert.equal(moves.length, 1);
+    assert.equal(renderer.tapBackground({ x: 9, y: 9 }), false);
+    assert.equal(moves.length, 1);
+    renderer.armMove('b');
+    cy.getElementById('b').position({ x: 77, y: 88 });
+    cy.getElementById('b').emit('dragfree');
+    assert.equal(moves.length, 2);
+    assert.equal(renderer.tapBackground({ x: 9, y: 9 }), false);
+    renderer.armMove('b');
+    renderer.moveBy('c', 1, 1);
+    assert.equal(renderer.tapBackground({ x: 5, y: 6 }), true);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});

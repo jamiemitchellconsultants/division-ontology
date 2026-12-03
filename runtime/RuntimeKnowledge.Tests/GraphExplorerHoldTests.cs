@@ -301,4 +301,37 @@ public sealed class GraphExplorerHoldTests
 
         Assert.DoesNotContain(graph.FindAll("button"), button => button.TextContent.Trim() == "Move");
     }
+
+    [Fact]
+    public void ArmingMovesFocusToTheDiagramSoEscapeReachesIt()
+    {
+        using var context = GraphTestContext.Create(Api());
+        GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        Inspect(graph);
+        var before = context.JSInterop.Invocations.Count(call => call.Identifier.EndsWith("domWrapper.focus"));
+
+        Button(graph, "Move").Click();
+
+        graph.WaitForAssertion(() =>
+            Assert.Equal(before + 1, context.JSInterop.Invocations.Count(call => call.Identifier.EndsWith("domWrapper.focus"))));
+    }
+
+    [Fact]
+    public async Task AMoveOfTheArmedNodeEndsTheArmingSoEscapeDoesNotDisarmAgain()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        var id = Inspect(graph);
+        Button(graph, "Move").Click();
+        graph.WaitForAssertion(() => Assert.StartsWith("Click where", Status(graph)));
+
+        await Move(graph, id, 5, 5);
+        graph.WaitForAssertion(() => Assert.StartsWith("Moved ", Status(graph)));
+        graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+
+        Assert.Empty(canvas.Invocations["disarm"]);
+        Assert.StartsWith("Moved ", Status(graph));
+    }
 }

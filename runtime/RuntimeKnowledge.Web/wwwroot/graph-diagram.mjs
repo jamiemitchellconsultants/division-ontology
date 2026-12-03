@@ -238,7 +238,7 @@ export function createRenderer(cy, callbacks, options = {}) {
   let nodesById = new Map(), edgeEnds = [], edgeSlots = new Map(), waitingEdges = new Map();
   let pendingNodes = [], pendingEdges = [], scheduled = null, needsFit = false, disposed = false, lastReport = null;
   let moving = false, fitting = false, pendingFly = null, forceReport = false;
-  let held = {}, heldIds = new Set();
+  let held = {}, heldIds = new Set(), armedId = null;
 
   const nodeClasses = (element, node) => {
     element.toggleClass('focus', node.id === model.focus);
@@ -319,11 +319,11 @@ export function createRenderer(cy, callbacks, options = {}) {
     if (disposed || !nodesById.has(id)) return;
     putAt(id, x, y);
     held[id] = { x, y };
+    if (armedId === id) armedId = null;
     callbacks.moved?.([{ id, x, y }]);
     report();
   };
 
-  let armedId = null;
   const moveBy = (id, dx, dy) => {
     const spot = positions[id];
     if (spot) hold(id, spot.x + dx, spot.y + dy);
@@ -356,6 +356,7 @@ export function createRenderer(cy, callbacks, options = {}) {
       for (const { id, x, y } of moved) {
         putAt(id, x, y);
         held[id] = { x, y };
+        if (armedId === id) armedId = null;
       }
       callbacks.moved?.(moved);
       report();

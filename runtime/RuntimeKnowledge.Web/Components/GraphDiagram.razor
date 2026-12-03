@@ -317,7 +317,16 @@ else
     {
         expectedMove = id;
         armed = true;
-        return CallDiagram("armMove", id);
+        return ArmAndFocus(id);
+    }
+
+    // Focus moves to the diagram so Escape and the arrow keys reach it, not the Move button that was pressed.
+    private async ValueTask ArmAndFocus(string id)
+    {
+        await CallDiagram("armMove", id);
+        if (failed || disposed) return;
+        try { await host.FocusAsync(); }
+        catch (JSException) { }
     }
 
     private async Task OnKeyDown(KeyboardEventArgs args)
