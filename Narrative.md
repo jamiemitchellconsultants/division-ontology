@@ -109,6 +109,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [99](#entry-docs-feature-vision-for-rearranging-and-saving-graph-layouts) | 2026-12-03 | docs(feature): vision for rearranging and saving graph layouts | product | Readers can drag entities to rearrange the graph and save named arrangements for themselves. Workspace managers can also share arrangements and mark one as the default for an entity. Arrangements reopen by focus entity, by name or by link. |
 | [100](#entry-docs-record-the-deployed-q2-rerun-for-incremental-graph-expansion) | 2026-12-03 | docs: record the deployed Q2 rerun for incremental graph expansion | product | - Clear the Q2 exception on the strength of the deployed rerun at the amended build. - Keep the 2 December failure in the record as history. - Leave the VoiceOver deferral as it stands. |
 | [101](#entry-fix-reject-altered-traversal-cursors-whose-frontier-is-not-a-walk) | 2026-12-03 | fix: reject altered traversal cursors whose frontier is not a walk | product | - Validate restored frontiers against the same walk rules as the forward traversal, and reject violations as `invalidCursor`. - Keep cursors unsigned, as ADR 0020 decided. |
+| [102](#entry-fix-stop-a-cached-graph-module-blanking-the-diagram-on-click) | 2026-12-03 | fix: stop a cached graph module blanking the diagram on click | product | The module URL names its content: a build-time hash of `graph-diagram.mjs` goes into the import path. Both Caddy configurations also send `no-cache` for static files, as production does. |
 
 ---
 
@@ -2776,3 +2777,29 @@ ADR 0020 accepts a resolvable cursor alteration as "a client-chosen continuation
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
 AI-Fingerprint: sha256:d7819cb4d5ae
+
+---
+
+<a id="entry-fix-stop-a-cached-graph-module-blanking-the-diagram-on-click"></a>
+
+## Entry 102 — 2026-12-03 — fix: stop a cached graph module blanking the diagram on click
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The browser renderer and the Blazor component share a render protocol, and 287a82a changed it from full models to deltas. The assemblies are always fresh, but the module was an unversioned file, and the Caddy servers sent no `Cache-Control` for it. A browser that had cached the old module therefore ran it against the new assemblies, and the diagram went blank on the first click. Production already sent `no-cache` from S3. The demo and home-lab servers did not.
+
+## Decision
+
+The module URL names its content: a build-time hash of `graph-diagram.mjs` goes into the import path. Both Caddy configurations also send `no-cache` for static files, as production does. I rejected headers alone, because they can't evict copies browsers already hold. I also rejected .NET's import-map asset fingerprinting: the module is loaded through a relative dynamic import with a retry query, and the acceptance scripts import it from the page's `data-graph-module` path.
+
+## Consequences
+
+A change to `graph-diagram.mjs` changes its URL, so browsers fetch it again, and the vendored cytoscape import, which reuses the module's query, is refetched too. Every static file is now revalidated on each load in every environment. That costs a conditional request per file, but a browser can't mix releases. Other unversioned files (`graph-navigation-mark.js`, `workspace.css`) rely only on the revalidation header.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+AI-Fingerprint: sha256:e9434dd19c2a
