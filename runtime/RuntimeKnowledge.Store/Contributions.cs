@@ -48,6 +48,7 @@ public sealed class ContributionStore(Db db, TimeProvider? clock = null)
                    aggregate_id, aggregate_revision, payload::text, snapshot_id
               FROM workspace_journal.events
               WHERE position > $1 AND aggregate_id IS NOT NULL AND event_type NOT LIKE 'assessment%'
+                AND event_type NOT LIKE 'arrangement%'
                 AND ($2::uuid IS NULL OR aggregate_id = $2)
               ORDER BY position LIMIT $3
             """, after, contributionId, request.Limit + 1);

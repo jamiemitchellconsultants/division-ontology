@@ -38,6 +38,7 @@ public partial class ApiProgram
         services.AddSingleton<IImpactBlockLeaseProvider>(provider => provider.GetRequiredService<ImpactBlockCache>());
         services.AddSingleton<ImpactSnapshotReader>();
         services.AddSingleton<AssessmentStore>(provider => new AssessmentStore(provider.GetRequiredService<Db>()));
+        services.AddSingleton<ArrangementStore>(provider => new ArrangementStore(provider.GetRequiredService<Db>()));
         services.AddSingleton<IEmbeddingProvider>(provider =>
         {
             var config = provider.GetRequiredService<IConfiguration>().GetSection("Workspace:Embeddings");

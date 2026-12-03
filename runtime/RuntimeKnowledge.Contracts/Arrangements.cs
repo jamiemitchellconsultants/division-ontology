@@ -1,0 +1,22 @@
+namespace RuntimeKnowledge.Contracts;
+
+/// <summary>The graph point at the centre of the view and the zoom, so a view restores at any window size (Q9).</summary>
+public sealed record ArrangementViewport(double CentreX, double CentreY, double Zoom);
+
+/// <summary>A held entity's position in graph coordinates, keyed by its published identity.</summary>
+public sealed record HeldPosition(PublishedKey Key, double X, double Y);
+
+/// <summary>A new arrangement. With <paramref name="ReplaceExisting"/>, a same-name arrangement the caller may change
+/// is deleted in the same transaction.</summary>
+public sealed record ArrangementDraft(string Name, string Scope, PublishedKey Focus, string Direction,
+    ArrangementViewport Viewport, IReadOnlyList<HeldPosition> Positions, bool ReplaceExisting = false);
+
+/// <summary>A save over an existing arrangement, checked against the version the caller opened.</summary>
+public sealed record ArrangementChanges(int ExpectedVersion, PublishedKey Focus, string Direction,
+    ArrangementViewport Viewport, IReadOnlyList<HeldPosition> Positions);
+
+public sealed record ArrangementRecord(Guid Id, int Version, string Name, string Scope, Actor Owner, PublishedKey Focus,
+    string Direction, ArrangementViewport Viewport, IReadOnlyList<HeldPosition> Positions, string SnapshotId,
+    Actor CreatedBy, Actor LastSavedBy, DateTimeOffset SavedAt, bool IsDefault, bool CanChange);
+
+public sealed record ArrangementSaved(Guid Id, int Version, long Position);

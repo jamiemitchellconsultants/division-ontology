@@ -1,0 +1,350 @@
+using System.Security.Cryptography;
+using System.Text;
+using Npgsql;
+using RuntimeKnowledge.Contracts;
+using RuntimeKnowledge.Store;
+using Xunit;
+
+namespace RuntimeKnowledge.Tests;
+
+[Trait("Category", "Database")]
+public sealed class ArrangementStoreTests
+{
+    private static readonly CancellationToken None = CancellationToken.None;
+    private static readonly Actor Other = new("https://issuer.test", "other");
+
+    private static async Task<(Scenario Scenario, ArrangementStore Store)> OpenAsync()
+    {
+        var scenario = await Scenario.OpenAsync();
+        await scenario.ActivateTraversalAsync("arrangement");
+        return (scenario, new ArrangementStore(scenario.Db));
+    }
+
+    // The focus hub at (0, 0), then s0, s1, ... at x = index * 10.
+    private static IReadOnlyList<HeldPosition> Positions(Scenario scenario, int count, double y = 0) =>
+        Enumerable.Range(0, count).Select(index =>
+            new HeldPosition(index == 0 ? scenario.Hub : Scenario.TraversalKey($"s{index - 1}"), index * 10, y)).ToArray();
+
+    private static ArrangementDraft Draft(Scenario scenario, string name = "Ordering view", string scope = "personal",
+        bool replace = false, string direction = "outgoing", double zoom = 1.25) =>
+        new(name, scope, scenario.Hub, direction, new ArrangementViewport(10, 20, zoom), Positions(scenario, 450), replace);
+
+    [Fact]
+    public async Task Create_appends_one_event_and_returns_every_position()           // B8
+    {
+        await using var scenario = await Scenario.OpenAsync();
+        var snapshot = await scenario.ActivateTraversalAsync("arrangement");
+        var store = new ArrangementStore(scenario.Db);
+        var draft = new ArrangementDraft("  Ordering view ", "personal", scenario.Hub, "outgoing",
+            new ArrangementViewport(10, 20, 1.25), Positions(scenario, 450));
+        var saved = await store.CreateAsync(scenario.Actor, canManage: false, draft, None);
+        var record = await store.GetAsync(scenario.Actor, false, saved.Id, None);
+        Assert.Equal(1, saved.Version);
+        Assert.Equal(1, record!.Version);
+        Assert.Equal("Ordering view", record.Name);
+        Assert.Equal("personal", record.Scope);
+        Assert.Equal(scenario.Actor, record.Owner);
+        Assert.Equal(scenario.Actor, record.CreatedBy);
+        Assert.Equal(scenario.Actor, record.LastSavedBy);
+        Assert.Equal(scenario.Hub, record.Focus);
+        Assert.Equal("outgoing", record.Direction);
+        Assert.Equal(450, record.Positions.Count);
+        Assert.Equal(draft.Positions, record.Positions);
+        Assert.Equal(new ArrangementViewport(10, 20, 1.25), record.Viewport);
+        Assert.Equal(snapshot, record.SnapshotId);
+        Assert.False(record.IsDefault);
+        Assert.Matches("^[0-9a-f]{64}$", await FingerprintColumn(scenario, saved.Id));
+        Assert.Equal(1L, await EventCount(scenario, ArrangementStore.Saved));
+        Assert.Equal(saved.Position, await ScalarAsync<long>(scenario,
+            "SELECT position FROM workspace_journal.events WHERE aggregate_id = $1 AND aggregate_revision = 1", saved.Id));
+        Assert.True(record.CanChange);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(null)]
+    public async Task An_empty_name_is_invalid(string? name)                           // B8
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.CreateAsync(scenario.Actor, false, Draft(scenario, name!), None));
+        Assert.Equal("invalidArrangement", error.Code);
+        Assert.Equal(0L, await EventCount(scenario, ArrangementStore.Saved));
+    }
+
+    [Fact]
+    public async Task A_name_of_101_characters_is_invalid_but_100_after_trimming_is_kept()  // B8
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.CreateAsync(scenario.Actor, false, Draft(scenario, new string('n', 101)), None));
+        Assert.Equal("invalidArrangement", error.Code);
+        var saved = await store.CreateAsync(scenario.Actor, false, Draft(scenario, " " + new string('n', 100) + " "), None);
+        Assert.Equal(new string('n', 100), (await store.GetAsync(scenario.Actor, false, saved.Id, None))!.Name);
+    }
+
+    [Theory]
+    [InlineData("sideways", 1.0)]
+    [InlineData("outgoing", 0.0)]
+    [InlineData("outgoing", -1.0)]
+    [InlineData("outgoing", double.NaN)]
+    public async Task An_unknown_direction_or_a_zoom_that_is_not_positive_is_invalid(string direction, double zoom)
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.CreateAsync(scenario.Actor, false, Draft(scenario, direction: direction, zoom: zoom), None));
+        Assert.Equal("invalidArrangement", error.Code);
+    }
+
+    [Fact]
+    public async Task Positions_must_hold_the_focus_once_each_with_finite_coordinates()
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var good = Draft(scenario);
+        foreach (var bad in new[]
+                 {
+                     good with { Positions = good.Positions.Skip(1).ToArray() },
+                     good with { Positions = [.. good.Positions, good.Positions[3]] },
+                     good with { Positions = [.. good.Positions.Take(10), new HeldPosition(Scenario.TraversalKey("x"), double.PositiveInfinity, 0)] },
+                     good with { Positions = [] },
+                     good with { Scope = "public" }
+                 })
+        {
+            var error = await Assert.ThrowsAsync<WorkspaceException>(() => store.CreateAsync(scenario.Actor, false, bad, None));
+            Assert.Equal("invalidArrangement", error.Code);
+        }
+        Assert.Equal(0L, await EventCount(scenario, ArrangementStore.Saved));
+    }
+
+    [Fact]
+    public async Task A_duplicate_personal_name_ignoring_case_is_taken_but_another_owner_may_use_it()  // B8
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Ordering view"), None);
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.CreateAsync(scenario.Actor, false, Draft(scenario, " ORDERING VIEW"), None));
+        Assert.Equal("arrangementNameTaken", error.Code);
+        var others = await store.CreateAsync(Other, false, Draft(scenario, "ordering view"), None);
+        Assert.Equal(Other, (await store.GetAsync(Other, false, others.Id, None))!.Owner);
+        Assert.Equal(2L, await EventCount(scenario, ArrangementStore.Saved));
+    }
+
+    [Fact]
+    public async Task Replacing_a_same_named_arrangement_deletes_it_and_saves_the_new_one()  // B8
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var first = await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Ordering view"), None);
+        var second = await store.CreateAsync(scenario.Actor, false, Draft(scenario, "ordering VIEW", replace: true), None);
+        Assert.NotEqual(first.Id, second.Id);
+        Assert.Null(await store.GetAsync(scenario.Actor, false, first.Id, None));
+        Assert.Equal("ordering VIEW", (await store.GetAsync(scenario.Actor, false, second.Id, None))!.Name);
+        Assert.Equal(2L, await EventCount(scenario, ArrangementStore.Saved));
+        Assert.Equal(1L, await EventCount(scenario, ArrangementStore.Deleted));
+        Assert.Equal(2, await ScalarAsync<int>(scenario,
+            "SELECT aggregate_revision FROM workspace_journal.events WHERE event_type = 'arrangementDeleted' AND aggregate_id = $1", first.Id));
+    }
+
+    [Fact]
+    public async Task A_replacement_that_fails_before_commit_keeps_the_old_arrangement()   // B8
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var first = await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Ordering view"), None);
+        store.BeforeCommit = () => throw new InvalidOperationException("interrupted");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.CreateAsync(scenario.Actor, false, Draft(scenario, "Ordering view", replace: true), None));
+        Assert.NotNull(await store.GetAsync(scenario.Actor, false, first.Id, None));
+        Assert.Equal(1L, await ScalarAsync<long>(scenario, "SELECT count(*) FROM workspace_journal.events WHERE event_type LIKE 'arrangement%'"));
+        Assert.Equal(1L, await ScalarAsync<long>(scenario, "SELECT count(*) FROM workspace_projection.arrangements"));
+    }
+
+    [Fact]
+    public async Task A_shared_arrangement_without_manage_is_not_allowed()              // B16
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.CreateAsync(scenario.Actor, false, Draft(scenario, scope: "shared"), None));
+        Assert.Equal("arrangementNotAllowed", error.Code);
+        Assert.Equal(0L, await EventCount(scenario, ArrangementStore.Saved));
+        var shared = await store.CreateAsync(scenario.Actor, true, Draft(scenario, scope: "shared"), None);
+        Assert.Equal("shared", (await store.GetAsync(Other, false, shared.Id, None))!.Scope);
+    }
+
+    [Fact]
+    public async Task Saving_the_expected_version_bumps_it_and_replaces_the_positions()  // B9
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var created = await store.CreateAsync(scenario.Actor, false, Draft(scenario), None);
+        var moved = Positions(scenario, 20, y: 5);
+        var saved = await store.SaveAsync(scenario.Actor, false, created.Id,
+            new ArrangementChanges(1, scenario.Hub, "both", new ArrangementViewport(-3, 4, 0.5), moved), None);
+        Assert.Equal(created.Id, saved.Id);
+        Assert.Equal(2, saved.Version);
+        var record = (await store.GetAsync(scenario.Actor, false, created.Id, None))!;
+        Assert.Equal(2, record.Version);
+        Assert.Equal(moved, record.Positions);
+        Assert.Equal("both", record.Direction);
+        Assert.Equal(new ArrangementViewport(-3, 4, 0.5), record.Viewport);
+        Assert.Equal("Ordering view", record.Name);
+        Assert.Equal(2L, await EventCount(scenario, ArrangementStore.Saved));
+    }
+
+    [Fact]
+    public async Task A_stale_version_is_a_conflict_and_changes_nothing()                // B9, B20
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var created = await store.CreateAsync(scenario.Actor, false, Draft(scenario), None);
+        var first = Positions(scenario, 20, y: 5);
+        await store.SaveAsync(scenario.Actor, false, created.Id,
+            new ArrangementChanges(1, scenario.Hub, "outgoing", new ArrangementViewport(0, 0, 1), first), None);
+        var before = await FingerprintColumn(scenario, created.Id);
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() => store.SaveAsync(scenario.Actor, false, created.Id,
+            new ArrangementChanges(1, scenario.Hub, "incoming", new ArrangementViewport(9, 9, 2), Positions(scenario, 3, y: 7)), None));
+        Assert.Equal("versionConflict", error.Code);
+        var record = (await store.GetAsync(scenario.Actor, false, created.Id, None))!;
+        Assert.Equal(2, record.Version);
+        Assert.Equal(first, record.Positions);
+        Assert.Equal("outgoing", record.Direction);
+        Assert.Equal(new ArrangementViewport(0, 0, 1), record.Viewport);
+        Assert.Equal(before, await FingerprintColumn(scenario, created.Id));
+        Assert.Equal(2L, await EventCount(scenario, ArrangementStore.Saved));
+    }
+
+    [Fact]
+    public async Task Another_reader_cannot_save_a_personal_arrangement()                // B10
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var created = await store.CreateAsync(scenario.Actor, false, Draft(scenario), None);
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() => store.SaveAsync(Other, true, created.Id,
+            new ArrangementChanges(1, scenario.Hub, "outgoing", new ArrangementViewport(0, 0, 1), Positions(scenario, 3)), None));
+        Assert.Equal("arrangementNotAllowed", error.Code);
+        Assert.Equal(1, (await store.GetAsync(scenario.Actor, false, created.Id, None))!.Version);
+        var missing = await Assert.ThrowsAsync<WorkspaceException>(() => store.SaveAsync(scenario.Actor, false, Guid.NewGuid(),
+            new ArrangementChanges(1, scenario.Hub, "outgoing", new ArrangementViewport(0, 0, 1), Positions(scenario, 3)), None));
+        Assert.Equal("arrangementNotFound", missing.Code);
+    }
+
+    [Fact]
+    public async Task Any_reader_can_read_a_personal_arrangement_without_changing_it()   // B10, B12
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var created = await store.CreateAsync(scenario.Actor, false, Draft(scenario), None);
+        var record = await store.GetAsync(Other, true, created.Id, None);
+        Assert.NotNull(record);
+        Assert.Equal(scenario.Actor, record.Owner);
+        Assert.Equal(450, record.Positions.Count);
+        Assert.False(record.CanChange);
+        Assert.Null(await store.GetAsync(Other, false, Guid.NewGuid(), None));
+    }
+
+    [Fact]
+    public async Task The_outgoing_fingerprint_covers_only_relationships_leaving_held_keys()  // ADR 0050
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var __ = scenario;
+        var leaving = Enumerable.Range(0, 449).Select(i => "p:" + Scenario.TraversalEdgeKey($"hub-s{i}").StorageKey);
+        Assert.Equal(Hash(leaving), await FingerprintAsync(scenario, [scenario.Hub], "outgoing"));
+        Assert.Equal(Hash(["p:" + Scenario.TraversalEdgeKey("s0-s1").StorageKey]),
+            await FingerprintAsync(scenario, [Scenario.TraversalKey("s0")], "outgoing"));
+        Assert.Equal(Hash(["p:" + Scenario.TraversalEdgeKey("hub-s1").StorageKey, "p:" + Scenario.TraversalEdgeKey("s0-s1").StorageKey]),
+            await FingerprintAsync(scenario, [Scenario.TraversalKey("s1")], "incoming"));
+        // s0-s1 touches both held keys and counts once.
+        Assert.Equal(Hash(["p:" + Scenario.TraversalEdgeKey("hub-s0").StorageKey, "p:" + Scenario.TraversalEdgeKey("hub-s1").StorageKey,
+                "p:" + Scenario.TraversalEdgeKey("s0-s1").StorageKey]),
+            await FingerprintAsync(scenario, [Scenario.TraversalKey("s0"), Scenario.TraversalKey("s1")], "both"));
+    }
+
+    [Fact]
+    public async Task A_runtime_relationship_changes_the_fingerprint_but_an_annotation_does_not()  // ADR 0050
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var __ = scenario;
+        var contributions = new ContributionStore(scenario.Db);
+        var before = await FingerprintAsync(scenario, [scenario.Hub], "outgoing");
+        await contributions.ApplyAsync(scenario.Actor, new CreateAnnotation(scenario.Hub, "businessExplanation", "Hub notes."), None);
+        Assert.Equal(before, await FingerprintAsync(scenario, [scenario.Hub], "outgoing"));
+        var relationship = await contributions.ApplyAsync(scenario.Actor,
+            new CreateRelationship(scenario.Hub, Scenario.TraversalKey("s0"), RelationshipMeaning.Published(Scenario.TraversalType)), None);
+        var after = await FingerprintAsync(scenario, [scenario.Hub], "outgoing");
+        Assert.NotEqual(before, after);
+        var expected = Enumerable.Range(0, 449).Select(i => "p:" + Scenario.TraversalEdgeKey($"hub-s{i}").StorageKey)
+            .Append("r:" + relationship.Id.ToString("D"));
+        Assert.Equal(Hash(expected), after);
+    }
+
+    [Fact]
+    public async Task A_runtime_relationship_with_an_unavailable_endpoint_is_left_out()   // ADR 0050, default unavailable-endpoint rule
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var __ = scenario;
+        await new ContributionStore(scenario.Db).ApplyAsync(scenario.Actor,
+            new CreateRelationship(scenario.Hub, Scenario.TraversalKey("s5"), RelationshipMeaning.Published(Scenario.TraversalType)), None);
+        await scenario.ActivateTraversalAsync("arrangement-shrunk");
+        var leaving = Enumerable.Range(0, 449).Where(i => i != 5).Select(i => "p:" + Scenario.TraversalEdgeKey($"hub-s{i}").StorageKey);
+        Assert.Equal(Hash(leaving), await FingerprintAsync(scenario, [scenario.Hub], "outgoing"));
+    }
+
+    [Fact]
+    public async Task Saving_an_arrangement_leaves_contribution_history_readable()
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        await new ContributionStore(scenario.Db).ApplyAsync(scenario.Actor, new CreateAnnotation(scenario.Hub, "businessExplanation", "Hub notes."), None);
+        await store.CreateAsync(scenario.Actor, false, Draft(scenario), None);
+        var history = await new ContributionStore(scenario.Db).HistoryAsync(null, new PageRequest(), None);
+        Assert.Single(history.Entries);
+    }
+
+    [Fact]
+    public async Task The_arrangement_tables_grant_the_workspace_roles_their_privileges()
+    {
+        await using var scenario = await Scenario.OpenAsync();
+        foreach (var role in new[] { "workspace_api", "workspace_publisher" })
+            foreach (var table in new[] { "workspace_projection.arrangements", "workspace_projection.arrangement_defaults" })
+                foreach (var privilege in new[] { "SELECT", "INSERT", "UPDATE", "DELETE" })
+                    Assert.Equal(privilege != "DELETE", await ScalarAsync<bool>(scenario,
+                        $"SELECT has_table_privilege('{role}', '{table}', '{privilege}')"));
+        foreach (var privilege in new[] { "SELECT", "INSERT", "UPDATE", "DELETE" })
+            Assert.True(await ScalarAsync<bool>(scenario,
+                $"SELECT has_table_privilege('workspace_api', 'workspace_state.arrangement_views', '{privilege}')"));
+        Assert.True(await ScalarAsync<bool>(scenario, "SELECT has_schema_privilege('workspace_api', 'workspace_state', 'USAGE')"));
+    }
+
+    private static string Hash(IEnumerable<string> identities) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n',
+            identities.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)))));
+
+    private static async Task<string> FingerprintAsync(Scenario scenario, IReadOnlyCollection<PublishedKey> keys, string direction)
+    {
+        await using var connection = await scenario.Db.OpenAsync(None);
+        await using var tx = await connection.BeginTransactionAsync(None);
+        var state = await WorkspaceSql.ReadStateAsync(tx, None);
+        return await ArrangementGraph.FingerprintAsync(tx, state, keys, direction, None);
+    }
+
+    private static Task<string> FingerprintColumn(Scenario scenario, Guid id) =>
+        ScalarAsync<string>(scenario, "SELECT fingerprint FROM workspace_projection.arrangements WHERE arrangement_id = $1", id);
+
+    private static Task<long> EventCount(Scenario scenario, string type) =>
+        ScalarAsync<long>(scenario, "SELECT count(*) FROM workspace_journal.events WHERE event_type = $1", type);
+
+    private static async Task<T> ScalarAsync<T>(Scenario scenario, string sql, params object[] values)
+    {
+        await using var connection = await scenario.Db.OpenAsync(None);
+        await using var command = new NpgsqlCommand(sql, connection);
+        foreach (var value in values) command.Parameters.AddWithValue(value);
+        return (T)(await command.ExecuteScalarAsync(None))!;
+    }
+}
