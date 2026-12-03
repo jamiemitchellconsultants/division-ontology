@@ -103,9 +103,10 @@ This document records what was asked, what was decided, why, and what followed.
 | [93](#entry-plan-incremental-graph-expansion-277) | 2026-12-01 | Plan incremental graph expansion (#277) | product | Build progressive opening first, followed by viewport-driven expansion, fly navigation, acceptance measurements and label visibility. Use generation and draw-revision acknowledgements to prevent stale geometry from declaring coverage. |
 | [94](#entry-build-incremental-graph-expansion-277) | 2026-12-02 | Build incremental graph expansion (#277) | product | - Scale the threshold by the device pixel ratio, so labels hide at the same zoom (0.5 and below) on standard and high-density screens. The plan's value of 8 still applies at a pixel ratio of 1. |
 | [95](#entry-say-the-graph-is-filling-until-a-followed-view-reports-297) | 2026-12-02 | Say the graph is filling until a followed view reports (#297) | product | - Treat a Covered stop as provisional after a Follow: say "Filling in the graph…" until the diagram reports the view it flew to. - Guarantee that report by having every fly arm the settle timer and force one report. |
-| [96](#entry-fix-let-the-graph-diagram-grow-with-the-window-height) | 2026-12-03 | fix: let the graph diagram grow with the window height | product | - Grow the diagram with the window and keep the stacked layout. - Rejected: moving Details into a column beside the diagram on wide windows. It would keep graph and details on screen together, but it is a larger layout change. |
-| [97](#entry-fix-send-the-graph-diagram-only-what-changed-282-q2-amendment) | 2026-12-03 | fix: send the graph diagram only what changed (#282 Q2 amendment) | product | - Send the diagram only what changed, instead of the whole graph on every change. Everything in an exploration is append-only, so no removal protocol is needed. - No behaviour, component or ADR changes. |
-| [98](#entry-docs-feature-vision-for-rearranging-and-saving-graph-layouts) | 2026-12-03 | docs(feature): vision for rearranging and saving graph layouts | product | Readers can drag entities to rearrange the graph and save named arrangements for themselves. Workspace managers can also share arrangements and mark one as the default for an entity. Arrangements reopen by focus entity, by name or by link. |
+| [96](#entry-accept-incremental-graph-expansion-283) | 2026-12-03 | Accept incremental graph expansion (#283) | product | Complete User acceptance with those two recorded exceptions. Apply the documented `gate-override` to this User-phase pull request because Build #282 remains open for the deferred responsiveness investigation. |
+| [97](#entry-fix-let-the-graph-diagram-grow-with-the-window-height) | 2026-12-03 | fix: let the graph diagram grow with the window height | product | - Grow the diagram with the window and keep the stacked layout. - Rejected: moving Details into a column beside the diagram on wide windows. It would keep graph and details on screen together, but it is a larger layout change. |
+| [98](#entry-fix-send-the-graph-diagram-only-what-changed-282-q2-amendment) | 2026-12-03 | fix: send the graph diagram only what changed (#282 Q2 amendment) | product | - Send the diagram only what changed, instead of the whole graph on every change. Everything in an exploration is append-only, so no removal protocol is needed. - No behaviour, component or ADR changes. |
+| [99](#entry-docs-feature-vision-for-rearranging-and-saving-graph-layouts) | 2026-12-03 | docs(feature): vision for rearranging and saving graph layouts | product | Readers can drag entities to rearrange the graph and save named arrangements for themselves. Workspace managers can also share arrangements and mark one as the default for an entity. Arrangements reopen by focus entity, by name or by link. |
 
 ---
 
@@ -2607,9 +2608,33 @@ AI-Fingerprint: sha256:5975542baec7
 
 ---
 
+<a id="entry-accept-incremental-graph-expansion-283"></a>
+
+## Entry 96 — 2026-12-03 — Accept incremental graph expansion (#283)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The deployed Q2 miss reopened Build #282. The User phase gathered the remaining walkthrough and test evidence under a temporary override. Jamie deferred the performance investigation and manual VoiceOver listening, then directed the User phase to close.
+
+## Decision
+
+Complete User acceptance with those two recorded exceptions. Apply the documented `gate-override` to this User-phase pull request because Build #282 remains open for the deferred responsiveness investigation.
+
+## Consequences
+
+The User phase closes with the observed Q2 failure and the unperformed VoiceOver listening check in the acceptance record. The 500 ms target still applies. Build #282 and performance evidence #289 remain available for follow-up, and the viewport issue remains on #304.
+
+GitHub Actions runs the required merge-policy check under the repository’s workflow-specific event policy. [Actions policy](https://github.com/jamiemitchellconsultants/division-ontology/settings/actions/rules/20147)
+
+AI-Fingerprint: sha256:138da7708a2c
+
+---
+
 <a id="entry-fix-let-the-graph-diagram-grow-with-the-window-height"></a>
 
-## Entry 96 — 2026-12-03 — fix: let the graph diagram grow with the window height
+## Entry 97 — 2026-12-03 — fix: let the graph diagram grow with the window height
 
 *Kind: product. Status: accepted.*
 
@@ -2639,7 +2664,7 @@ AI-Fingerprint: sha256:8f9976e6389f
 
 <a id="entry-fix-send-the-graph-diagram-only-what-changed-282-q2-amendment"></a>
 
-## Entry 97 — 2026-12-03 — fix: send the graph diagram only what changed (#282 Q2 amendment)
+## Entry 98 — 2026-12-03 — fix: send the graph diagram only what changed (#282 Q2 amendment)
 
 *Kind: product. Status: accepted.*
 
@@ -2671,7 +2696,7 @@ AI-Fingerprint: sha256:b346d5311e34
 
 <a id="entry-docs-feature-vision-for-rearranging-and-saving-graph-layouts"></a>
 
-## Entry 98 — 2026-12-03 — docs(feature): vision for rearranging and saving graph layouts
+## Entry 99 — 2026-12-03 — docs(feature): vision for rearranging and saving graph layouts
 
 *Kind: product. Status: accepted.*
 
