@@ -28,6 +28,7 @@ The workspace's authentication, CI and deployment already serve the explorer, so
 | [3 — Fly to a node](../../../detailed-implementations/incremental-graph-expansion/i3-fly-to-a-node.md) | B14, B17, B19 | Q6, Q7 | 8–9 |
 | [4 — Measure for acceptance](../../../detailed-implementations/incremental-graph-expansion/i4-measure-for-acceptance.md) | B15, B16 | Q1, Q2, Q5, Q6, Q9, Q10 | 10–13 |
 | [5 — Level of detail](../../../detailed-implementations/incremental-graph-expansion/i5-level-of-detail.md) | B11 | Q2, Q7 | 14 |
+| [A1 — Incremental diagram updates (amendment for #282)](../../../detailed-implementations/incremental-graph-expansion/a1-incremental-diagram-updates.md) | none new; keeps B2, B4, B6, B7, B9, B14, B19 | Q2, Q6, Q10 | 15–16 |
 
 - All behaviours are P1 except B11 (P2), which is last.
 - B12 (failure and out-of-date handling) is in increment 1 rather than with navigation, because automatic expansion issues many requests and is not deployable without retry and reload.
@@ -362,3 +363,27 @@ The workspace's authentication, CI and deployment already serve the explorer, so
 - [ ] Commit `feat: hide graph labels too small to read` and push.
 
 **Increment 5 boundary.** Post the final handoff to the user persona.
+
+## Amendment A1 — Incremental diagram updates
+
+User acceptance pushed back on the build ([#282](https://github.com/jamiemitchellconsultants/division-ontology/issues/282)): the deployed large-fixture run recorded a 702 ms input-to-frame gap against Q2's 500 ms limit, while the Mac passed at about 260 ms. Local diagnosis on 3 December 2026 isolated the cause. Adding 300 ms of network latency lowered the gap to 125 ms. Slowing the CPU 4× raised it to 1,305 ms. The long frames were main-thread work that grew with the loaded graph: on every revision `GraphDiagram` rebuilt and sent the whole model (1.3 MB of JSON at 1,500 nodes), the renderer re-applied data and classes to every element, and each candidate report re-encoded every loaded node id. The deployed browser runs on a slower Windows host, so the same work crossed the limit there.
+
+### Task 15 — Attribute long frames in the acceptance harness
+
+**Files** Modify `deploy/workspace/graph-regression/measure-run.mjs`.
+
+- [ ] Add opt-in `GRAPH_MEASURE_CPU_THROTTLE` and `GRAPH_MEASURE_LATENCY_MS` emulation to the cap sample, and record long animation frames of 100 ms or more with their scripts in `expansion-report.json` under `diagnostics`.
+- [ ] Commit `test: attribute long frames in the graph expansion measurement` and push.
+
+### Task 16 — Send the diagram only what changed
+
+**Files** Modify `Services/GraphExploration.cs`, `Components/GraphDiagram.razor` and `wwwroot/graph-diagram.mjs`. Test `GraphDiagramUpdateTests.cs` and `test/graph-explorer-renderer.test.mjs`.
+
+- [ ] Write the tests: after the first render only new and changed nodes and edges are sent; a second edge between the same nodes resends the first as parallel; candidate ids map back to keys; the renderer keeps earlier elements, moves the focus and selection markers, and draws an edge once its late endpoint arrives.
+- [ ] Run them. Expect failures.
+- [ ] Implement: the exploration keeps an append-only change log; `GraphDiagram` caches node ids both ways and sends new arrivals, changed nodes and new edges; the renderer treats each render as upserts into the exploration it keeps until the generation changes.
+- [ ] Run them, the full JS suite and the graph .NET tests. Expect a pass. Rerun the large-fixture measurement unthrottled and at 4× CPU and check Q2.
+- [ ] Commit `fix: send the graph diagram only what changed` and push.
+
+**Amendment boundary.** Post the handoff to the user persona to rerun the deployed Q2 measurement.
+

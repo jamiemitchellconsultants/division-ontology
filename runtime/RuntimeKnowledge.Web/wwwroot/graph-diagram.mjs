@@ -156,6 +156,7 @@ export function reconcileEdges(cy, edges) {
     }
     element.toggleClass('workspace', edge.origin === 'runtime');
   }
+  return cy.collection(edges.map(edge => cy.getElementById(edge.id)));
 }
 
 export function createGraphMetrics(clock = () => performance.now(), nextFrame = callback => requestAnimationFrame(callback)) {
@@ -204,7 +205,10 @@ export function createRenderer(cy, callbacks, options = {}) {
   const requestFrame = options.requestFrame ?? (callback => requestAnimationFrame(callback));
   const cancelFrame = options.cancelFrame ?? (handle => cancelAnimationFrame(handle));
   const extent = options.extent ?? (() => cy.extent());
+  // A render carries only elements that are new or changed since the last one, so the renderer keeps the whole
+  // exploration here and a new generation starts it again.
   let generation, model, positions = {}, occupancy = new Set(), parents = {};
+  let nodesById = new Map(), edgeEnds = [], edgeSlots = new Map(), waitingEdges = new Map();
   let pendingNodes = [], pendingEdges = [], scheduled = null, needsFit = false, disposed = false, lastReport = null;
   let moving = false, fitting = false, pendingFly = null, forceReport = false;
 
@@ -213,6 +217,7 @@ export function createRenderer(cy, callbacks, options = {}) {
     element.toggleClass('busy', Boolean(node.busy));
     element.toggleClass('expanding', node.expansion === 'Expanding');
     element.toggleClass('failed', node.expansion === 'Failed');
+    element.toggleClass('inspected', node.id === model.selectedId);
   };
 
   const schedule = () => {
@@ -225,8 +230,7 @@ export function createRenderer(cy, callbacks, options = {}) {
 
   const drawBatch = () => {
     if (disposed || !model) return;
-    const byId = new Map(model.nodes.map(node => [node.id, node]));
-    const edgeEnds = model.edges.map(edge => ({ source: edge.source, target: edge.target }));
+    const byId = nodesById;
     let result = placeBeside(pendingNodes, edgeEnds, positions, occupancy, parents, frameBudget);
     let budget = frameBudget - result.placed.length;
     ({ positions, occupancy, parents } = result);
@@ -236,7 +240,7 @@ export function createRenderer(cy, callbacks, options = {}) {
       const remaining = [];
       for (const edge of pendingEdges) {
         if (budget > 0 && !cy.getElementById(edge.source).empty() && !cy.getElementById(edge.target).empty()) {
-          reconcileEdges(cy, [edge]);
+          reconcileEdges(cy, [edge]).toggleClass('inspected', edge.id === model.selectedId);
           budget--;
           drawn.push(edge.id);
         } else {
@@ -275,7 +279,8 @@ export function createRenderer(cy, callbacks, options = {}) {
   const report = () => {
     if (disposed || !model || moving) return;
     const fullyDrawn = pendingNodes.length === 0 && pendingEdges.length === 0;
-    const drawn = model.nodes.filter(node => Object.hasOwn(positions, node.id) && node.expansion === 'Unexpanded').map(node => node.id);
+    const drawn = [];
+    for (const node of nodesById.values()) if (node.expansion === 'Unexpanded' && Object.hasOwn(positions, node.id)) drawn.push(node.id);
     const ids = insideArea(expansionArea(extent()), positions, drawn);
     const key = `${generation}|${model.revision}|${fullyDrawn}|${ids.join(',')}`;
     if (key === lastReport && !forceReport) return;
@@ -317,6 +322,10 @@ export function createRenderer(cy, callbacks, options = {}) {
         generation = next.generation;
         callbacks.explorationStarted?.(generation);
         cy.elements().remove();
+        nodesById = new Map();
+        edgeEnds = [];
+        edgeSlots = new Map();
+        waitingEdges = new Map();
         positions = {};
         occupancy = new Set();
         parents = {};
@@ -331,23 +340,49 @@ export function createRenderer(cy, callbacks, options = {}) {
         if (scheduled !== null) cancelFrame(scheduled);
         scheduled = null;
       }
-      model = next;
-      const identities = new Set([...next.nodes, ...next.edges].map(element => element.id));
+      const previous = model;
+      model = { generation: next.generation, revision: next.revision, focus: next.focus, selectedId: next.selectedId };
+      const restyle = new Set([previous?.focus, previous?.selectedId, next.focus, next.selectedId].filter(Boolean));
       cy.batch(() => {
-        cy.elements().filter(element => !identities.has(element.id())).remove();
         for (const node of next.nodes) {
+          const known = nodesById.has(node.id);
+          nodesById.set(node.id, node);
+          restyle.delete(node.id);
           const element = cy.getElementById(node.id);
-          if (element.empty()) continue;
-          element.data(node);
-          nodeClasses(element, node);
+          if (!element.empty()) {
+            element.data(node);
+            nodeClasses(element, node);
+          } else if (!known && !Object.hasOwn(positions, node.id)) {
+            pendingNodes.push(node.id);
+          }
         }
-        reconcileEdges(cy, next.edges.filter(edge => !cy.getElementById(edge.id).empty()));
-        cy.elements('.inspected').removeClass('inspected');
-        if (next.selectedId) cy.getElementById(next.selectedId).addClass('inspected');
+        for (const id of restyle) {
+          const element = cy.getElementById(id);
+          if (element.empty()) continue;
+          if (nodesById.has(id)) nodeClasses(element, nodesById.get(id));
+          else element.toggleClass('inspected', id === model.selectedId);
+        }
+        for (const edge of next.edges) {
+          const ends = { source: edge.source, target: edge.target };
+          if (edgeSlots.has(edge.id)) edgeEnds[edgeSlots.get(edge.id)] = ends;
+          else {
+            edgeSlots.set(edge.id, edgeEnds.length);
+            edgeEnds.push(ends);
+          }
+          if (!cy.getElementById(edge.id).empty()) {
+            reconcileEdges(cy, [edge]);
+            continue;
+          }
+          const index = pendingEdges.findIndex(pending => pending.id === edge.id);
+          if (index >= 0) pendingEdges[index] = edge;
+          else waitingEdges.set(edge.id, edge);
+        }
+        for (const [id, edge] of waitingEdges) {
+          if (!nodesById.has(edge.source) || !nodesById.has(edge.target)) continue;
+          waitingEdges.delete(id);
+          pendingEdges.push(edge);
+        }
       });
-      pendingNodes = next.nodes.filter(node => !Object.hasOwn(positions, node.id)).map(node => node.id);
-      const known = new Set(next.nodes.map(node => node.id));
-      pendingEdges = next.edges.filter(edge => cy.getElementById(edge.id).empty() && known.has(edge.source) && known.has(edge.target));
       if (pendingNodes.length === 0 && pendingEdges.length === 0) {
         report();
         callbacks.idle?.();
