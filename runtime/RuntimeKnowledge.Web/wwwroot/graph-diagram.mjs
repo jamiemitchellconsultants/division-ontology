@@ -304,7 +304,7 @@ export function createRenderer(cy, callbacks, options = {}) {
     moving = false;
     report();
   }, options.settleMs ?? 250);
-  cy.on('viewport', () => {
+  cy.on('viewport resize', () => {
     if (disposed || fitting) return;
     moving = true;
     settled();
