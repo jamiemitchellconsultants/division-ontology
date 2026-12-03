@@ -591,7 +591,8 @@ export function mount(host, dotNetCallbacks) {
       if (!metrics.drawn && Object.keys(renderer.positions).length > 0) metrics.firstDraw(renderer.positions);
       flushStop();
     },
-    candidates: (generation, revision, ids, fullyDrawn) => call('ExpansionCandidates', generation, revision, ids, fullyDrawn)
+    candidates: (generation, revision, ids, fullyDrawn) => call('ExpansionCandidates', generation, revision, ids, fullyDrawn),
+    moved: list => call('NodesMoved', list)
   });
   bindGraphActions(cy, {
     inspect: id => call('InspectGraphItem', id),

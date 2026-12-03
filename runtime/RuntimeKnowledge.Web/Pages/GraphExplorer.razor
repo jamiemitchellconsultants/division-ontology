@@ -131,7 +131,7 @@ else
         <GraphDiagram @key="diagramAttempt" @ref="diagram" Exploration="view" Focus="focus" SelectedId="@current.SelectedId"
             ModulePath="@DiagramModulePath" OnRetry="RetryDiagram" OnFollow="Follow" OnInspect="Inspect"
             OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; }"
-            OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()" />
+            Memory="memory" OnRendered="DiagramRendered" OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()" />
         <GraphNeighbourList @ref="neighbours" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnInspect="InspectNeighbour" />
         @if (current.InspectorOpen)
         {
@@ -161,6 +161,9 @@ else
         GraphDiagram.GraphViewport? Viewport, string SelectedId, bool InspectorOpen);
 
     private readonly Stack<BackEntry> history = new();
+    private readonly LayoutMemory memory = new();
+    private GraphDiagram.GraphViewport? restartViewport;
+    private long restartGeneration = -1;
     private GraphExpansionScheduler scheduler = default!;
     private long generation;
     private bool diagramFailed;
@@ -214,6 +217,14 @@ else
         if (frame?.View.Generation != candidates.Generation) return Task.CompletedTask;
         awaitingFlight = false;
         return scheduler.OfferCandidates(candidates.Generation, candidates.Revision, candidates.Nodes, candidates.FullyDrawn);
+    }
+
+    private async Task DiagramRendered(long renderedGeneration)
+    {
+        if (restartViewport is not { } viewport || renderedGeneration != restartGeneration || diagram is null) return;
+        restartViewport = null;
+        restartGeneration = -1;
+        await diagram.RestoreViewportAsync(viewport);
     }
 
     private Task LoadMoreNode(PublishedKey node) => scheduler.LoadMore(node);
@@ -363,6 +374,14 @@ else
         refreshed = false;
         awaitingFlight = false;
         DismissError();
+        restartViewport = null;
+        restartGeneration = -1;
+        if (read.Kind is ReadKind.Direction or ReadKind.Reload && frame?.Focus == read.Query.Focus && diagram is not null)
+        {
+            var captured = await diagram.CaptureViewportAsync();
+            if (id != requestId) return;
+            restartViewport = captured;
+        }
         try
         {
             if (session is null)
@@ -415,6 +434,7 @@ else
         view.MarkExpanding(focus);
         view.Merge(focus, page);
         diagramFailed = false;
+        restartGeneration = restartViewport is null ? -1 : view.Generation;
         if (read.Kind == ReadKind.Reload && frame is { InspectorOpen: true } current &&
             (current.DetachedRelationshipId is not null || view.Edges.Any(edge => edge.Id == current.SelectedId) ||
              view.Nodes.Keys.Any(key => WorkspaceLinks.GraphNodeId(key) == current.SelectedId)))

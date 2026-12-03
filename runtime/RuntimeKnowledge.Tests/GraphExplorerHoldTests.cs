@@ -1,0 +1,142 @@
+using System.Text.Json;
+using Bunit;
+using RuntimeKnowledge.Contracts;
+using RuntimeKnowledge.Web.Pages;
+using RuntimeKnowledge.Web.Components;
+using RuntimeKnowledge.Web.Services;
+using Xunit;
+using static RuntimeKnowledge.Tests.GraphExplorerNavigationTests;
+
+namespace RuntimeKnowledge.Tests;
+
+public sealed class GraphExplorerHoldTests
+{
+    private static readonly PublishedKey Ecommerce = new("fixture/ecommerce", "concept", "https://example.test/ecommerce#Order");
+    private static readonly PublishedKey Warehouse = new("fixture/warehouse", "node", "https://example.test/warehouse#Order");
+    private static readonly string WarehouseId = WorkspaceLinks.GraphNodeId(Warehouse);
+
+    private static ReadHandler Api() => new((request, _) => Task.FromResult(Json(Page(request.Start, label: request.Direction))));
+
+    private static JsonElement Model(BunitJSModuleInterop canvas, int index) =>
+        JsonSerializer.SerializeToElement(canvas.Invocations["render"][index].Arguments[0], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+    private static JsonElement Held(JsonElement model) => model.GetProperty("held");
+
+    private static Task Move(IRenderedComponent<GraphExplorer> graph, string id, double x, double y)
+    {
+        var instance = graph.FindComponent<GraphDiagram>().Instance;
+        return graph.InvokeAsync(() => instance.NodesMoved([new GraphDiagram.MovedNode(id, x, y)]));
+    }
+
+    [Fact]
+    public async Task ADragIsHeldAndTheNextRenderCarriesIt()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
+        Assert.Empty(Held(Model(canvas, 0)).EnumerateObject());
+
+        await Move(graph, WarehouseId, 900, 40);
+
+        graph.WaitForAssertion(() => Assert.Equal(2, canvas.Invocations["render"].Count));
+        var point = Held(Model(canvas, 1)).GetProperty(WarehouseId);
+        Assert.Equal(900, point.GetProperty("x").GetDouble());
+        Assert.Equal(40, point.GetProperty("y").GetDouble());
+    }
+
+    [Fact]
+    public async Task ADirectionChangeSendsTheWholeHeldMapOnTheNewGeneration()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
+        await Move(graph, WarehouseId, 900, 40);
+        graph.WaitForAssertion(() => Assert.Equal(2, canvas.Invocations["render"].Count));
+        var firstGeneration = Model(canvas, 0).GetProperty("generation").GetInt64();
+
+        graph.Find("select[aria-label=Direction]").Change("incoming");
+
+        graph.WaitForAssertion(() =>
+        {
+            var last = Model(canvas, canvas.Invocations["render"].Count - 1);
+            Assert.NotEqual(firstGeneration, last.GetProperty("generation").GetInt64());
+            Assert.Equal(900, Held(last).GetProperty(WarehouseId).GetProperty("x").GetDouble());
+            Assert.Equal(40, Held(last).GetProperty(WarehouseId).GetProperty("y").GetDouble());
+        });
+    }
+
+    [Fact]
+    public async Task ReloadWithAnUnchangedFocusRestoresTheCapturedViewportAfterTheFirstRender()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(request.Start == Warehouse
+            ? Page(Warehouse) with { SnapshotId = "newer" }
+            : Page(Ecommerce, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var viewport = new GraphDiagram.GraphViewport(new(30, 50), 1.75);
+        canvas.Setup<GraphDiagram.GraphViewport>("captureViewport").SetResult(viewport);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Contains("Handoff", graph.Markup));
+        graph.Find("button[data-graph-follow]").Click();
+        graph.WaitForAssertion(() => Assert.Contains(Warehouse.SourceId, graph.Find("h1").TextContent));
+        var instance = graph.FindComponent<GraphDiagram>().Instance;
+        await graph.InvokeAsync(() => instance.ExpansionCandidates(instance.Exploration.Generation, instance.Exploration.Revision, [WarehouseId], true));
+        Button(graph, "Reload");
+        var captures = canvas.Invocations["captureViewport"].Count;
+        var renders = canvas.Invocations["render"].Count;
+        var reads = api.Requests.Count;
+
+        Button(graph, "Reload").Click();
+
+        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["restoreViewport"]));
+        Assert.Equal(captures + 1, canvas.Invocations["captureViewport"].Count);
+        Assert.Equal(viewport, canvas.Invocations["restoreViewport"][0].Arguments[0]);
+        Assert.Equal(renders + 1, canvas.Invocations["render"].Count);
+        Assert.True(Model(canvas, renders).GetProperty("generation").GetInt64() > Model(canvas, renders - 1).GetProperty("generation").GetInt64());
+        Assert.DoesNotContain(canvas.Invocations, call => call.Identifier == "fit");
+        Assert.True(api.Requests.Count > reads);
+    }
+
+    [Fact]
+    public async Task FollowThenBackWithoutAReloadLeavesTheHeldMapAlone()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(request.Start == Warehouse
+            ? Page(Warehouse) : Page(Ecommerce, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
+        await Move(graph, WarehouseId, 900, 40);
+        graph.WaitForAssertion(() => Assert.Equal(2, canvas.Invocations["render"].Count));
+        var memoryPoints = graph.FindComponent<GraphDiagram>().Instance.Memory!.Held.ToDictionary();
+        var generation = Model(canvas, 1).GetProperty("generation").GetInt64();
+
+        graph.Find("button[data-graph-follow]").Click();
+        graph.WaitForAssertion(() => Assert.Contains(Warehouse.SourceId, graph.Find("h1").TextContent));
+        Button(graph, "Back").Click();
+        graph.WaitForAssertion(() => Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent));
+
+        var renders = canvas.Invocations["render"].Count;
+        for (var i = 0; i < renders; i++)
+            Assert.Equal(generation, Model(canvas, i).GetProperty("generation").GetInt64());
+        Assert.Equal(memoryPoints, graph.FindComponent<GraphDiagram>().Instance.Memory!.Held.ToDictionary());
+        Assert.DoesNotContain(Held(Model(canvas, renders - 1)).EnumerateObject(),
+            entry => entry.Name == WarehouseId && entry.Value.GetProperty("x").GetDouble() != 900);
+    }
+
+    [Fact]
+    public async Task AnIdThatIsNotANodeHoldsNothing()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
+
+        await Move(graph, "n:not-a-node", 1, 2);
+
+        Assert.Empty(graph.FindComponent<GraphDiagram>().Instance.Memory!.Held);
+        Assert.Single(canvas.Invocations["render"]);
+    }
+}

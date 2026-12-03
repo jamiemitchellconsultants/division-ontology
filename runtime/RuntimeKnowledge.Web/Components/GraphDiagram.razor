@@ -22,21 +22,27 @@ else
     [Parameter] public EventCallback<bool> OnAvailability { get; set; }
     [Parameter] public EventCallback<GraphCandidates> OnCandidates { get; set; }
     [Parameter] public EventCallback<PublishedKey> OnLoadMore { get; set; }
+    [Parameter] public EventCallback<long> OnRendered { get; set; }
+    [Parameter] public LayoutMemory? Memory { get; set; }
     [Parameter] public string StopReason { get; set; } = "None";
 
     public sealed record GraphPoint(double X, double Y);
     public sealed record GraphViewport(GraphPoint Pan, double Zoom);
     public sealed record GraphCandidates(long Generation, long Revision, PublishedKey[] Nodes, bool FullyDrawn);
 
+    public sealed record MovedNode(string Id, double X, double Y);
+
     private sealed record DiagramNode(string Id, string Label, string Expansion, bool Busy);
     private sealed record DiagramEdge(string Id, string Source, string Target, string Label, string Origin, bool Parallel);
-    private sealed record DiagramModel(long Generation, long Revision, string Focus, string? SelectedId, DiagramNode[] Nodes, DiagramEdge[] Edges);
+    private sealed record DiagramModel(long Generation, long Revision, string Focus, string? SelectedId, DiagramNode[] Nodes, DiagramEdge[] Edges,
+        Dictionary<string, GraphPoint> Held);
 
     private ElementReference host;
     private DotNetObjectReference<GraphDiagram>? callbacks;
     private IJSObjectReference? module, diagram;
     private GraphExploration? rendered;
-    private long renderedRevision;
+    private long renderedRevision, renderedMemory = -1;
+    private readonly Dictionary<PublishedKey, HeldPoint> sentHeld = [];
     private PublishedKey? renderedFocus;
     private string? renderedSelection;
     private string renderedStop = "None";
@@ -82,6 +88,7 @@ else
 
             while (!disposed && !failed && (rendered != Exploration || renderedRevision != Exploration.Revision ||
                 renderedFocus != Focus || renderedSelection != SelectedId ||
+                renderedMemory != (Memory?.Revision ?? 0) ||
                 renderedStop != StopReason || renderedStopGeneration != Exploration.Generation))
             {
                 var view = Exploration;
@@ -89,6 +96,7 @@ else
                 var focus = Focus;
                 var selection = SelectedId;
                 var stop = StopReason;
+                var memory = Memory?.Revision ?? 0;
                 await diagram.InvokeVoidAsync("render", Changes(view, focus, selection));
                 if (stop != "None") await diagram.InvokeVoidAsync("markStop", stop, view.Nodes.Count);
                 renderedStop = stop;
@@ -97,6 +105,8 @@ else
                 renderedRevision = revision;
                 renderedFocus = focus;
                 renderedSelection = selection;
+                renderedMemory = memory;
+                await OnRendered.InvokeAsync(view.Generation);
             }
         }
         catch (JSException)
@@ -127,6 +137,7 @@ else
             unsentArrivals.Clear();
             sentKeys.Clear();
             pairs.Clear();
+            sentHeld.Clear();
         }
 
         var nodes = new List<DiagramNode>();
@@ -173,7 +184,16 @@ else
             }
             SendEdge(sentEdges, parallel);
         }
-        return new(view.Generation, view.Revision, Id(focus), selection, [.. nodes], [.. edges]);
+        // A new generation gets the whole held map, including keys not drawn yet: the diagram applies each when its node arrives.
+        var held = new Dictionary<string, GraphPoint>(StringComparer.Ordinal);
+        if (Memory is not null)
+            foreach (var (key, point) in Memory.Held.ToArray())
+                if (!sentHeld.TryGetValue(key, out var before) || before != point)
+                {
+                    sentHeld[key] = point;
+                    held[Id(key)] = new GraphPoint(point.X, point.Y);
+                }
+        return new(view.Generation, view.Revision, Id(focus), selection, [.. nodes], [.. edges], held);
 
         void SendNode(PublishedKey key)
         {
@@ -238,6 +258,17 @@ else
         if (disposed || generation != Exploration.Generation) return Task.CompletedTask;
         var nodes = ids.Select(Node).OfType<PublishedKey>().Distinct().ToArray();
         return OnCandidates.InvokeAsync(new GraphCandidates(generation, revision, nodes, fullyDrawn));
+    }
+
+    [JSInvokable]
+    public Task NodesMoved(MovedNode[] moved)
+    {
+        if (disposed || Memory is null) return Task.CompletedTask;
+        var points = moved.Where(node => Node(node.Id) is not null)
+            .Select(node => (keys[node.Id], new HeldPoint(node.X, node.Y))).ToArray();
+        if (points.Length == 0) return Task.CompletedTask;
+        Memory.Hold(points);
+        return InvokeAsync(StateHasChanged);
     }
 
     private PublishedKey? Node(string id) =>

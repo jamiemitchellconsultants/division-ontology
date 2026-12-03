@@ -152,7 +152,8 @@ public sealed class GraphExplorerNavigationTests
             Assert.Equal("incoming", graph.Find("select").GetAttribute("value"));
             Assert.Single(graph.FindAll("li[data-graph-edge]"));
             Assert.Equal("true", graph.FindAll("button[data-graph-inspect-edge]")[0].GetAttribute("aria-pressed"));
-            Assert.Equal(savedViewport, Assert.Single(diagram.VerifyInvoke("restoreViewport").Arguments));
+            // The direction change restores once after its own first render, and Back restores once more.
+            Assert.Equal([savedViewport, savedViewport], diagram.Invocations["restoreViewport"].Select(call => call.Arguments[0]));
             Assert.DoesNotContain(graph.FindAll("button"), button => button.TextContent.Trim() == "Back");
         });
         Assert.Equal(beforeBack, api.Requests.ToArray());
