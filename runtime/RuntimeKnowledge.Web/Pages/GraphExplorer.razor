@@ -131,7 +131,7 @@ else
 
         <GraphDiagram @key="diagramAttempt" @ref="diagram" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" Inspecting="current.InspectorOpen"
             ModulePath="@DiagramModulePath" OnRetry="RetryDiagram" OnFollow="Follow" OnInspect="Inspect"
-            OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; }"
+            OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; if (!available) moveStatus = null; }"
             Memory="memory" OnMoved="Moved" OnMoveCancelled="() => moveStatus = null" OnRendered="DiagramRendered" OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()" />
         <GraphNeighbourList @ref="neighbours" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnInspect="InspectNeighbour" />
         @if (current.InspectorOpen)
@@ -219,7 +219,7 @@ else
 
     private async Task ArmMove()
     {
-        if (frame is not { } current || diagram is null) return;
+        if (frame is not { } current || diagram is null || diagramFailed) return;
         var key = current.View.Nodes.Keys.FirstOrDefault(node => WorkspaceLinks.GraphNodeId(node) == current.SelectedId);
         if (key is null) return;
         moveStatus = $"Click where to put {Name(key)}";
@@ -258,6 +258,7 @@ else
         scheduler.Cancel();
         history.Clear();
         frame = null;
+        moveStatus = null;
         diagramAvailable = false;
         diagramFailed = false;
         session = null;

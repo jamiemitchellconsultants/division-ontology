@@ -39,7 +39,9 @@ export function holdNode(state, id, x, y) {
   return state;
 }
 
-export function placeBeside(newNodes, edges, positions, occupancy, parents = {}, limit = Infinity) {
+// Places new nodes beside a placed neighbour. The first node of an empty layout, or `origin` when given, starts at
+// (0, 0) instead, so a focus is not anchored beside nodes the reader put down before it arrived (B6).
+export function placeBeside(newNodes, edges, positions, occupancy, parents = {}, limit = Infinity, origin = null) {
   const placed = { ...positions };
   const taken = new Set(occupancy);
   const parentOf = { ...parents };
@@ -73,10 +75,11 @@ export function placeBeside(newNodes, edges, positions, occupancy, parents = {},
     }
   };
 
-  if (Object.keys(placed).length === 0 && newNodes.length > 0 && limit > 0) {
-    placed[newNodes[0]] = { x: 0, y: 0 };
+  const seed = origin ?? (Object.keys(placed).length === 0 ? newNodes[0] : undefined);
+  if (seed !== undefined && limit > 0 && newNodes.includes(seed) && !Object.hasOwn(placed, seed) && !taken.has(cellKey({ x: 0, y: 0 }))) {
+    placed[seed] = { x: 0, y: 0 };
     taken.add(cellKey({ x: 0, y: 0 }));
-    placedNow.push(newNodes[0]);
+    placedNow.push(seed);
   }
   let progress = true;
   while (progress && placedNow.length < limit) {
@@ -260,7 +263,11 @@ export function createRenderer(cy, callbacks, options = {}) {
     if (disposed || !model) return;
     const byId = nodesById;
     const heldNow = pendingNodes.filter(id => heldIds.has(id)).slice(0, frameBudget);
-    let result = placeBeside(pendingNodes.filter(id => !heldIds.has(id)), edgeEnds, positions, occupancy, parents, frameBudget - heldNow.length);
+    const free = pendingNodes.filter(id => !heldIds.has(id));
+    // Held nodes of a new exploration may be put down before the focus, but the focus still starts at the origin.
+    const origin = !Object.hasOwn(positions, model.focus) && free.includes(model.focus) &&
+      !Object.keys(positions).some(id => !heldIds.has(id)) ? model.focus : null;
+    let result = placeBeside(free, edgeEnds, positions, occupancy, parents, frameBudget - heldNow.length, origin);
     let budget = frameBudget - heldNow.length - result.placed.length;
     ({ positions, occupancy, parents } = result);
     let drawn = [...heldNow, ...result.placed];
@@ -319,12 +326,16 @@ export function createRenderer(cy, callbacks, options = {}) {
     if (disposed || !nodesById.has(id)) return;
     putAt(id, x, y);
     held[id] = { x, y };
+    // A node loaded but not drawn yet is drawn at its held spot, not left waiting for automatic placement.
+    if (cy.getElementById(id).empty()) heldIds.add(id);
     if (armedId === id) armedId = null;
     callbacks.moved?.([{ id, x, y }]);
     report();
   };
 
+  // A keyboard move of any node ends a pending Move, so the armed node cannot be placed later without notice.
   const moveBy = (id, dx, dy) => {
+    armedId = null;
     const spot = positions[id];
     if (spot) hold(id, spot.x + dx, spot.y + dy);
   };
@@ -447,17 +458,26 @@ export function createRenderer(cy, callbacks, options = {}) {
             pendingNodes.push(node.id);
           }
         }
-        for (const [id, spot] of Object.entries(next.held ?? {})) held[id] = { x: spot.x, y: spot.y };
+        // The explorer echoes every spot the renderer reported, so an entry equal to the current one is not news.
+        const changed = [];
+        for (const [id, spot] of Object.entries(next.held ?? {})) {
+          const before = held[id];
+          held[id] = { x: spot.x, y: spot.y };
+          if (!before || before.x !== spot.x || before.y !== spot.y) changed.push(id);
+        }
         // The whole held map of this generation applies to any node the first time it arrives.
         for (const id of pendingNodes) {
           if (heldIds.has(id) || !Object.hasOwn(held, id) || Object.hasOwn(positions, id)) continue;
           putAt(id, held[id].x, held[id].y);
           heldIds.add(id);
         }
-        for (const [id, spot] of Object.entries(next.held ?? {})) {
+        for (const id of changed) {
           if (!nodesById.has(id)) continue;
-          putAt(id, spot.x, spot.y);
-          if (cy.getElementById(id).empty()) heldIds.add(id);
+          const element = cy.getElementById(id);
+          // The pointer owns a node while it is being dragged; its drop reports the spot that wins.
+          if (!element.empty() && element.grabbed()) continue;
+          putAt(id, held[id].x, held[id].y);
+          if (element.empty()) heldIds.add(id);
         }
         for (const id of restyle) {
           const element = cy.getElementById(id);
@@ -568,6 +588,13 @@ export function diagramStyles(ink, paper, pixelRatio = 1) {
   ];
 }
 
+// Blazor's preventDefault applies to every key, so the arrow keys are claimed here, and only while a node is
+// inspected (Blazor marks the host). An arrow with Alt, Ctrl or Meta stays with the browser, for Back and the like.
+export function claimsArrowKey(event, host) {
+  return event.target === host && event.key.startsWith('Arrow') && !event.altKey && !event.ctrlKey && !event.metaKey &&
+    host.dataset.graphInspecting === 'true';
+}
+
 export function mount(host, dotNetCallbacks) {
   const styles = getComputedStyle(host);
   const ink = styles.getPropertyValue('--graph-ink').trim();
@@ -598,10 +625,8 @@ export function mount(host, dotNetCallbacks) {
   const refreshOrigin = () => cy.renderer()?.invalidateContainerClientCoordsCache?.();
   host.addEventListener('pointerdown', refreshOrigin, { capture: true, passive: true });
   host.addEventListener('wheel', refreshOrigin, { capture: true, passive: true });
-  // Blazor's preventDefault applies to every key, so the arrow keys are claimed here, and only while a node
-  // is inspected (Blazor marks the host); every other key and page scrolling behave as usual.
   const claimArrows = event => {
-    if (event.target === host && event.key.startsWith('Arrow') && host.dataset.graphInspecting === 'true') event.preventDefault();
+    if (claimsArrowKey(event, host)) event.preventDefault();
   };
   host.addEventListener('keydown', claimArrows);
   host.addEventListener('wheel', record, { passive: true });

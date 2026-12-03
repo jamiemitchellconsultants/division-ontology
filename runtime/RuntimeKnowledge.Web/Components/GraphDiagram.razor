@@ -50,6 +50,7 @@ else
     private PublishedKey? renderedFocus;
     private string? expectedMove;
     private bool armed;
+    private GraphExploration? armedExploration;
     private string? renderedSelection;
     private string renderedStop = "None";
     private long renderedStopGeneration = -1;
@@ -62,6 +63,12 @@ else
     private readonly Dictionary<PublishedKey, string> nodeIds = [];
     private readonly Dictionary<string, PublishedKey> keys = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> pairs = new(StringComparer.Ordinal);
+
+    // A Move ends when the reader selects something else, closes the details or a new exploration starts, so the
+    // armed node can never be placed later by a click the reader meant for something else.
+    protected override Task OnParametersSetAsync() =>
+        armed && (!Inspecting || SelectedId != expectedMove || !ReferenceEquals(Exploration, armedExploration))
+            ? CancelMoveAsync() : Task.CompletedTask;
 
     protected override Task OnAfterRenderAsync(bool firstRender)
     {
@@ -128,6 +135,9 @@ else
     private async Task ShowFailure()
     {
         failed = true;
+        armed = false;
+        expectedMove = null;
+        armedExploration = null;
         await OnAvailability.InvokeAsync(false);
         StateHasChanged();
     }
@@ -270,16 +280,19 @@ else
     public Task NodesMoved(MovedNode[] moved)
     {
         if (disposed || Memory is null) return Task.CompletedTask;
-        var points = moved.Where(node => Node(node.Id) is not null)
+        // `keys` maps only node ids, from this exploration or an earlier one, so a drop reported just after a new
+        // exploration starts, before its node loads again, is still kept.
+        var points = moved.Where(node => keys.ContainsKey(node.Id))
             .Select(node => (keys[node.Id], new HeldPoint(node.X, node.Y))).ToArray();
         if (points.Length == 0) return Task.CompletedTask;
         Memory.Hold(points);
         // Only a keyboard move or a Move-and-click placement is announced, never a drag.
-        var announced = expectedMove is not null && Node(expectedMove) is { } key && moved.Any(node => node.Id == expectedMove) ? key : (PublishedKey?)null;
+        var announced = expectedMove is not null && keys.TryGetValue(expectedMove, out var key) && moved.Any(node => node.Id == expectedMove) ? key : (PublishedKey?)null;
         if (announced is not null)
         {
             expectedMove = null;
             armed = false;
+            armedExploration = null;
         }
         return InvokeAsync(async () =>
         {
@@ -307,17 +320,29 @@ else
     public ValueTask ResetZoomAsync() => CallDiagram("resetZoom");
     public ValueTask FlyToAsync(string id) => CallDiagram("flyTo", id);
 
-    public ValueTask MoveByAsync(string id, double dx, double dy)
+    public async ValueTask MoveByAsync(string id, double dx, double dy)
     {
+        // Moving another node ends a pending Move first, so the armed node is not left waiting for a click.
+        if (armed && expectedMove != id) await CancelMoveAsync();
         expectedMove = id;
-        return CallDiagram("moveBy", id, dx, dy);
+        await CallDiagram("moveBy", id, dx, dy);
     }
 
     public ValueTask ArmMoveAsync(string id)
     {
         expectedMove = id;
         armed = true;
+        armedExploration = Exploration;
         return ArmAndFocus(id);
+    }
+
+    private async Task CancelMoveAsync()
+    {
+        armed = false;
+        expectedMove = null;
+        armedExploration = null;
+        await CallDiagram("disarm");
+        await OnMoveCancelled.InvokeAsync();
     }
 
     // Focus moves to the diagram so Escape and the arrow keys reach it, not the Move button that was pressed.
@@ -334,13 +359,11 @@ else
         if (disposed || failed) return;
         if (args.Key == "Escape")
         {
-            if (!armed) return;
-            armed = false;
-            expectedMove = null;
-            await CallDiagram("disarm");
-            await OnMoveCancelled.InvokeAsync();
+            if (armed) await CancelMoveAsync();
             return;
         }
+        // An arrow with Alt, Ctrl or Meta belongs to the browser, for example Alt+Left for Back.
+        if (args.AltKey || args.CtrlKey || args.MetaKey) return;
         if (!Inspecting || SelectedId is null || Node(SelectedId) is null) return;
         var step = args.ShiftKey ? 50 : 10;
         var (dx, dy) = args.Key switch

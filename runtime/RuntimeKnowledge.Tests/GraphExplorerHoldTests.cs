@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Bunit;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.JSInterop;
 using RuntimeKnowledge.Contracts;
 using RuntimeKnowledge.Web.Pages;
 using RuntimeKnowledge.Web.Components;
@@ -15,6 +16,7 @@ public sealed class GraphExplorerHoldTests
     private static readonly PublishedKey Ecommerce = new("fixture/ecommerce", "concept", "https://example.test/ecommerce#Order");
     private static readonly PublishedKey Warehouse = new("fixture/warehouse", "node", "https://example.test/warehouse#Order");
     private static readonly string WarehouseId = WorkspaceLinks.GraphNodeId(Warehouse);
+    private static readonly string EcommerceId = WorkspaceLinks.GraphNodeId(Ecommerce);
 
     private static ReadHandler Api() => new((request, _) => Task.FromResult(Json(Page(request.Start, label: request.Direction))));
 
@@ -333,5 +335,146 @@ public sealed class GraphExplorerHoldTests
 
         Assert.Empty(canvas.Invocations["disarm"]);
         Assert.StartsWith("Moved ", Status(graph));
+    }
+
+    private static void Arm(IRenderedComponent<GraphExplorer> graph)
+    {
+        Button(graph, "Move").Click();
+        graph.WaitForAssertion(() => Assert.StartsWith("Click where", Status(graph)));
+    }
+
+    [Fact]
+    public void SelectingSomethingElseCancelsTheMove()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        Inspect(graph);
+        Arm(graph);
+
+        Button(graph, "Inspect focus").Click();
+
+        graph.WaitForAssertion(() =>
+        {
+            Assert.Single(canvas.Invocations["disarm"]);
+            Assert.Equal("", Status(graph));
+        });
+        graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        Assert.Single(canvas.Invocations["disarm"]);
+    }
+
+    [Fact]
+    public async Task AKeyboardMoveOfAnotherNodeCancelsTheMoveFirst()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        var id = Inspect(graph);
+        var other = id == WarehouseId ? EcommerceId : WarehouseId;
+        var instance = graph.FindComponent<GraphDiagram>().Instance;
+        await graph.InvokeAsync(() => instance.ArmMoveAsync(other).AsTask());
+
+        graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" });
+
+        graph.WaitForAssertion(() =>
+        {
+            Assert.Single(canvas.Invocations["disarm"]);
+            Assert.Equal([id, 10.0, 0.0], Assert.Single(canvas.Invocations["moveBy"]).Arguments.ToArray());
+        });
+        await Move(graph, other, 1, 1);
+        Assert.DoesNotContain("Moved", Status(graph));
+        await Move(graph, id, 10, 0);
+        graph.WaitForAssertion(() => Assert.StartsWith("Moved ", Status(graph)));
+    }
+
+    [Fact]
+    public void ClosingTheInspectorCancelsTheMove()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        Inspect(graph);
+        Arm(graph);
+
+        graph.Find("button[data-graph-close-inspector]").Click();
+
+        graph.WaitForAssertion(() =>
+        {
+            Assert.Single(canvas.Invocations["disarm"]);
+            Assert.Equal("", Status(graph));
+        });
+    }
+
+    [Fact]
+    public void ANewExplorationCancelsTheMove()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        Inspect(graph);
+        Arm(graph);
+        var firstGeneration = Model(canvas, 0).GetProperty("generation").GetInt64();
+
+        graph.Find("select[aria-label=Direction]").Change("incoming");
+
+        graph.WaitForAssertion(() =>
+        {
+            Assert.NotEqual(firstGeneration, Model(canvas, canvas.Invocations["render"].Count - 1).GetProperty("generation").GetInt64());
+            Assert.Equal("", Status(graph));
+        });
+        var disarms = canvas.Invocations["disarm"].Count;
+        graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        Assert.Equal(disarms, canvas.Invocations["disarm"].Count);
+    }
+
+    [Fact]
+    public void ADiagramFailureClearsTheMoveStatus()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        canvas.SetupVoid(invocation => invocation.Identifier == "armMove").SetException(new JSException("lost"));
+        var graph = Render(context);
+        Inspect(graph);
+
+        Button(graph, "Move").Click();
+
+        graph.WaitForAssertion(() =>
+        {
+            Assert.Contains("The diagram is unavailable", graph.Markup);
+            Assert.DoesNotContain("Click where", graph.Markup);
+        });
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public void AnArrowWithAltCtrlOrMetaMovesNothing(bool alt, bool ctrl, bool meta)
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        Inspect(graph);
+
+        graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "ArrowLeft", AltKey = alt, CtrlKey = ctrl, MetaKey = meta });
+
+        Assert.Empty(canvas.Invocations["moveBy"]);
+    }
+
+    [Fact]
+    public async Task ADropReportedJustAfterANewExplorationStartsIsStillHeld()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(request.Direction == "incoming"
+            ? Page(Ecommerce) : Page(Ecommerce, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Contains("Handoff", graph.Markup));
+        graph.Find("select[aria-label=Direction]").Change("incoming");
+        graph.WaitForAssertion(() => Assert.DoesNotContain(graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.Keys, key => key == Warehouse));
+
+        await Move(graph, WarehouseId, 900, 40);
+
+        Assert.Equal(new HeldPoint(900, 40), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[Warehouse]);
     }
 }

@@ -709,9 +709,100 @@ test('a move or drag of the armed node disarms it so the next background tap doe
     assert.equal(renderer.tapBackground({ x: 9, y: 9 }), false);
     renderer.armMove('b');
     renderer.moveBy('c', 1, 1);
-    assert.equal(renderer.tapBackground({ x: 5, y: 6 }), true);
+    assert.equal(renderer.tapBackground({ x: 5, y: 6 }), false);
   } finally {
     renderer.dispose();
     cy.destroy();
   }
+});
+
+test('a new exploration keeps the unheld focus at the origin and places unheld neighbours around it', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a'], []));
+    flush();
+    renderer.render(modelOf(2, 1, ['a', 'b', 'c', 'd'], [['a', 'b'], ['a', 'c'], ['a', 'd']], { held: { b: { x: 2000, y: 1500 } } }));
+    flush();
+    assert.deepEqual(cy.getElementById('a').position(), { x: 0, y: 0 });
+    assert.deepEqual(cy.getElementById('b').position(), { x: 2000, y: 1500 });
+    for (const id of ['c', 'd']) {
+      const { x, y } = cy.getElementById(id).position();
+      assert.ok(Math.hypot(x, y) <= 181, `${id} at ${x},${y} is not around the focus`);
+    }
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('a node that is held before it is drawn is drawn at the held spot and the renderer goes idle', async () => {
+  let idle = 0;
+  const { cy, renderer, frames } = await headlessRenderer({ callbacks: { idle: () => idle++ } });
+  try {
+    const ids = ['a', ...Array.from({ length: 100 }, (_, i) => 'n' + i)];
+    renderer.render(modelOf(1, 1, ids, ids.slice(1).map(id => ['a', id])));
+    frames.splice(0).forEach(callback => callback?.());
+    assert.equal(cy.getElementById('n90').empty(), true);
+    renderer.hold('n90', 4321, -1234);
+    let rounds = 0;
+    while (frames.some(Boolean) && rounds++ < 20) frames.splice(0).forEach(callback => callback?.());
+    assert.ok(rounds < 20, 'the renderer kept asking for frames');
+    assert.deepEqual(cy.getElementById('n90').position(), { x: 4321, y: -1234 });
+    assert.equal(renderer.pending, 0);
+    assert.ok(idle > 0);
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('an echo of the current held spot does not snap a node that is being dragged', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    renderer.hold('b', 300, 40);
+    cy.getElementById('b').position({ x: 350, y: 90 });   // mid-drag: no dragfree yet
+    renderer.render(modelOf(1, 2, ['a', 'b'], [['a', 'b']], { held: { b: { x: 300, y: 40 } } }));
+    flush();
+    assert.deepEqual(cy.getElementById('b').position(), { x: 350, y: 90 });
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('a held delta does not move a node the reader is holding with the pointer', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    const node = cy.getElementById('b');
+    node.position({ x: 350, y: 90 });
+    node._private.grabbed = true;
+    assert.equal(node.grabbed(), true);
+    renderer.render(modelOf(1, 2, ['a', 'b'], [['a', 'b']], { held: { b: { x: -500, y: -500 } } }));
+    flush();
+    assert.deepEqual(node.position(), { x: 350, y: 90 });
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('a keyboard move of another node cancels Move, so a later background tap moves nothing', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'x', 'y'], [['a', 'x'], ['a', 'y']]));
+    flush();
+    const before = cy.getElementById('x').position();
+    renderer.armMove('x');
+    renderer.moveBy('y', 10, 0);
+    assert.equal(renderer.tapBackground({ x: 999, y: 999 }), false);
+    assert.deepEqual(cy.getElementById('x').position(), before);
+    assert.deepEqual(moves.map(list => list[0].id), ['y']);
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('arrow keys are claimed only without Alt, Ctrl or Meta, on the host, while a node is inspected', async () => {
+  const { claimsArrowKey } = await import(new URL('graph-diagram.mjs', web));
+  const host = { dataset: { graphInspecting: 'true' } };
+  const key = (extra = {}) => ({ target: host, key: 'ArrowLeft', altKey: false, ctrlKey: false, metaKey: false, ...extra });
+  assert.equal(claimsArrowKey(key(), host), true);
+  assert.equal(claimsArrowKey(key({ shiftKey: true }), host), true);
+  assert.equal(claimsArrowKey(key({ altKey: true }), host), false);
+  assert.equal(claimsArrowKey(key({ ctrlKey: true }), host), false);
+  assert.equal(claimsArrowKey(key({ metaKey: true }), host), false);
+  assert.equal(claimsArrowKey(key({ key: 'a' }), host), false);
+  assert.equal(claimsArrowKey(key({ target: {} }), host), false);
+  assert.equal(claimsArrowKey(key(), { dataset: {} }), false);
 });
