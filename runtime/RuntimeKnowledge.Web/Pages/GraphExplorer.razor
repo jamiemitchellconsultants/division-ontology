@@ -112,7 +112,8 @@ else
             }
             else
             {
-                <button type="button" data-graph-retry @onclick="() => Read(attempted)">Retry</button>
+                @* A retry starts again from the same place, so an arrangement already open keeps the reader's moves (R18). *@
+                <button type="button" data-graph-retry @onclick="() => Read(attempted with { KeepHeld = true })">Retry</button>
             }
             @if (frame is not null && attempted.Query is { } other && other != new GraphQuery(frame.Focus, frame.View.Direction))
             {
@@ -184,8 +185,9 @@ else
     [Parameter, SupplyParameterFromQuery(Name = "contributionId")] public string? ResumeId { get; set; }
 
     private enum ReadKind { First, Direction, Back, Reload, Arrangement }
-    // An arrangement read has no query until its first page names the focus and direction.
-    private sealed record GraphRead(GraphQuery? Query, ReadKind Kind, Guid? Arrangement = null);
+    // An arrangement read has no query until its first page names the focus and direction. KeepHeld marks a restart of the
+    // arrangement already open (Reload, a save's refresh or Retry), which keeps what the reader has moved since (R16, R18).
+    private sealed record GraphRead(GraphQuery? Query, ReadKind Kind, Guid? Arrangement = null, bool KeepHeld = false);
     private sealed record Frame(GraphExploration View, PublishedKey Focus, string SelectedId, bool InspectorOpen = false,
         bool InspectedFromList = false, GraphEditorRequest? ResumeEditor = null, Guid? DetachedRelationshipId = null, long FocusRequest = 0);
     private sealed record BackEntry(PublishedKey Focus, string Direction, long Generation,
@@ -198,6 +200,8 @@ else
     // direction change for example, is not the arrangement any more.
     private long arrangementGeneration = -1;
     private ArrangementViewport? arrangementView;
+    // Whether every page of the arrangement's exploration has merged. Paging cut short or made stale leaves it false.
+    private bool arrangementPaged;
     private GraphDiagram.GraphViewport? restartViewport;
     private long restartGeneration = -1;
     private GraphExpansionScheduler scheduler = default!;
@@ -367,6 +371,8 @@ else
         savedFocus = null;
         refreshed = false;
         DismissError();
+        // A new route entry opens afresh: an arrangement reached again through its link replaces the held positions (B14).
+        arrangements.Closed();
         if (Id is { } arrangement)
         {
             invalidEntry = false;
@@ -458,18 +464,24 @@ else
             return Task.CompletedTask;
 
         MarkStale();
-        return pending is { } active ? Read(active) : Task.CompletedTask;
+        return pending is { } active ? Read(active with { KeepHeld = true }) : Task.CompletedTask;
     }
 
     private Task LoadMore() => pending is null && frame is { View.OutOfDate: false } current && current.View.BusyCursors.ContainsKey(current.Focus)
         ? scheduler.LoadMore(current.Focus)
         : Task.CompletedTask;
 
-    // Reloading an opened arrangement opens it again from its first page (Review focus 3).
-    private Task Reload() => frame is null ? Task.CompletedTask
-        : frame.View.Generation == arrangementGeneration && arrangements.Open is { } open
-            ? Read(new(null, ReadKind.Arrangement, open.Id))
-            : Read(new(new GraphQuery(frame.Focus, frame.View.Direction), ReadKind.Reload));
+    // R18: Reload opens the arrangement again from its first page while the reader is at its focus, or when its paging was
+    // cut short or went stale (Review focus 3). After a Follow it reloads the followed focus, as any restart does (B6).
+    // Held positions survive either way.
+    private Task Reload()
+    {
+        if (frame is null) return Task.CompletedTask;
+        if (frame.View.Generation == arrangementGeneration && arrangements.Open is { } open &&
+            (frame.Focus == open.Focus || !arrangementPaged))
+            return Read(new(null, ReadKind.Arrangement, open.Id, KeepHeld: true));
+        return Read(new(new GraphQuery(frame.Focus, frame.View.Direction), ReadKind.Reload));
+    }
 
     private async Task Back()
     {
@@ -481,7 +493,10 @@ else
             return;
         }
         history.Pop();
-        CancelRead();
+        // The arrangement's later pages belong to this exploration, not to a focus, so they carry on loading across Back
+        // and expansion still starts after the last one.
+        if (!(pending is { Kind: ReadKind.Arrangement } && !arrangementPaged && current.View.Generation == arrangementGeneration))
+            CancelRead();
         DismissError();
         refreshed = false;
         frame = current with { Focus = previous.Focus, SelectedId = previous.SelectedId, InspectorOpen = previous.InspectorOpen,
@@ -521,7 +536,7 @@ else
 
             if (read.Kind == ReadKind.Arrangement)
             {
-                await OpenArrangement(read.Arrangement!.Value, id, cancellation.Token);
+                await OpenArrangement(read.Arrangement!.Value, read.KeepHeld, id, cancellation.Token);
                 return;
             }
             var page = await Api.Traverse(read.Query!.ToRequest(), cancellation.Token);
@@ -559,11 +574,11 @@ else
 
     // Opens an arrangement (B14): page one replaces the held positions, starts an exploration at the saved focus and
     // direction and draws it on the saved view; each later page merges into it. Automatic expansion starts after the last.
-    private async Task OpenArrangement(Guid arrangementId, long id, CancellationToken token)
+    private async Task OpenArrangement(Guid arrangementId, bool keepHeld, long id, CancellationToken token)
     {
         var page = await Api.OpenArrangement(arrangementId, null, token);
         if (id != requestId) return;
-        var view = ApplyArrangement(page);
+        var view = ApplyArrangement(page, keepHeld);
         for (var cursor = page.NextCursor; cursor is not null; cursor = page.NextCursor)
         {
             StateHasChanged();
@@ -584,16 +599,18 @@ else
                 return;
             }
         }
+        arrangementPaged = true;
         _ = scheduler.Start(view, frame?.View == view ? frame.Focus : view.Entry);
     }
 
-    private GraphExploration ApplyArrangement(ArrangementOpenPage page)
+    private GraphExploration ApplyArrangement(ArrangementOpenPage page, bool keepHeld)
     {
         var record = page.Arrangement ?? throw new WorkspaceApiException(System.Net.HttpStatusCode.BadGateway,
             detail: "The arrangement's first page did not describe the arrangement.");
-        // Opening replaces any held positions. Opening the same saved version again (Reload, or a refresh after a change
-        // is saved) keeps what the reader has moved since, because those positions started as this record's.
-        if (arrangements.Open is not { } open || open.Id != record.Id || open.Version != record.Version)
+        // Opening replaces any held positions (B14). A restart (keepHeld) of the same saved version this route entry
+        // already opened keeps what the reader has moved since, because those positions started as this record's (R16).
+        var restart = keepHeld && arrangements.Open is { } open && open.Id == record.Id && open.Version == record.Version;
+        if (!restart)
             memory.Replace(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
         arrangements.Opened(record);
         scheduler.Cancel();
@@ -606,6 +623,7 @@ else
         diagramFailed = false;
         arrangementGeneration = view.Generation;
         arrangementView = record.Viewport;
+        arrangementPaged = false;
         frame = new(view, record.Focus, WorkspaceLinks.GraphNodeId(record.Focus));
         return view;
     }

@@ -11,4 +11,7 @@ public sealed class ArrangementSession
     public ArrangementRecord? Open { get; private set; }
 
     public void Opened(ArrangementRecord record) => Open = record;
+
+    /// <summary>Forgets the open arrangement, for example when the explorer moves to another route entry.</summary>
+    public void Closed() => Open = null;
 }

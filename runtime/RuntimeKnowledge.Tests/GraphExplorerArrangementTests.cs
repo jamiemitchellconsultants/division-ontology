@@ -232,6 +232,129 @@ public sealed class GraphExplorerArrangementTests
         Assert.Contains("\"expectedVersion\":3", calls[^2].Body);
     }
 
+    [Fact]
+    public async Task FollowThenBackWhileLaterPagesLoadStillMergesThemAndStartsExpansion()
+    {
+        var lastPage = new ManualResetEventSlim();
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => { lastPage.Wait(TimeSpan.FromSeconds(10)); return Json(PageTwo()); },
+            Traverse);
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        Assert.True(SpinWait.SpinUntil(() => api.Opens.Count == 2, TimeSpan.FromSeconds(5)));
+        graph.WaitForAssertion(() => Assert.Contains("Loading the arrangement…", graph.Markup));
+
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+        Button(graph, "Back").Click();
+        graph.WaitForAssertion(() => Assert.StartsWith("Hub ·", graph.Find("h1").TextContent));
+        Assert.Empty(api.Requests);
+        lastPage.Set();
+
+        graph.WaitForAssertion(() => Assert.Equal(new[] { Hub, A, B, C },
+            graph.FindComponent<GraphDiagram>().Instance.Exploration.Arrival));
+        Assert.True(SpinWait.SpinUntil(() => api.Requests.Any(request => request.Start == Hub), TimeSpan.FromSeconds(5)));
+        graph.WaitForAssertion(() => Assert.DoesNotContain("Loading the arrangement…", graph.Markup));
+        Assert.Equal(2, api.Opens.Count);
+    }
+
+    [Fact]
+    public async Task ReloadAfterAFollowReloadsTheFollowedFocus()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), StaleAtTheHub);
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal("These graph results have changed.", Status(graph)));
+
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+        Button(graph, "Reload").Click();
+
+        graph.WaitForAssertion(() => Assert.Contains(api.Requests, request => request == new TraversalRequest(A, "outgoing", 1, false)));
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+        Assert.Equal(2, api.Opens.Count);
+    }
+
+    [Fact]
+    public async Task ANoteSavedOnAFollowedNodeKeepsThatFocusAndOffersTheSavedNote()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse) { CanManage = true };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal(new[] { Hub, A, B, C }, graph.FindComponent<GraphDiagram>().Instance.Exploration.Arrival));
+        graph.WaitForAssertion(() => Assert.DoesNotContain("Loading the arrangement…", graph.Markup));
+
+        await Follow(graph, A);
+        graph.WaitForElement("button[data-graph-inspect-focus]").Click();
+        graph.WaitForElement("button[data-graph-editor='add-note']").Click();
+        graph.WaitForElement("form textarea").Change("Check the hand-off.");
+        graph.Find("form").Submit();
+
+        graph.WaitForElement("button[data-graph-saved-record]");
+        Assert.Equal(A, Assert.Single(api.Notes).Target);
+        Assert.StartsWith("A ·", graph.Find("h1").TextContent);
+        Assert.Equal(2, api.Opens.Count);
+    }
+
+    [Fact]
+    public async Task ReloadAtTheArrangementsFocusOpensItAgainAndKeepsTheReadersMoves()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), StaleAtTheHub);
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal("These graph results have changed.", Status(graph)));
+        await Move(graph, B, 900, 40);
+
+        Button(graph, "Reload").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(new string?[] { null, "cursor-1", null, "cursor-1" }, api.Opens.Select(open => open.Cursor)));
+        graph.WaitForAssertion(() => Assert.Equal(4, graph.FindComponent<GraphDiagram>().Instance.Exploration.Arrival.Count));
+        var memory = graph.FindComponent<GraphDiagram>().Instance.Memory!;
+        Assert.Equal(new HeldPoint(900, 40), memory.Held[B]);
+        Assert.Equal(new HeldPoint(10, 0), memory.Held[A]);
+    }
+
+    [Fact]
+    public async Task OpeningThroughTheLinkAgainAfterAnotherGraphReplacesTheReadersMoves()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse);
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.DoesNotContain("Loading the arrangement…", graph.Markup));
+        graph.WaitForAssertion(() => Assert.Equal(4, graph.FindComponent<GraphDiagram>().Instance.Exploration.Arrival.Count));
+        await Move(graph, B, 900, 40);
+
+        graph.Render(args => args.Add(component => component.Key, WorkspaceLinks.Encode(C)));
+        graph.WaitForAssertion(() => Assert.StartsWith("C ·", graph.Find("h1").TextContent));
+        graph.Render(args => args.Add(component => component.Id, ArrangementId));
+
+        graph.WaitForAssertion(() => Assert.Equal(4, api.Opens.Count));
+        graph.WaitForAssertion(() => Assert.Equal(new HeldPoint(20, 0), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[B]));
+    }
+
+    private static Task<HttpResponseMessage> Traverse(TraversalRequest request, CancellationToken _) =>
+        Task.FromResult(Json(new TraversalResult("snapshot", [], [], false, [Entity(request.Start)])));
+
+    // Expansion of the hub after the last page finds the results changed, so the view is out of date and offers Reload.
+    private static Task<HttpResponseMessage> StaleAtTheHub(TraversalRequest request, CancellationToken token) =>
+        request.Start == Hub ? Task.FromResult(Problem(HttpStatusCode.Conflict, "staleCursor")) : Traverse(request, token);
+
+    private static Task Follow(IRenderedComponent<GraphExplorer> graph, PublishedKey key)
+    {
+        var diagram = graph.FindComponent<GraphDiagram>().Instance;
+        return graph.InvokeAsync(() => diagram.FollowGraphNode(WorkspaceLinks.GraphNodeId(key)));
+    }
+
+    private static Task Move(IRenderedComponent<GraphExplorer> graph, PublishedKey key, double x, double y)
+    {
+        var diagram = graph.FindComponent<GraphDiagram>().Instance;
+        return graph.InvokeAsync(() => diagram.NodesMoved([new GraphDiagram.MovedNode(WorkspaceLinks.GraphNodeId(key), x, y)]));
+    }
+
     private static IRenderedComponent<GraphExplorer> RenderArrangement(BunitContext context) =>
         context.Render<GraphExplorer>(args => args.Add(component => component.Id, ArrangementId));
 
@@ -260,10 +383,19 @@ public sealed class GraphExplorerArrangementTests
     {
         public ConcurrentQueue<OpenArrangementRequest> Opens { get; } = new();
         public ConcurrentQueue<string> OpenPaths { get; } = new();
+        public ConcurrentQueue<CreateAnnotation> Notes { get; } = new();
+        public bool CanManage { get; init; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/session")
+                return Json(new WorkspaceSession(true, CanManage));
+            if (path == "/api/contributions/annotations")
+            {
+                Notes.Enqueue((await request.Content!.ReadFromJsonAsync<CreateAnnotation>(WorkspaceJson.Options, token))!);
+                return Json(new ContributionResult(Guid.Parse("2d9e15cf-fc79-4bc6-98e3-4def28e95432"), 1, Notes.Count));
+            }
             if (request.Method != HttpMethod.Post || !path.StartsWith("/api/arrangements/", StringComparison.Ordinal) ||
                 !path.EndsWith("/open", StringComparison.Ordinal))
                 return await base.SendAsync(request, token);
