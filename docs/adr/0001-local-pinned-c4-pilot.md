@@ -1,8 +1,13 @@
+---
+status: superseded
+date: 2026-11-04
+feature: 7
+superseded-by: 0028
+---
+
 # 0001 — Run the first C4 pilot locally from pinned Git commits
 
-- **Status:** accepted
-- **Date:** 2026-11-04
-- **Feature:** [#7](https://github.com/jamiemitchellconsultants/division-ontology/issues/7) ([architecture](../features/c4-diagrams-from-source-knowledge-graphs/03-architecture.md))
+Feature: docs/features/c4-diagrams-from-source-knowledge-graphs/
 
 ## Context
 

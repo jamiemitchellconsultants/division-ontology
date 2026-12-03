@@ -37,7 +37,7 @@ sources: [<the earlier artefacts this one was generated from>]
 - `sources` lists the file names of the earlier artefacts this one was generated from, such as `[01-vision.md, 02-behaviours.md]`. The vision has none, so it has no `sources` key.
 - The lite `feature.md` holds only `feature` and `slug`, because it covers every phase.
 
-ADRs follow `../feature/templates/adr.md`. Run `node scripts/feature.mjs check-frontmatter --feature <n>` before every commit. It exits 2 and lists each problem when the frontmatter is missing or wrong. The required feature-gate check runs the same rules on the pull request.
+ADRs follow `../feature/templates/adr.md`. Run `node scripts/feature.mjs check-frontmatter --feature <n>` before every commit. It exits 2 and lists each problem when the frontmatter is missing or wrong. It checks this feature's artefacts, the ADRs that name this feature, and every ADR the branch adds or changes since it left `origin/main` (pass `--base <ref>` for another base), uncommitted work included. ADRs the artefacts only link to are not checked, so linking an earlier feature's ADR is always fine. The required feature-gate check runs the same rules on the pull request.
 
 ## Staying on track
 

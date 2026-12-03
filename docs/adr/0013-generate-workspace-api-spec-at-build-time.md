@@ -1,8 +1,12 @@
+---
+status: accepted
+date: 2026-11-19
+feature: 105
+---
+
 # 0013 — Generate the workspace API spec from code at build time and commit it
 
-- **Status:** accepted
-- **Date:** 2026-11-19
-- **Feature:** #105 (docs/features/workspace-api-openapi-docs/)
+Feature: docs/features/workspace-api-openapi-docs/
 
 ## Context
 

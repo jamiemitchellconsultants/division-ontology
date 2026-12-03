@@ -1,8 +1,12 @@
+---
+status: accepted
+date: 2026-11-24
+feature: 175
+---
+
 # 0026 — Record the actual source graph version in workspace bundles
 
-- **Status:** accepted
-- **Date:** 2026-11-24
-- **Feature:** #175 (docs/features/c4-schema-2-source-graph-import/)
+Feature: docs/features/c4-schema-2-source-graph-import/
 
 ## Context
 

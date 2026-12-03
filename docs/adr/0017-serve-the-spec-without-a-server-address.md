@@ -1,8 +1,13 @@
+---
+status: accepted
+date: 2026-11-19
+feature: 105
+---
+
 # 0017 — Serve the spec without a server address
 
-- **Status:** accepted
-- **Date:** 2026-11-19
-- **Feature:** #105 (docs/features/workspace-api-openapi-docs/)
+Feature: docs/features/workspace-api-openapi-docs/
+
 - **Amends:** [ADR 0015](0015-docs-ui-sign-in-reuses-web-client.md), which said the request-time transformer adds the request origin as the server address
 
 ## Context

@@ -1,8 +1,12 @@
+---
+status: accepted
+date: 2026-11-24
+feature: 175
+---
+
 # 0024 — Version source graph validation at the C4 boundary
 
-- **Status:** accepted
-- **Date:** 2026-11-24
-- **Feature:** #175 (docs/features/c4-schema-2-source-graph-import/)
+Feature: docs/features/c4-schema-2-source-graph-import/
 
 ## Context
 

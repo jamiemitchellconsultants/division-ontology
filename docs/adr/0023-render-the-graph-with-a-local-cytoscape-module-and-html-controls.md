@@ -1,8 +1,13 @@
+---
+status: superseded
+date: 2026-11-21
+feature: 145
+superseded-by: 0047
+---
+
 # 0023 — Render the graph with a local Cytoscape module and HTML controls
 
-- **Status** accepted
-- **Date** 2026-11-21
-- **Feature** [#145](https://github.com/jamiemitchellconsultants/division-ontology/issues/145)
+Feature: docs/features/knowledge-graph-explorer/
 
 ## Context
 

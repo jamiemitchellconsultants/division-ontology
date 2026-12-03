@@ -1,8 +1,12 @@
+---
+status: accepted
+date: 2026-11-07
+feature: 25
+---
+
 # 0004 — Import and activate pinned knowledge snapshots
 
-- **Status:** accepted
-- **Date:** 2026-11-07
-- **Feature:** [#25](https://github.com/jamiemitchellconsultants/division-ontology/issues/25) ([architecture](../features/runtime-knowledge-workspace/03-architecture.md))
+Feature: docs/features/runtime-knowledge-workspace/
 
 ## Context
 

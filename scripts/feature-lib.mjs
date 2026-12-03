@@ -355,6 +355,82 @@ export function checkAdr({ path, text, features }) {
   return reasons;
 }
 
+// Which statuses another feature may move an ADR to. Anything else about it stays its owner's.
+const RETIREMENTS = { proposed: ["superseded", "deprecated"], accepted: ["superseded", "deprecated"], deprecated: ["superseded"] };
+
+const adrNumber = (path) => path.match(/^docs\/adr\/(\d{4})-/)?.[1];
+
+function bodyOf(text) {
+  const lines = (text ?? "").split(/\r?\n/);
+  if (!FENCE.test(lines[0] ?? "")) return text;
+  return lines.slice(lines.findIndex((line, i) => i > 0 && FENCE.test(line)) + 1).join("\n");
+}
+
+const supersedingIds = (text) => asList(parseFrontmatter(text)?.fields?.supersedes);
+
+// An ADR a pull request adds or changes, judged by who owns it on the base branch. The pull
+// request's own features change their ADRs freely. Another feature's ADR may only be retired:
+// its status moves to superseded or deprecated and nothing else in the file changes. findAdr(id)
+// returns an ADR's text as the pull request leaves it, or null when there is none.
+export function checkAdrChange({ path, baseText, headText, features, findAdr }) {
+  if (baseText == null) return [...checkAdr({ path, text: headText, features }), ...checkNewSupersedes(path, headText, [], findAdr)];
+  const base = parseFrontmatter(baseText);
+  if (!base?.fields) {
+    return [
+      `${path} has no frontmatter on the base branch, so the feature that owns it is unknown. Add its frontmatter in a pull request of its own, outside any feature phase, before changing it here.`,
+    ];
+  }
+  if (features.map(String).includes(base.fields.feature)) {
+    return [...checkAdr({ path, text: headText, features }), ...checkNewSupersedes(path, headText, asList(base.fields.supersedes), findAdr)];
+  }
+  return checkRetirement(path, base.fields, baseText, headText, findAdr);
+}
+
+function checkNewSupersedes(path, headText, before, findAdr) {
+  const self = adrNumber(path);
+  const reasons = [];
+  for (const id of supersedingIds(headText).filter((id) => ADR_ID.test(id) && !before.includes(id))) {
+    const fields = parseFrontmatter(findAdr(id))?.fields;
+    if (fields?.status !== "superseded" || fields["superseded-by"] !== self) {
+      reasons.push(`${path} supersedes ADR ${id}, so set ADR ${id}'s status to superseded and its superseded-by to ${self} in this pull request.`);
+    }
+  }
+  return reasons;
+}
+
+function checkRetirement(path, base, baseText, headText, findAdr) {
+  const owner = base.feature;
+  const shape = checkAdr({ path, text: headText, features: [owner] });
+  if (shape.length > 0) return shape;
+  const head = parseFrontmatter(headText).fields;
+  const prefix = `${path} belongs to feature #${owner}; another feature may only retire it`;
+  const reasons = [];
+  if (bodyOf(headText) !== bodyOf(baseText)) reasons.push(`${prefix}, so change nothing below its frontmatter.`);
+  for (const key of ["date", "supersedes"]) {
+    if (JSON.stringify(head[key]) !== JSON.stringify(base[key])) reasons.push(`${prefix}: its ${key} must stay ${base[key] ?? "unset"}.`);
+  }
+  const moved = head.status !== base.status || head["superseded-by"] !== base["superseded-by"];
+  if (!moved) return reasons;
+  const allowed = RETIREMENTS[base.status] ?? [];
+  if (allowed.length === 0) {
+    reasons.push(`${prefix}, and it is already ${base.status}, so its status and superseded-by cannot change.`);
+    return reasons;
+  }
+  if (!allowed.includes(head.status)) {
+    reasons.push(`${prefix}: its status can only move from ${base.status} to ${allowed.join(" or ")}.`);
+    return reasons;
+  }
+  if (head.status === "superseded") {
+    const by = head["superseded-by"];
+    const replacement = findAdr(by);
+    if (replacement == null) reasons.push(`${path} is marked superseded by ${by}, but there is no ADR ${by}.`);
+    else if (!supersedingIds(replacement).includes(adrNumber(path))) {
+      reasons.push(`${path} is marked superseded by ${by}, but ADR ${by} does not list ${adrNumber(path)} in its supersedes.`);
+    }
+  }
+  return reasons;
+}
+
 export function classifyPr({ body, files, labels }) {
   const slugs = [...new Set(files.map((f) => f.match(FEATURE_PATH)?.[1]).filter(Boolean))].sort();
   const closes = [...new Set([...(body ?? "").matchAll(CLOSING)].map((m) => Number(m[1])))];

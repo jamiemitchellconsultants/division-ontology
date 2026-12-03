@@ -1,8 +1,12 @@
+---
+status: accepted
+date: 2026-11-21
+feature: 119
+---
+
 # 0020 — Bind traversal cursors to the snapshot and the workspace journal position
 
-- **Status:** accepted
-- **Date:** 2026-11-21
-- **Feature:** #119 (docs/features/traversal-cursor-pagination/)
+Feature: docs/features/traversal-cursor-pagination/
 
 ## Context
 
