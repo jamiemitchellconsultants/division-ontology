@@ -10,4 +10,22 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" />
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Authentication" />
   </ItemGroup>
+
+  <!-- Name the diagram module's content in its URL, so a browser never pairs these assemblies with a cached older
+       module (see Services/GraphDiagramModule.cs). -->
+  <Target Name="GenerateGraphDiagramVersion" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <GraphDiagramModuleSource>$(MSBuildProjectDirectory)/wwwroot/graph-diagram.mjs</GraphDiagramModuleSource>
+      <GraphDiagramVersionFile>$(IntermediateOutputPath)GraphDiagramModule.Version.g.cs</GraphDiagramVersionFile>
+    </PropertyGroup>
+    <GetFileHash Files="$(GraphDiagramModuleSource)" Algorithm="SHA256" HashEncoding="hex">
+      <Output TaskParameter="Hash" PropertyName="GraphDiagramHash" />
+    </GetFileHash>
+    <WriteLinesToFile File="$(GraphDiagramVersionFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+      Lines="namespace RuntimeKnowledge.Web.Services%3B;public static partial class GraphDiagramModule { public const string Version = &quot;$(GraphDiagramHash.ToLowerInvariant().Substring(0, 16))&quot;%3B }" />
+    <ItemGroup>
+      <Compile Include="$(GraphDiagramVersionFile)" />
+      <FileWrites Include="$(GraphDiagramVersionFile)" />
+    </ItemGroup>
+  </Target>
 </Project>

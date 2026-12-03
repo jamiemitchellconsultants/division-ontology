@@ -8,7 +8,7 @@ namespace RuntimeKnowledge.Tests;
 internal static class GraphTestContext
 {
     public static BunitJSModuleInterop SetupDiagram(BunitContext context) =>
-        context.JSInterop.SetupModule("./graph-diagram.mjs")
+        context.JSInterop.SetupModule(GraphDiagramModule.Path(0))
             .SetupModule(invocation => invocation.Identifier == "mount");
 
     public static void SetupUnavailableDiagram(BunitContext context) =>
@@ -20,7 +20,7 @@ internal static class GraphTestContext
             InvokeAsync<T>(identifier, CancellationToken.None, args);
 
         public ValueTask<T> InvokeAsync<T>(string identifier, CancellationToken cancellationToken, object?[]? args) =>
-            identifier == "import" && args is ["./graph-diagram.mjs"]
+            identifier == "import" && args is [string path] && path == GraphDiagramModule.Path(0)
                 ? ValueTask.FromResult(default(T)!)
                 : inner.InvokeAsync<T>(identifier, cancellationToken, args);
     }
