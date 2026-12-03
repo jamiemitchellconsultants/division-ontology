@@ -284,6 +284,28 @@ test('panning reports newly exposed nodes once after the viewport settles', asyn
   }
 });
 
+test('a taller diagram reports newly exposed nodes once after the resize settles', async () => {
+  let area = { x1: -100, y1: -100, w: 200, h: 200 };
+  const { cy, renderer, reports, flush } = await headlessRenderer({ extent: () => area, settleMs: 20 });
+  try {
+    const ids = ['a', ...Array.from({ length: 80 }, (_, i) => 'n' + i)];
+    renderer.render(modelOf(1, 1, ids, ids.slice(1).map(id => ['a', id])));
+    flush();
+    const before = reports.length;
+    const initial = new Set(reports.at(-1)[2]);
+    area = { x1: -100, y1: -100, w: 200, h: 2000 };
+    cy.emit('resize');
+    cy.emit('resize');
+    assert.equal(reports.length, before, 'no report while the size is changing');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(reports.length, before + 1);
+    assert.notDeepEqual(new Set(reports.at(-1)[2]), initial);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
 test('flying to a node pans without moving any node and completes after the node draws', async () => {
   const { cy, renderer, flush } = await headlessRenderer({ extent: () => ({ x1: -9000, y1: -9000, w: 18000, h: 18000 }) });
   try {
