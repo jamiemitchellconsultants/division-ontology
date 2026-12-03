@@ -6,7 +6,7 @@ The workflows can be merged before credentials are configured. Until setup is co
 
 Each division creates its own pair of GitHub Apps, owned by the organisation or account that owns this repository. Webhooks are not needed for either.
 
-**Division-writer App.** Repository **Contents: Read and write** and **Pull requests: Read and write**. Install it on this repository only. Record its client ID in the Actions variable `DIVISION_SYNC_APP_CLIENT_ID` and put its private key (the whole PEM) in the Actions secret `DIVISION_SYNC_APP_PRIVATE_KEY`.
+**Division-writer App.** Repository **Contents: Read and write** and **Pull requests: Read and write**. Install it on this repository only. Record its client ID in the Actions variable `DIVISION_SYNC_APP_CLIENT_ID` and put its private key (the whole PEM) in the Actions secret `DIVISION_SYNC_APP_PRIVATE_KEY`. The `Refresh project narrative` workflow also pushes with this App's token, so a refreshed narrative proposal starts its required checks by itself. Without the App, as in the template, it pushes with `GITHUB_TOKEN`, and those checks have to be started by hand.
 
 **Source-read App.** Repository **Contents: read** and **Metadata: read**, and nothing else. This is the App source owners add their repositories to, so it must never be installed on this repository. Record its client ID in the Actions variable `DIVISION_SOURCE_APP_CLIENT_ID` and put its private key in the Actions secret `DIVISION_SOURCE_APP_PRIVATE_KEY`. Do not put either key or any token in a file, PR, URL or command argument.
 
