@@ -806,3 +806,43 @@ test('arrow keys are claimed only without Alt, Ctrl or Meta, on the host, while 
   assert.equal(claimsArrowKey(key({ target: {} }), host), false);
   assert.equal(claimsArrowKey(key(), { dataset: {} }), false);
 });
+
+async function sizedCy() {
+  const { default: cytoscape } = await import(new URL('cytoscape.esm.min.mjs', vendor));
+  const cy = cytoscape({ headless: true });
+  const size = { w: 800, h: 600 };
+  cy.width = () => size.w; cy.height = () => size.h; cy.resize = () => cy;
+  return { cy, size };
+}
+
+test('a resize keeps the same graph point at the centre and the zoom', async () => {
+  const { keepCentre } = await import(new URL('graph-diagram.mjs', web));
+  const { cy, size } = await sizedCy();
+  try {
+    cy.zoom(1.5); cy.pan({ x: 100, y: -40 });
+    const centre = () => ({ x: (size.w / 2 - cy.pan().x) / cy.zoom(), y: (size.h / 2 - cy.pan().y) / cy.zoom() });
+    const before = centre();
+    keepCentre(cy, () => { size.w = 1600; size.h = 1000; });
+    assert.ok(Math.abs(centre().x - before.x) <= 1 && Math.abs(centre().y - before.y) <= 1);
+    assert.equal(cy.zoom(), 1.5);
+  } finally {
+    cy.destroy();
+  }
+});
+
+test('restoring a view captured at another size puts the same point at the centre', async () => {
+  const { captureView, restoreView } = await import(new URL('graph-diagram.mjs', web));
+  const { cy, size } = await sizedCy();
+  try {
+    cy.zoom(0.8); cy.pan({ x: 55, y: 20 });
+    const view = captureView(cy);
+    size.w = 375; size.h = 812;
+    cy.zoom(2); cy.pan({ x: 0, y: 0 });
+    restoreView(cy, view);
+    const after = captureView(cy);
+    assert.ok(Math.abs(after.centreX - view.centreX) <= 1 && Math.abs(after.centreY - view.centreY) <= 1);
+    assert.ok(Math.abs(after.zoom - view.zoom) <= view.zoom * 0.01);
+  } finally {
+    cy.destroy();
+  }
+});

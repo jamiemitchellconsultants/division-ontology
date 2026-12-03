@@ -595,6 +595,28 @@ export function claimsArrowKey(event, host) {
     host.dataset.graphInspecting === 'true';
 }
 
+// The graph point at the middle of the drawing area, and the zoom, in graph coordinates.
+export function captureView(cy) {
+  const pan = cy.pan(), zoom = cy.zoom();
+  return { centreX: (cy.width() / 2 - pan.x) / zoom, centreY: (cy.height() / 2 - pan.y) / zoom, zoom };
+}
+
+// Puts the view's graph point at the middle of the current area at its zoom, whatever the area's size.
+export function restoreView(cy, view, apply = viewport => cy.viewport(viewport)) {
+  apply({
+    pan: { x: cy.width() / 2 - view.centreX * view.zoom, y: cy.height() / 2 - view.centreY * view.zoom },
+    zoom: view.zoom
+  });
+}
+
+// Runs a change to the drawing area, then pans so the same graph point stays at the middle.
+export function keepCentre(cy, change) {
+  const view = captureView(cy);
+  change();
+  cy.resize();
+  restoreView(cy, view);
+}
+
 export function mount(host, dotNetCallbacks) {
   const styles = getComputedStyle(host);
   const ink = styles.getPropertyValue('--graph-ink').trim();
@@ -657,6 +679,11 @@ export function mount(host, dotNetCallbacks) {
     if (event.target === cy) renderer.tapBackground(event.position);
   });
 
+  const resizeObserver = typeof ResizeObserver !== 'undefined'
+    ? new ResizeObserver(() => { if (!disposed) keepCentre(cy, () => {}); })
+    : null;
+  resizeObserver?.observe(host);
+
   const diagram = {
     render(model) {
       renderer.render(model);
@@ -686,6 +713,14 @@ export function mount(host, dotNetCallbacks) {
 
     restoreViewport(viewport) {
       renderer.restoreViewport(viewport);
+    },
+
+    captureView() {
+      return captureView(cy);
+    },
+
+    restoreView(view) {
+      restoreView(cy, view, viewport => renderer.restoreViewport(viewport));
     },
 
     flyTo(id) {
@@ -723,6 +758,7 @@ export function mount(host, dotNetCallbacks) {
 
     dispose() {
       disposed = true;
+      resizeObserver?.disconnect();
       host.removeEventListener('keydown', claimArrows);
       host.removeEventListener('wheel', record);
       host.removeEventListener('pointerdown', record);
