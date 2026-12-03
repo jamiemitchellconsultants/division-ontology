@@ -21,4 +21,14 @@
       return wasFirst ? 0 : null;
     }
   };
+  // Helpers for the explorer's Maximise frame: the page scroll to return to, and whether Escape belongs to a dialog or form.
+  window.graphExplorer = {
+    scrollY: function () { return window.scrollY; },
+    scrollTo: function (y) { window.scrollTo(0, y); },
+    dialogOpen: function () { return !!document.querySelector('.graph-explorer dialog[open]'); },
+    formOpen: function () {
+      var active = document.activeElement;
+      return !!document.querySelector('.graph-explorer form') || !!(active && active.tagName === 'SELECT');
+    }
+  };
 })();

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { checkDragGap, checkHeld, checkResponseTime, checkStability, checkStop, coverage, dragBoundMs, responseBoundMs } from './measure.mjs';
+import { checkDragGap, checkFit, checkHeld, checkResponseTime, checkStability, checkStop, coverage, dragBoundMs, fitBoundMs, responseBoundMs } from './measure.mjs';
 
 const start = { sourceId: 'fixture/synthetic-landscape', kind: 'node', identifier: 'https://example.test/landscape/graph#Start' };
 const encode = key => Buffer.from(JSON.stringify(key)).toString('base64url');
@@ -304,6 +304,66 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
     pass('measure held positions', 'three dragged nodes held within 1 unit and drag gaps within ' + dragBoundMs + ' ms',
       heldChecks.length + ' steps held (' + heldChecks.map(item => item.step + ' ' + item.present + '/' + heldIds.length + ' present').join('; ') +
       '), longest drag gap ' + Math.round(dragGap.maximum) + ' ms');
+  }
+  stage('measure the maximised frame fills the window, a phone width and the restored page');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(url);
+  await page.locator('[data-graph-diagram]').waitFor();
+  await until('the first draw', async () => (await metrics(page))?.firstViewMs !== null && (await metrics(page)));
+  const diagramSize = () => page.evaluate(() => {
+    const host = document.querySelector('[data-graph-diagram]');
+    return { w: host.clientWidth, h: host.clientHeight };
+  });
+  // The centre of the view in graph units at the current zoom, so a shift can be reported in pixels.
+  const centreOf = async () => {
+    const state = await withDiagram(page, 'inspectState');
+    return { x: (state.extent.x1 + state.extent.x2) / 2 * state.zoom, y: (state.extent.y1 + state.extent.y2) / 2 * state.zoom };
+  };
+  // What the frame leaves for the diagram: the explorer's content box less its other children.
+  const maximisedTarget = () => page.evaluate(() => {
+    const frame = document.querySelector('.graph-explorer');
+    const host = document.querySelector('[data-graph-diagram]');
+    const style = getComputedStyle(frame), hostStyle = getComputedStyle(host);
+    const outer = element => {
+      const box = getComputedStyle(element);
+      return element.offsetHeight + parseFloat(box.marginTop) + parseFloat(box.marginBottom);
+    };
+    const others = [...frame.children].filter(child => child !== host).reduce((sum, child) => sum + outer(child), 0);
+    return {
+      w: frame.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - parseFloat(hostStyle.marginLeft) - parseFloat(hostStyle.marginRight),
+      h: frame.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - others - parseFloat(hostStyle.marginTop) - parseFloat(hostStyle.marginBottom)
+    };
+  });
+  const fitSteps = [];
+  const sampleFit = async (step, act, targetOf) => {
+    const before = await centreOf();
+    const started = Date.now();
+    await act();
+    // Sample within 500 ms of the change: the size at that bound is the one the check judges.
+    let size = await diagramSize(), target = await targetOf();
+    while (Date.now() - started < fitBoundMs && (Math.abs(size.w - target.w) > 1 || Math.abs(size.h - target.h) > 1)) {
+      await pause(20);
+      size = await diagramSize();
+      target = await targetOf();
+    }
+    const elapsedMs = Date.now() - started;
+    const after = await centreOf();
+    const check = checkFit({ elapsedMs, size, target, centreShift: Math.hypot(after.x - before.x, after.y - before.y) });
+    fitSteps.push({ step, elapsedMs, size, target, ...check });
+  };
+  const normal = await diagramSize();
+  await sampleFit('maximise at 1280x800', () => page.getByRole('button', { name: 'Maximise', exact: true }).click(), maximisedTarget);
+  await sampleFit('resize to 375x812 while maximised', () => page.setViewportSize({ width: 375, height: 812 }), maximisedTarget);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await sampleFit('restore', () => page.getByRole('button', { name: 'Restore', exact: true }).click(), async () => normal);
+  report.samples.maximise = { steps: fitSteps };
+  const fitProblems = fitSteps.filter(item => !item.ok).map(item => 'After ' + item.step + ': ' + item.reasons.join(', '));
+  if (fitProblems.length) {
+    result('FAIL', 'measure maximise fit', 'the diagram fills its frame within 1 px and 500 ms, keeping its centre', fitProblems.join('; '));
+    errors.push(new Error(fitProblems[0]));
+  } else {
+    pass('measure maximise fit', 'the diagram fills its frame within 1 px and 500 ms, keeping its centre',
+      fitSteps.map(item => item.step + ' ' + item.elapsedMs + ' ms').join('; '));
   }
   await evidence('expansion-report.json', report);
 }

@@ -66,3 +66,17 @@ export function checkDragGap(ms) {
     ? { ok: true, maximum: ms, reasons: [] }
     : { ok: false, maximum: ms ?? null, reasons: [typeof ms === 'number' && ms > 0 ? 'Drag-to-frame gap ' + ms + ' ms exceeds ' + dragBoundMs + ' ms' : 'No drag gap was recorded, so no drag was observed'] };
 }
+
+export const fitToleranceUnits = 1;
+export const fitBoundMs = 500;
+
+// Q8: after Maximise, a resize or Restore the diagram fills its target within 1 px and the centre of the view
+// has moved by at most 1 px, within 500 ms.
+export function checkFit({ elapsedMs, size, target, centreShift }) {
+  const reasons = [
+    ...(elapsedMs <= fitBoundMs ? [] : ['Fit took ' + elapsedMs + ' ms, over ' + fitBoundMs + ' ms']),
+    ...(Math.abs(size.w - target.w) <= fitToleranceUnits && Math.abs(size.h - target.h) <= fitToleranceUnits ? []
+      : ['Size ' + size.w + 'x' + size.h + ' differs from ' + target.w + 'x' + target.h + ' by more than ' + fitToleranceUnits + ' px']),
+    ...(centreShift <= fitToleranceUnits ? [] : ['The centre moved by ' + centreShift + ' px, over ' + fitToleranceUnits + ' px'])];
+  return { ok: reasons.length === 0, reasons };
+}

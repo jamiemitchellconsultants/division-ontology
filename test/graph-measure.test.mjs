@@ -81,3 +81,13 @@ test('a drag gap of zero or undefined means no drag was observed and fails', asy
   assert.equal(checkDragGap(0).ok, false);
   assert.equal(checkDragGap(undefined).ok, false);
 });
+
+test('a fit check passes within 1 px and 500 ms and fails outside them', async () => {
+  const { checkFit } = await import('../deploy/workspace/graph-regression/measure.mjs');
+  const ok = { elapsedMs: 500, size: { w: 1280, h: 800 }, target: { w: 1281, h: 800 }, centreShift: 1 };
+  assert.equal(checkFit(ok).ok, true);
+  assert.equal(checkFit({ ...ok, elapsedMs: 501 }).ok, false);
+  assert.equal(checkFit({ ...ok, size: { w: 1279, h: 800 }, target: { w: 1281, h: 800 } }).ok, false);
+  assert.equal(checkFit({ ...ok, centreShift: 1.5 }).ok, false);
+  assert.ok(checkFit({ ...ok, centreShift: 1.5 }).reasons.length > 0);
+});
