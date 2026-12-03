@@ -20,3 +20,10 @@ public sealed record ArrangementRecord(Guid Id, int Version, string Name, string
     Actor CreatedBy, Actor LastSavedBy, DateTimeOffset SavedAt, bool IsDefault, bool CanChange);
 
 public sealed record ArrangementSaved(Guid Id, int Version, long Position);
+
+/// <summary>One page of an opened arrangement (ADR 0050): the available held entities in this page's slice, the
+/// relationships between them and the entities of this or earlier pages, and the slice's keys that are no longer
+/// available. Only the first page carries the arrangement. Later increments add nullable properties at the end.</summary>
+public sealed record ArrangementOpenPage(string SnapshotId, ArrangementRecord? Arrangement,
+    IReadOnlyList<TraversalEntity> Entities, IReadOnlyList<TraversalStep> Relationships,
+    IReadOnlyList<PublishedKey> Unavailable, string? NextCursor);

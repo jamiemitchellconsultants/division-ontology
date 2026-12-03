@@ -126,6 +126,32 @@ internal static class AgeGraph
         return result;
     }
 
+    /// <summary>The largest key list <see cref="EdgesAmongAsync"/> takes on either side: one open page of held entities.</summary>
+    public const int MaxAmongKeys = ArrangementGraph.PageSize;
+
+    /// <summary>Every relationship of the snapshot scope or runtime that leaves one of <paramref name="fromKeys"/> and
+    /// reaches one of <paramref name="toKeys"/>, both given in their storage form, ordered by scope and edge key.</summary>
+    public static async Task<IReadOnlyList<(string Scope, string EdgeKey, string FromKey, string ToKey)>> EdgesAmongAsync(
+        NpgsqlTransaction tx, string graph, IReadOnlyCollection<string> fromKeys, IReadOnlyCollection<string> toKeys,
+        string scope, CancellationToken token)
+    {
+        if (fromKeys.Count > MaxAmongKeys) throw new ArgumentOutOfRangeException(nameof(fromKeys));
+        if (toKeys.Count > MaxAmongKeys) throw new ArgumentOutOfRangeException(nameof(toKeys));
+        if (fromKeys.Count == 0 || toKeys.Count == 0) return [];
+        await using var command = await PrepareAsync(tx, graph, """
+            MATCH (a:Entity)-[r:Relationship]->(b:Entity)
+            WHERE a.key IN $from AND b.key IN $to AND (r.scope = $scope OR r.scope = 'runtime')
+            RETURN r.scope, r.key, a.key, b.key ORDER BY r.scope, r.key, a.key, b.key
+            """, "scope ag_catalog.agtype, edge_key ag_catalog.agtype, from_key ag_catalog.agtype, to_key ag_catalog.agtype",
+            "scope::text, edge_key::text, from_key::text, to_key::text",
+            new { from = fromKeys.ToArray(), to = toKeys.ToArray(), scope }, token);
+        await using var rows = await command.ExecuteReaderAsync(token);
+        var result = new List<(string, string, string, string)>();
+        while (await rows.ReadAsync(token))
+            result.Add((rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetString(3)));
+        return result;
+    }
+
     public static async Task<IReadOnlyList<string>> ReadActiveEdgesAsync(NpgsqlTransaction tx, string graph,
         string scope, CancellationToken token)
     {

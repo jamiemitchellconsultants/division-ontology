@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Data;
 using System.Text.Json;
 using Npgsql;
@@ -144,7 +145,49 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         var state = await ReadStateAsync(tx, token);
         var row = await ReadAsync(tx, state, id, forUpdate: false, token);
+        return row is null ? null : await RecordAsync(tx, state, id, row, viewer, canManage, token);
+    }
+
+    /// <summary>
+    /// Opens an arrangement as a paged saved subgraph (ADR 0050, B14). Without a cursor it returns the first page,
+    /// which carries the arrangement and starts with its focus; each page's <c>NextCursor</c> asks for the next.
+    /// Null when the arrangement is unknown or deleted. A cursor issued before a new activation or a later version of
+    /// the arrangement is refused with <c>staleCursor</c>, and one that is not this store's with <c>invalidCursor</c>.
+    /// </summary>
+    public async Task<ArrangementOpenPage?> OpenAsync(Actor viewer, bool canManage, Guid id, string? cursor,
+        CancellationToken token)
+    {
+        RequireActor(viewer);
+        var resume = cursor is null ? null : OpenCursor.Decode(cursor);
+        await using var connection = await db.OpenAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        var state = await ReadStateAsync(tx, token);
+        var snapshot = state.RequireSnapshot();
+        var row = await ReadAsync(tx, state, id, forUpdate: false, token);
         if (row is null) return null;
+
+        var ordered = ArrangementGraph.Order(row.Positions, row.Focus);
+        var pages = (ordered.Count + ArrangementGraph.PageSize - 1) / ArrangementGraph.PageSize;
+        var page = 0;
+        if (resume is not null)
+        {
+            if (resume.Id != id) throw OpenCursor.Invalid();
+            if (resume.Snapshot != snapshot || resume.Version != row.Version)
+                throw new WorkspaceException("staleCursor",
+                    "The published snapshot or the arrangement has changed since this cursor was issued. Open the arrangement again.");
+            if (resume.Page < 1 || resume.Page >= pages) throw OpenCursor.Invalid();
+            page = resume.Page;
+        }
+
+        var slice = await ArrangementGraph.SliceAsync(tx, state, ordered, page, token);
+        var record = page == 0 ? await RecordAsync(tx, state, id, row, viewer, canManage, token) : null;
+        var next = page + 1 < pages ? OpenCursor.Encode(new OpenCursor(1, id, row.Version, page + 1, snapshot)) : null;
+        return new ArrangementOpenPage(snapshot, record, slice.Entities, slice.Relationships, slice.Unavailable, next);
+    }
+
+    private static async Task<ArrangementRecord> RecordAsync(NpgsqlTransaction tx, ProjectionState state, Guid id,
+        StoredArrangement row, Actor viewer, bool canManage, CancellationToken token)
+    {
         var isDefault = await ScalarAsync(tx, """
             SELECT EXISTS (SELECT FROM workspace_projection.arrangement_defaults WHERE generation = $1 AND arrangement_id = $2)
             """, token, state.Generation, id) is true;
@@ -405,3 +448,46 @@ internal sealed record ArrangementEvent(Guid ArrangementId, int Version, string?
 
 /// <summary>The payload of <c>arrangementDeleted</c>: only the id and the version the deletion takes it to.</summary>
 internal sealed record ArrangementDeletedEvent(Guid ArrangementId, int Version);
+
+/// <summary>An open cursor, carried as base64url JSON <c>{ v: 1, id, version, page, snapshot }</c>: the arrangement and
+/// the version it was opened at, the index of the page it asks for, and the active snapshot it was issued under.</summary>
+internal sealed record OpenCursor(int V, Guid Id, int Version, int Page, string Snapshot)
+{
+    private const int MaxChars = 512;
+    private static readonly string[] Fields = ["v", "id", "version", "page", "snapshot"];
+
+    public static string Encode(OpenCursor cursor) =>
+        Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(cursor, WorkspaceJson.Options));
+
+    public static OpenCursor Decode(string cursor)
+    {
+        if (string.IsNullOrEmpty(cursor) || cursor.Length > MaxChars) throw Invalid();
+        try
+        {
+            using var json = JsonDocument.Parse(Base64Url.DecodeFromChars(cursor));
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != Fields.Length ||
+                Fields.Any(field => !root.TryGetProperty(field, out _)))
+                throw Invalid();
+            var v = root.GetProperty("v");
+            var id = root.GetProperty("id");
+            var version = root.GetProperty("version");
+            var page = root.GetProperty("page");
+            var snapshot = root.GetProperty("snapshot");
+            if (v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var schema) || schema != 1 ||
+                id.ValueKind != JsonValueKind.String || !id.TryGetGuid(out var arrangement) ||
+                version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var at) ||
+                page.ValueKind != JsonValueKind.Number || !page.TryGetInt32(out var index) ||
+                snapshot.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(snapshot.GetString()))
+                throw Invalid();
+            return new OpenCursor(schema, arrangement, at, index, snapshot.GetString()!);
+        }
+        catch (Exception error) when (error is FormatException or JsonException)
+        {
+            throw Invalid();
+        }
+    }
+
+    public static WorkspaceException Invalid() =>
+        new("invalidCursor", "The arrangement cursor is not valid. Open the arrangement again from its first page.");
+}
