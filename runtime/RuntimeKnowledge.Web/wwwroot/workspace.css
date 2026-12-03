@@ -33,8 +33,14 @@ li { margin-block: .5rem; }
   border: 0;
 }
 
+/* B25-B27 and Q8: while maximised the explorer is a fixed frame over the page. Its stage (the heading, toolbar, statuses
+   and diagram) is exactly one frame tall, and the diagram takes what the controls leave, never less than 14rem. The
+   neighbour list and inspector follow the stage, so the frame scrolls to them. The diagram's flex basis is 0, not
+   auto, because Cytoscape writes its last drawn size into the host, which would otherwise stop the diagram shrinking. */
 .graph-explorer[data-graph-maximised=true] { position: fixed; inset: 0; z-index: 50; overflow: auto;
   background: Canvas; padding: 0.5rem 1rem; display: flex; flex-direction: column; }
-/* B25/B26: the maximised graph always fills the window below the toolbar. It grows into any spare height but never
-   shrinks below the viewport less about 6rem of toolbar, so the frame scrolls the list and inspector underneath it. */
-.graph-explorer[data-graph-maximised=true] .graph-diagram { flex: 1 0 auto; min-height: calc(100svh - 6rem); height: auto; }
+.graph-explorer[data-graph-maximised=true] > .graph-stage { flex: 0 0 auto; min-height: 100%; display: flex; flex-direction: column; }
+.graph-explorer[data-graph-maximised=true] > .graph-stage > h1 { margin-block: 0 .5rem; }
+.graph-explorer[data-graph-maximised=true] > .graph-stage > [data-graph-expansion],
+.graph-explorer[data-graph-maximised=true] > .graph-stage > p:empty { margin-block: 0; }
+.graph-explorer[data-graph-maximised=true] .graph-diagram { flex: 1 1 0; min-height: 14rem; height: auto; margin-block: .5rem 0; }

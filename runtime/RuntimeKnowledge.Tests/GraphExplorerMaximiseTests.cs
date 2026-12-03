@@ -150,13 +150,29 @@ public sealed class GraphExplorerMaximiseTests
         using var context = GraphTestContext.Create(Api());
         var graph = Maximised(context);
         var frame = graph.Find(".graph-explorer");
-        var children = frame.Children.ToList();
+        var stage = graph.Find(".graph-explorer > .graph-stage");
+        var children = stage.Children.ToList();
 
+        var heading = children.FindIndex(child => child.LocalName == "h1");
         var toolbar = children.FindIndex(child => child.ClassList.Contains("actions"));
         var diagram = children.FindIndex(child => child.HasAttribute("data-graph-diagram"));
 
-        Assert.True(toolbar >= 0 && diagram > toolbar);
+        Assert.True(heading >= 0 && toolbar > heading && diagram > toolbar);
         Assert.Contains(frame.QuerySelectorAll(".actions button"), button => button.TextContent.Trim() == "Restore");
+    }
+
+    [Fact]
+    public void TheNeighbourListFollowsTheStageSoTheFrameScrollsToIt()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var graph = Maximised(context);
+        var children = graph.Find(".graph-explorer").Children.ToList();
+
+        var stage = children.FindIndex(child => child.ClassList.Contains("graph-stage"));
+        var list = children.FindIndex(child => child.GetAttribute("aria-label") == "Graph neighbours");
+
+        Assert.True(stage >= 0 && list > stage);
+        Assert.Empty(graph.FindAll(".graph-stage section[aria-label='Graph neighbours']"));
     }
 
     [Fact]

@@ -8,6 +8,8 @@
 
 <PageTitle>Knowledge graph</PageTitle>
 <div class="graph-explorer" data-graph-maximised="@(maximised ? "true" : "false")" @onkeydown="OnKey">
+@* The stage is what a maximised frame shows in one window: the heading, toolbar, statuses and diagram. *@
+<div class="graph-stage">
 <h1>@Heading</h1>
 
 @if (invalidEntry)
@@ -68,7 +70,7 @@ else
         </div>
     }
 
-    <p role="status" aria-live="polite" data-graph-frame-status>@frameStatus</p>
+    <p role="status" aria-live="polite" class="visually-hidden" data-graph-frame-status>@frameStatus</p>
 
     <div role="status">
         @if (pending is { } loading)
@@ -142,17 +144,22 @@ else
             ModulePath="@DiagramModulePath" OnRetry="RetryDiagram" OnFollow="Follow" OnInspect="Inspect"
             OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; if (!available) moveStatus = null; }"
             Memory="memory" OnMoved="Moved" OnMoveCancelled="() => moveStatus = null" OnRendered="DiagramRendered" OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()" />
-        <GraphNeighbourList @ref="neighbours" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnInspect="InspectNeighbour" />
-        @if (current.InspectorOpen)
+    }
+}
+</div>
+@* The neighbour list and inspector follow the stage, so a maximised frame scrolls down to them. *@
+@if (!invalidEntry && frame is { View: var listView, Focus: var listFocus } shown)
+{
+    <GraphNeighbourList @ref="neighbours" Exploration="listView" Focus="listFocus" SelectedId="@shown.SelectedId" OnFollow="Follow" OnInspect="InspectNeighbour" />
+    @if (shown.InspectorOpen)
+    {
+        <GraphInspector Exploration="listView" Focus="listFocus" SelectedId="@shown.SelectedId" OnFollow="Follow" OnClose="CloseInspector" OnMove="ArmMove"
+            OnSnapshotObserved="snapshot => ObserveSnapshot(listView, shown.SelectedId, snapshot)"
+            CanManage="@(session?.CanManage == true)" ResumeEditor="shown.ResumeEditor" FocusRequest="shown.FocusRequest"
+            DetachedRelationshipId="shown.DetachedRelationshipId" OnSaved="result => Saved(listFocus, result)" />
+        @if (SelectedBusyNode(shown) is { } busy)
         {
-            <GraphInspector Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnClose="CloseInspector" OnMove="ArmMove"
-                OnSnapshotObserved="snapshot => ObserveSnapshot(view, current.SelectedId, snapshot)"
-                CanManage="@(session?.CanManage == true)" ResumeEditor="current.ResumeEditor" FocusRequest="current.FocusRequest"
-                DetachedRelationshipId="current.DetachedRelationshipId" OnSaved="result => Saved(focus, result)" />
-            @if (SelectedBusyNode(current) is { } busy)
-            {
-                <button type="button" data-graph-load-more-node="@current.SelectedId" @onclick="() => LoadMoreNode(busy)">Load more connections for @Name(busy)</button>
-            }
+            <button type="button" data-graph-load-more-node="@shown.SelectedId" @onclick="() => LoadMoreNode(busy)">Load more connections for @Name(busy)</button>
         }
     }
 }

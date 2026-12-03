@@ -80,3 +80,18 @@ export function checkFit({ elapsedMs, size, target, centreShift }) {
     ...(centreShift <= fitToleranceUnits ? [] : ['The centre moved by ' + centreShift + ' px, over ' + fitToleranceUnits + ' px'])];
   return { ok: reasons.length === 0, reasons };
 }
+
+// Q8 and B25/B26: while maximised the frame covers the window, and the diagram runs from the bottom of the controls
+// above it (their margin box, plus the diagram's own top margin) down to the window's bottom less the frame's bottom
+// padding. Every target comes from the measured layout, not from the stylesheet's numbers.
+export function checkMaximisedLayout({ viewport, frame, framePaddingBottom, controlsBottom, diagramMarginTop, diagram }) {
+  const near = (actual, expected) => Math.abs(actual - expected) <= fitToleranceUnits;
+  const covers = near(frame.top, 0) && near(frame.left, 0) && near(frame.right, viewport.width) && near(frame.bottom, viewport.height);
+  const bottom = viewport.height - framePaddingBottom, top = controlsBottom + diagramMarginTop;
+  const reasons = [
+    ...(covers ? [] : ['The frame (' + [frame.top, frame.left, frame.right, frame.bottom].join(', ') + ') does not cover the ' +
+      viewport.width + 'x' + viewport.height + ' window']),
+    ...(near(diagram.bottom, bottom) ? [] : ['The diagram bottom ' + diagram.bottom + ' is not at ' + bottom + ', the window less the frame padding']),
+    ...(near(diagram.top, top) ? [] : ['The diagram top ' + diagram.top + ' is not at ' + top + ', the bottom of the controls above it'])];
+  return { ok: reasons.length === 0, reasons };
+}

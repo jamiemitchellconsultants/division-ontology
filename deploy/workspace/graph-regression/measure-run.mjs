@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { checkDragGap, checkFit, checkHeld, checkResponseTime, checkStability, checkStop, coverage, dragBoundMs, fitBoundMs, responseBoundMs } from './measure.mjs';
+import { checkDragGap, checkFit, checkHeld, checkMaximisedLayout, checkResponseTime, checkStability, checkStop, coverage, dragBoundMs, fitBoundMs, responseBoundMs } from './measure.mjs';
 
 const start = { sourceId: 'fixture/synthetic-landscape', kind: 'node', identifier: 'https://example.test/landscape/graph#Start' };
 const encode = key => Buffer.from(JSON.stringify(key)).toString('base64url');
@@ -23,6 +23,25 @@ const withDiagram = (page, action, ...args) => page.evaluate(async ({ action, ar
   return bridge.diagramFor(host)?.[action](...args) ?? null;
 }, { action, args });
 const metrics = page => page.evaluate(() => window.__graphMetrics ?? null);
+
+// Drags up to `count` of the given nodes, each drawn at least 40 px inside the diagram, by 60 x 40 px, and returns
+// the ids it dragged. The diagram's box is read again for every call, as the controls above it can change height.
+async function dragNodes(page, ids, count) {
+  const box = await page.locator('[data-graph-diagram]').boundingBox();
+  const dragged = [];
+  for (const id of ids) {
+    const spot = await withDiagram(page, 'renderedPosition', id);
+    if (!spot || spot.x < 40 || spot.y < 40 || spot.x > box.width - 40 || spot.y > box.height - 40) continue;
+    await page.mouse.move(box.x + spot.x, box.y + spot.y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + spot.x + 60, box.y + spot.y + 40, { steps: 8 });
+    await page.mouse.up();
+    dragged.push(id);
+    if (dragged.length === count) break;
+  }
+  return dragged;
+}
+const drawnIds = async page => ((await withDiagram(page, 'inspectState'))?.nodes ?? []).map(node => node.id);
 
 function listen(page) {
   const pending = new Map();
@@ -211,21 +230,7 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
   await until('the first draw', async () => (await metrics(page))?.firstViewMs !== null && (await metrics(page)));
   const dragBox = await page.locator('[data-graph-diagram]').boundingBox();
   const heldIds = [];
-  const dragThree = async fresh => {
-    const dragged = [];
-    const ids = fresh ? ((await withDiagram(page, 'inspectState'))?.nodes ?? []).map(node => node.id) : heldIds;
-    for (const id of ids) {
-      const spot = await withDiagram(page, 'renderedPosition', id);
-      if (!spot || spot.x < 40 || spot.y < 40 || spot.x > dragBox.width - 40 || spot.y > dragBox.height - 40) continue;
-      await page.mouse.move(dragBox.x + spot.x, dragBox.y + spot.y);
-      await page.mouse.down();
-      await page.mouse.move(dragBox.x + spot.x + 60, dragBox.y + spot.y + 40, { steps: 8 });
-      await page.mouse.up();
-      dragged.push(id);
-      if (dragged.length === 3) break;
-    }
-    return dragged;
-  };
+  const dragThree = async fresh => dragNodes(page, fresh ? await drawnIds(page) : heldIds, 3);
   const expanding = async () => !(await metrics(page))?.stopReason || heldWatcher.pending.size > 0;
   const expandingAtFirstDrag = await expanding();
   heldIds.push(...await dragThree(true));
@@ -305,40 +310,59 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
       heldChecks.length + ' steps held (' + heldChecks.map(item => item.step + ' ' + item.present + '/' + heldIds.length + ' present').join('; ') +
       '), longest drag gap ' + Math.round(dragGap.maximum) + ' ms');
   }
-  stage('measure the maximised frame fills the window, a phone width and the restored page');
+  stage('measure the maximised frame fills the window at desktop and phone widths, and the restored page');
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(url);
   await page.locator('[data-graph-diagram]').waitFor();
   await until('the first draw', async () => (await metrics(page))?.firstViewMs !== null && (await metrics(page)));
+  // The diagram's border box, the same box the maximised layout is measured by.
   const diagramSize = () => page.evaluate(() => {
-    const host = document.querySelector('[data-graph-diagram]');
-    return { w: host.clientWidth, h: host.clientHeight };
+    const box = document.querySelector('[data-graph-diagram]').getBoundingClientRect();
+    return { w: box.width, h: box.height };
   });
   // The centre of the view in graph units at the current zoom, so a shift can be reported in pixels.
   const centreOf = async () => {
     const state = await withDiagram(page, 'inspectState');
     return { x: (state.extent.x1 + state.extent.x2) / 2 * state.zoom, y: (state.extent.y1 + state.extent.y2) / 2 * state.zoom };
   };
-  // The diagram fills what the frame leaves, but never less than the window height less about 6rem of toolbar (B25).
-  const maximisedTarget = () => page.evaluate(() => {
+  // B25/B26: the frame covers the window and the diagram runs from the controls above it to the window's bottom less
+  // the frame's padding. The targets are read from the laid-out page, never from the stylesheet's numbers.
+  const maximisedGeometry = () => page.evaluate(() => {
     const frame = document.querySelector('.graph-explorer');
     const host = document.querySelector('[data-graph-diagram]');
-    const style = getComputedStyle(frame), hostStyle = getComputedStyle(host);
-    const outer = element => {
-      const box = getComputedStyle(element);
-      return element.offsetHeight + parseFloat(box.marginTop) + parseFloat(box.marginBottom);
-    };
-    const others = [...frame.children].filter(child => child !== host).reduce((sum, child) => sum + outer(child), 0);
-    const leftover = frame.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - others -
-      parseFloat(hostStyle.marginTop) - parseFloat(hostStyle.marginBottom);
-    const floor = window.innerHeight - 6 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const px = value => parseFloat(value) || 0;
+    const frameStyle = getComputedStyle(frame), hostStyle = getComputedStyle(host);
+    const siblings = [...host.parentElement.children];
+    const above = siblings.slice(0, siblings.indexOf(host)).filter(element => {
+      const style = getComputedStyle(element);
+      return style.display !== 'none' && style.position !== 'absolute' && style.position !== 'fixed';
+    });
+    const parent = host.parentElement.getBoundingClientRect();
+    const controlsBottom = above.length
+      ? Math.max(...above.map(element => element.getBoundingClientRect().bottom + px(getComputedStyle(element).marginBottom)))
+      : parent.top + px(getComputedStyle(host.parentElement).paddingTop);
+    const frameBox = frame.getBoundingClientRect(), hostBox = host.getBoundingClientRect();
+    const left = frameBox.left + frame.clientLeft + px(frameStyle.paddingLeft) + px(hostStyle.marginLeft);
+    const right = frameBox.left + frame.clientLeft + frame.clientWidth - px(frameStyle.paddingRight) - px(hostStyle.marginRight);
+    const top = controlsBottom + px(hostStyle.marginTop), bottom = window.innerHeight - px(frameStyle.paddingBottom);
     return {
-      w: frame.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - parseFloat(hostStyle.marginLeft) - parseFloat(hostStyle.marginRight),
-      h: Math.max(floor, leftover)
+      target: { w: right - left, h: bottom - top },
+      layout: { viewport: { width: document.documentElement.clientWidth, height: window.innerHeight },
+        frame: { top: frameBox.top, left: frameBox.left, right: frameBox.right, bottom: frameBox.bottom },
+        framePaddingBottom: px(frameStyle.paddingBottom), controlsBottom, diagramMarginTop: px(hostStyle.marginTop),
+        diagram: { top: hostBox.top, bottom: hostBox.bottom } }
     };
   });
+  const maximisedTarget = async () => (await maximisedGeometry()).target;
+  // Q3: a node dragged before Maximise stays held through Maximise, each resize and Restore.
+  const dragged = await dragNodes(page, await drawnIds(page), 1);
+  const heldNow = async () => {
+    const positions = await withDiagram(page, 'modelPositions');
+    return Object.fromEntries(dragged.filter(id => positions[id]).map(id => [id, positions[id]]));
+  };
+  const heldBefore = await heldNow();
   const fitSteps = [];
-  const sampleFit = async (step, act, targetOf) => {
+  const sampleFit = async (step, act, targetOf, { maximised = false } = {}) => {
     const before = await centreOf();
     const started = Date.now();
     await act();
@@ -355,20 +379,33 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
     }
     const elapsedMs = Date.now() - started;
     const check = checkFit({ elapsedMs, size, target, centreShift: Math.hypot(after.x - before.x, after.y - before.y) });
-    fitSteps.push({ step, elapsedMs, size, target, ...check });
+    const geometry = maximised ? await maximisedGeometry() : null;
+    const layout = geometry ? checkMaximisedLayout(geometry.layout) : { ok: true, reasons: [] };
+    const held = checkHeld(heldBefore, await heldNow());
+    const heldOk = held.ok && held.missing.length === 0;
+    fitSteps.push({ step, elapsedMs, size, target, layout: geometry?.layout ?? null, held: { moved: held.moved, missing: held.missing },
+      ok: check.ok && layout.ok && heldOk,
+      reasons: [...check.reasons, ...layout.reasons, ...held.reasons, ...(held.missing.length ? [held.missing.length + ' held node(s) missing'] : [])] });
   };
-  const normal = await diagramSize();
-  await sampleFit('maximise at 1280x800', () => page.getByRole('button', { name: 'Maximise', exact: true }).click(), maximisedTarget);
-  await sampleFit('resize to 375x812 while maximised', () => page.setViewportSize({ width: 375, height: 812 }), maximisedTarget);
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await sampleFit('restore', () => page.getByRole('button', { name: 'Restore', exact: true }).click(), async () => normal);
-  report.samples.maximise = { steps: fitSteps };
+  const maximise = () => page.getByRole('button', { name: 'Maximise', exact: true }).click();
+  const restore = () => page.getByRole('button', { name: 'Restore', exact: true }).click();
+  const resize = (width, height) => () => page.setViewportSize({ width, height });
+  const desktop = await diagramSize();
+  await sampleFit('maximise at 1280x800', maximise, maximisedTarget, { maximised: true });
+  await sampleFit('resize to 375x812 while maximised', resize(375, 812), maximisedTarget, { maximised: true });
+  await sampleFit('resize back to 1280x800 while maximised', resize(1280, 800), maximisedTarget, { maximised: true });
+  await sampleFit('restore at 1280x800', restore, async () => desktop);
+  await page.setViewportSize({ width: 375, height: 812 });
+  const phone = await diagramSize();
+  await sampleFit('maximise at 375x812', maximise, maximisedTarget, { maximised: true });
+  await sampleFit('restore at 375x812', restore, async () => phone);
+  report.samples.maximise = { dragged, steps: fitSteps };
   const fitProblems = fitSteps.filter(item => !item.ok).map(item => 'After ' + item.step + ': ' + item.reasons.join(', '));
   if (fitProblems.length) {
-    result('FAIL', 'measure maximise fit', 'the diagram fills its frame within 1 px and 500 ms, keeping its centre', fitProblems.join('; '));
+    result('FAIL', 'measure maximise fit', 'the diagram fills the window within 1 px and 500 ms at desktop and phone widths, keeping its centre and held nodes', fitProblems.join('; '));
     errors.push(new Error(fitProblems[0]));
   } else {
-    pass('measure maximise fit', 'the diagram fills its frame within 1 px and 500 ms, keeping its centre',
+    pass('measure maximise fit', 'the diagram fills the window within 1 px and 500 ms at desktop and phone widths, keeping its centre and held nodes',
       fitSteps.map(item => item.step + ' ' + item.elapsedMs + ' ms').join('; '));
   }
   await evidence('expansion-report.json', report);

@@ -91,3 +91,24 @@ test('a fit check passes within 1 px and 500 ms and fails outside them', async (
   assert.equal(checkFit({ ...ok, centreShift: 1.5 }).ok, false);
   assert.ok(checkFit({ ...ok, centreShift: 1.5 }).reasons.length > 0);
 });
+
+test('Q8 maximised layout: the frame covers the window and the diagram runs from the controls to the bottom padding', async () => {
+  const { checkMaximisedLayout } = await import('../deploy/workspace/graph-regression/measure.mjs');
+  const good = { viewport: { width: 375, height: 812 }, frame: { top: 0, left: 0, right: 375, bottom: 812 }, framePaddingBottom: 8,
+    controlsBottom: 300, diagramMarginTop: 8, diagram: { top: 308, bottom: 804 } };
+  assert.deepEqual(checkMaximisedLayout(good), { ok: true, reasons: [] });
+  assert.equal(checkMaximisedLayout({ ...good, diagram: { top: 308.9, bottom: 804.9 } }).ok, true);
+  // The 6rem floor left the diagram running below the window.
+  const below = checkMaximisedLayout({ ...good, diagram: { top: 308, bottom: 1100 } });
+  assert.equal(below.ok, false);
+  assert.match(below.reasons.join(), /bottom/);
+  // A gap between the controls and the diagram leaves part of the window unused.
+  const gap = checkMaximisedLayout({ ...good, diagram: { top: 320, bottom: 804 } });
+  assert.equal(gap.ok, false);
+  assert.match(gap.reasons.join(), /top/);
+  const short = checkMaximisedLayout({ ...good, diagram: { top: 308, bottom: 700 } });
+  assert.equal(short.ok, false);
+  const uncovered = checkMaximisedLayout({ ...good, frame: { top: 0, left: 0, right: 375, bottom: 700 } });
+  assert.equal(uncovered.ok, false);
+  assert.match(uncovered.reasons.join(), /frame/);
+});
