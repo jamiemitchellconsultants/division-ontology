@@ -47,6 +47,8 @@ export async function e1({ login, stage, pass }) {
   await openProcess(page);
   await page.locator('[data-graph-edge]').first().waitFor();
   assert.equal(await status(page).innerText(), 'Filling in the graph…');
+  assert.equal(await status(page).getAttribute('role'), 'status');
+  assert.equal(await status(page).getAttribute('aria-live'), 'polite');
   await expect(() => held.length > 0, 'a second-hop request is sent with no click');
   assert.ok(held.every(body => body.maxDepth === 1 && body.includeUnavailable === false));
 
@@ -57,6 +59,55 @@ export async function e1({ login, stage, pass }) {
   assert.ok(hops.size > 0);
   pass('E1', 'A node beyond the first page appears with no click, and the status reaches a stop message',
     held.length + ' one-hop requests sent automatically; ' + (await status(page).innerText()));
+
+  stage('Q1 measure an unthrottled search result opening');
+  const timedPage = await login('reader');
+  await openProcess(timedPage);
+  await waitForStop(timedPage);
+  await timedPage.waitForFunction(() => Number.isFinite(window.__graphMetrics?.expansionStoppedMs));
+  const metrics = await timedPage.evaluate(() => window.__graphMetrics);
+  assert.ok(Number.isFinite(metrics.firstViewMs) && metrics.firstViewMs > 0);
+  assert.ok(metrics.expansionStoppedMs >= metrics.firstViewMs);
+  pass('Q1 search result', 'record first view and expansion stop after choosing Order processing',
+    `${Math.round(metrics.firstViewMs)} ms to first view, ${Math.round(metrics.expansionStoppedMs)} ms to stop, ${metrics.loadedNodes} nodes, ${metrics.stopReason}`);
+}
+
+export async function e12({ login, stage, pass }) {
+  const page = await login('reader');
+  const focus = ecommerceNode('component');
+  const attempts = [];
+  let failedRequest;
+  await page.route('**/api/traverse', async route => {
+    const body = route.request().postDataJSON();
+    if (same(body.start, focus)) return route.continue();
+    attempts.push(body);
+    if (failedRequest) return route.continue();
+    failedRequest = body;
+    await route.fulfill({
+      status: 503,
+      json: { status: 503, code: 'unavailable', title: 'Temporary fixture failure' }
+    });
+  });
+
+  stage('E12 keep the first page visible when automatic expansion fails');
+  await openProcess(page);
+  const retry = page.locator('[data-graph-expansion-retry]');
+  await retry.waitFor();
+  assert.equal(await status(page).innerText(), 'Some of the graph could not be loaded.');
+  const before = await positions(page);
+  assert.ok(Object.keys(before).length > 1);
+
+  stage('E12 retry the failed hop and preserve the loaded positions');
+  const requestsBeforeRetry = attempts.length;
+  await retry.click();
+  await expect(() => attempts.slice(requestsBeforeRetry).some(body => same(body.start, failedRequest.start)),
+    'the failed expansion request is retried');
+  await waitForStop(page);
+  const after = await positions(page);
+  for (const [id, spot] of Object.entries(before)) assert.deepEqual(after[id], spot);
+  assert.equal(await retry.count(), 0);
+  pass('E12', 'a transient automatic expansion failure offers Retry and preserves the loaded graph',
+    'The failed hop was retried, a stop reason appeared, and every previously drawn node stayed in place.');
 }
 
 export async function e4({ login, stage, pass }) {
@@ -417,8 +468,9 @@ const drawn = (page, id) => page.evaluate(async ({ id, min }) => {
     readable: 11 * scale >= min * ratio, edgeReadable: 10 * scale >= min * ratio, textPixels, at };
 }, { id, min: minReadableFontSize });
 
-export async function e11({ evidenceDirectory, login, stage, pass }) {
-  const page = await login('reader');
+export async function e11({ evidenceDirectory, login, stage, pass, deviceScaleFactor = 1 }) {
+  const page = await login('reader', deviceScaleFactor);
+  assert.equal(await page.evaluate(() => window.devicePixelRatio), deviceScaleFactor);
   page.setDefaultTimeout(45000);
   await page.setViewportSize({ width: 1200, height: 800 });
   const button = name => page.getByRole('button', { name, exact: true });
@@ -516,7 +568,7 @@ export async function e11({ evidenceDirectory, login, stage, pass }) {
   assert.equal(again.label, readable.label);
   assert.ok(again.label.endsWith('\n' + name.split(' · ').at(-1)), 'The label keeps its source line');
   await diagramHost.screenshot({ path: join(evidenceDirectory, 'e11-zoomed-back.png') });
-  pass('E11', 'Labels too small to read are hidden and return on zoom-in; nodes stay selectable and the list stays usable',
+  pass('E11 at ' + deviceScaleFactor + '× display scale', 'Labels too small to read are hidden and return on zoom-in; nodes stay selectable and the list stays usable',
     `pixel ratio ${readable.ratio}; text pixels ${readable.textPixels} at zoom ${readable.zoom.toFixed(2)}, ${hidden.textPixels} at ${hidden.zoom.toFixed(2)}, ` +
     `${again.textPixels} back at ${again.zoom.toFixed(2)}; clicked ${name} at zoom ${minimum.zoom.toFixed(2)}; ${rows} neighbour rows`);
 }

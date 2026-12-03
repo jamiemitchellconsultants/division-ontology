@@ -43,6 +43,13 @@ else
     private long renderedStopGeneration = -1;
     private Task? update;
     private bool failed, disposed, updating;
+    private GraphExploration? sent;
+    private int sentArrival, sentChanges, sentEdges;
+    private readonly List<PublishedKey> unsentArrivals = [];
+    private readonly HashSet<PublishedKey> sentKeys = [];
+    private readonly Dictionary<PublishedKey, string> nodeIds = [];
+    private readonly Dictionary<string, PublishedKey> keys = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> pairs = new(StringComparer.Ordinal);
 
     protected override Task OnAfterRenderAsync(bool firstRender)
     {
@@ -82,7 +89,7 @@ else
                 var focus = Focus;
                 var selection = SelectedId;
                 var stop = StopReason;
-                await diagram.InvokeVoidAsync("render", Model(view, focus, selection));
+                await diagram.InvokeVoidAsync("render", Changes(view, focus, selection));
                 if (stop != "None") await diagram.InvokeVoidAsync("markStop", stop, view.Nodes.Count);
                 renderedStop = stop;
                 renderedStopGeneration = view.Generation;
@@ -109,29 +116,104 @@ else
         StateHasChanged();
     }
 
-    private static DiagramModel Model(GraphExploration view, PublishedKey focus, string? selection)
+    // The diagram keeps what it was sent, so each render carries only nodes and edges that are new or changed since the
+    // last one. Everything in an exploration is append-only, so nothing is ever removed until the exploration changes.
+    private DiagramModel Changes(GraphExploration view, PublishedKey focus, string? selection)
     {
-        var nodes = view.Arrival.Where(view.Nodes.ContainsKey).Select(key =>
+        if (!ReferenceEquals(sent, view))
         {
+            sent = view;
+            sentArrival = sentChanges = sentEdges = 0;
+            unsentArrivals.Clear();
+            sentKeys.Clear();
+            pairs.Clear();
+        }
+
+        var nodes = new List<DiagramNode>();
+        var emitted = new HashSet<PublishedKey>();
+        var arrivals = new List<PublishedKey>(unsentArrivals);
+        for (; sentArrival < view.Arrival.Count; sentArrival++)
+            arrivals.Add(view.Arrival[sentArrival]);
+        unsentArrivals.Clear();
+        foreach (var key in arrivals)
+        {
+            if (view.Nodes.ContainsKey(key))
+            {
+                sentKeys.Add(key);
+                SendNode(key);
+            }
+            else
+            {
+                unsentArrivals.Add(key);
+            }
+        }
+        for (; sentChanges < view.Changes.Count; sentChanges++)
+            if (sentKeys.Contains(view.Changes[sentChanges]))
+                SendNode(view.Changes[sentChanges]);
+
+        var edges = new List<DiagramEdge>();
+        var positions = new Dictionary<int, int>();
+        for (; sentEdges < view.Edges.Count; sentEdges++)
+        {
+            var step = view.Edges[sentEdges].Step;
+            var pair = PairKey(step.From, step.To);
+            var parallel = step.From == step.To;
+            if (pairs.TryGetValue(pair, out var first))
+            {
+                parallel = true;
+                if (first >= 0)
+                {
+                    SendEdge(first, true);
+                    pairs[pair] = -1;
+                }
+            }
+            else
+            {
+                pairs[pair] = sentEdges;
+            }
+            SendEdge(sentEdges, parallel);
+        }
+        return new(view.Generation, view.Revision, Id(focus), selection, [.. nodes], [.. edges]);
+
+        void SendNode(PublishedKey key)
+        {
+            if (!emitted.Add(key)) return;
             var entity = view.Nodes[key];
             var state = view.Expansion[key];
-            return new DiagramNode(WorkspaceLinks.GraphNodeId(key), $"{entity.Label}\n{key.SourceId}",
-                state.ToString(), state == NodeExpansion.Busy);
-        }).ToArray();
-        var pairs = view.Edges
-            .GroupBy(edge => PairKey(edge.Step.From, edge.Step.To), StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
-        var edges = view.Edges.Select(edge => new DiagramEdge(edge.Id, WorkspaceLinks.GraphNodeId(edge.Step.From),
-            WorkspaceLinks.GraphNodeId(edge.Step.To),
-            $"{edge.Step.Label} · {(edge.Step.RuntimeId is null ? "Published" : "Workspace")}", edge.Step.Origin,
-            edge.Step.From == edge.Step.To || pairs[PairKey(edge.Step.From, edge.Step.To)] > 1)).ToArray();
-        return new(view.Generation, view.Revision, WorkspaceLinks.GraphNodeId(focus), selection, nodes, edges);
+            nodes.Add(new DiagramNode(Id(key), $"{entity.Label}\n{key.SourceId}", state.ToString(), state == NodeExpansion.Busy));
+        }
+
+        void SendEdge(int index, bool parallel)
+        {
+            var edge = view.Edges[index];
+            var diagramEdge = new DiagramEdge(edge.Id, Id(edge.Step.From), Id(edge.Step.To),
+                $"{edge.Step.Label} · {(edge.Step.RuntimeId is null ? "Published" : "Workspace")}", edge.Step.Origin, parallel);
+            if (positions.TryGetValue(index, out var position))
+            {
+                edges[position] = diagramEdge;
+            }
+            else
+            {
+                positions[index] = edges.Count;
+                edges.Add(diagramEdge);
+            }
+        }
     }
 
-    private static string PairKey(PublishedKey from, PublishedKey to)
+    private string Id(PublishedKey key)
     {
-        var a = WorkspaceLinks.GraphNodeId(from);
-        var b = WorkspaceLinks.GraphNodeId(to);
+        if (!nodeIds.TryGetValue(key, out var id))
+        {
+            nodeIds[key] = id = WorkspaceLinks.GraphNodeId(key);
+            keys[id] = key;
+        }
+        return id;
+    }
+
+    private string PairKey(PublishedKey from, PublishedKey to)
+    {
+        var a = Id(from);
+        var b = Id(to);
         return string.CompareOrdinal(a, b) <= 0 ? $"{a}\n{b}" : $"{b}\n{a}";
     }
 
@@ -154,12 +236,12 @@ else
     public Task ExpansionCandidates(long generation, long revision, string[] ids, bool fullyDrawn)
     {
         if (disposed || generation != Exploration.Generation) return Task.CompletedTask;
-        var wanted = ids.ToHashSet(StringComparer.Ordinal);
-        var nodes = Exploration.Nodes.Keys.Where(key => wanted.Contains(WorkspaceLinks.GraphNodeId(key))).ToArray();
+        var nodes = ids.Select(Node).OfType<PublishedKey>().Distinct().ToArray();
         return OnCandidates.InvokeAsync(new GraphCandidates(generation, revision, nodes, fullyDrawn));
     }
 
-    private PublishedKey? Node(string id) => Exploration.Nodes.Keys.FirstOrDefault(key => WorkspaceLinks.GraphNodeId(key) == id);
+    private PublishedKey? Node(string id) =>
+        keys.TryGetValue(id, out var key) && Exploration.Nodes.ContainsKey(key) ? key : null;
 
     public async ValueTask<GraphViewport?> CaptureViewportAsync()
     {

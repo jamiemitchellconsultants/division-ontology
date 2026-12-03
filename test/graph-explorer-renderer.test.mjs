@@ -190,6 +190,41 @@ test('re-rendering with more nodes adds at most 60 elements a frame and never mo
   }
 });
 
+test('a render carries only new or changed elements and keeps everything already drawn', async () => {
+  const { cy, renderer, reports, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']]));
+    flush();
+    const before = cy.getElementById('b').position();
+    const update = modelOf(1, 2, ['b', 'd'], [['b', 'd']], { focus: 'b', selectedId: 'c' });
+    update.nodes[0].expansion = 'Expanded';
+    update.edges[0].id = 'e:b>d';
+    renderer.render(update);
+    flush();
+    assert.deepEqual(cy.nodes().map(node => node.id()).sort(), ['a', 'b', 'c', 'd']);
+    assert.equal(cy.edges().length, 3);
+    assert.deepEqual(cy.getElementById('b').position(), before);
+    assert.equal(cy.getElementById('b').data('expansion'), 'Expanded');
+    assert.equal(cy.getElementById('a').hasClass('focus'), false, 'the old focus loses its marker');
+    assert.equal(cy.getElementById('b').hasClass('focus'), true);
+    assert.equal(cy.getElementById('c').hasClass('inspected'), true);
+    assert.deepEqual(new Set(reports.at(-1)[2]), new Set(['a', 'c', 'd']), 'candidates still cover nodes sent earlier');
+
+    renderer.render({ ...modelOf(1, 3, [], []), focus: 'b', selectedId: null,
+      edges: [{ id: 'e:d>e', source: 'd', target: 'e', label: 'x', origin: 'published', parallel: false }] });
+    flush();
+    assert.equal(cy.getElementById('c').hasClass('inspected'), false);
+    assert.equal(cy.getElementById('e:d>e').empty(), true, 'an edge waits for an endpoint that has not arrived');
+    assert.equal(reports.at(-1)[3], true);
+    renderer.render({ ...modelOf(1, 4, ['e'], []), focus: 'b' });
+    flush();
+    assert.equal(cy.getElementById('e:d>e').empty(), false, 'the waiting edge is drawn once its endpoint arrives');
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
 test('a node waits for its anchor, a new generation resets, and dispose cancels pending frames', async () => {
   const { cy, renderer, frames, reports, flush } = await headlessRenderer();
   try {
@@ -280,6 +315,28 @@ test('panning reports newly exposed nodes once after the viewport settles', asyn
     await new Promise(resolve => setTimeout(resolve, 80));
     assert.equal(reports.length, before + 1);
   } finally {
+    cy.destroy();
+  }
+});
+
+test('a taller diagram reports newly exposed nodes once after the resize settles', async () => {
+  let area = { x1: -100, y1: -100, w: 200, h: 200 };
+  const { cy, renderer, reports, flush } = await headlessRenderer({ extent: () => area, settleMs: 20 });
+  try {
+    const ids = ['a', ...Array.from({ length: 80 }, (_, i) => 'n' + i)];
+    renderer.render(modelOf(1, 1, ids, ids.slice(1).map(id => ['a', id])));
+    flush();
+    const before = reports.length;
+    const initial = new Set(reports.at(-1)[2]);
+    area = { x1: -100, y1: -100, w: 200, h: 2000 };
+    cy.emit('resize');
+    cy.emit('resize');
+    assert.equal(reports.length, before, 'no report while the size is changing');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(reports.length, before + 1);
+    assert.notDeepEqual(new Set(reports.at(-1)[2]), initial);
+  } finally {
+    renderer.dispose();
     cy.destroy();
   }
 });
