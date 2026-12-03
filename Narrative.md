@@ -104,6 +104,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [94](#entry-build-incremental-graph-expansion-277) | 2026-12-02 | Build incremental graph expansion (#277) | product | - Scale the threshold by the device pixel ratio, so labels hide at the same zoom (0.5 and below) on standard and high-density screens. The plan's value of 8 still applies at a pixel ratio of 1. |
 | [95](#entry-say-the-graph-is-filling-until-a-followed-view-reports-297) | 2026-12-02 | Say the graph is filling until a followed view reports (#297) | product | - Treat a Covered stop as provisional after a Follow: say "Filling in the graph…" until the diagram reports the view it flew to. - Guarantee that report by having every fly arm the settle timer and force one report. |
 | [96](#entry-fix-let-the-graph-diagram-grow-with-the-window-height) | 2026-12-03 | fix: let the graph diagram grow with the window height | product | - Grow the diagram with the window and keep the stacked layout. - Rejected: moving Details into a column beside the diagram on wide windows. It would keep graph and details on screen together, but it is a larger layout change. |
+| [97](#entry-fix-send-the-graph-diagram-only-what-changed-282-q2-amendment) | 2026-12-03 | fix: send the graph diagram only what changed (#282 Q2 amendment) | product | - Send the diagram only what changed, instead of the whole graph on every change. Everything in an exploration is append-only, so no removal protocol is needed. - No behaviour, component or ADR changes. |
 
 ---
 
@@ -2632,3 +2633,35 @@ AI-Fingerprint: sha256:5975542baec7
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
 AI-Fingerprint: sha256:8f9976e6389f
+
+---
+
+<a id="entry-fix-send-the-graph-diagram-only-what-changed-282-q2-amendment"></a>
+
+## Entry 97 — 2026-12-03 — fix: send the graph diagram only what changed (#282 Q2 amendment)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Q2 failed only on the home lab, and the first suspect was network round trips to the deployed API, which #289's batch endpoint was meant to address. The browser measurement could not separate network time from main-thread work, so the cause had to be isolated before choosing a fix.
+
+## Decision
+
+- Send the diagram only what changed, instead of the whole graph on every change. Everything in an exploration is append-only, so no removal protocol is needed.
+- No behaviour, component or ADR changes. Only the data passed from the exploration store to the diagram module changes.
+- Rejected: building #289 for Q2. Latency did not raise the gap, and fewer, larger responses would lengthen each main-thread block. #289 stays a possible fill-time improvement.
+- Rejected: raising the 500 ms limit under U12. The work was avoidable and grew with the graph.
+
+## Consequences
+
+- Per-change work in the browser is proportional to what changed, not to the loaded graph. Fill time to the cap fell by about two thirds.
+- The diagram module now depends on the store being append-only within an exploration. A future change that removes nodes within an exploration must add removals to the update.
+- The harness can now emulate a slower CPU or network and attribute long frames, which the deployed rerun can use.
+- Still open: the deployed Q2 rerun on the home lab.
+
+---
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+AI-Fingerprint: sha256:b346d5311e34
