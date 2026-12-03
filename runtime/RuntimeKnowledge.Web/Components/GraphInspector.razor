@@ -18,7 +18,10 @@
     }
     @if (IsNode && OnMove.HasDelegate)
     {
-        <button type="button" data-graph-move @onclick="OnMove">Move</button>
+        <p>
+            <button type="button" data-graph-move aria-describedby="graph-move-hint" @onclick="OnMove">Move</button>
+            <span id="graph-move-hint" data-graph-move-hint>Then click where to put it. In the graph, arrow keys move it too.</span>
+        </p>
     }
     @if (entity is { } item)
     {

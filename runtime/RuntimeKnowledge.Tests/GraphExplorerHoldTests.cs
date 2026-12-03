@@ -237,9 +237,10 @@ public sealed class GraphExplorerHoldTests
         {
             Assert.Equal([id], Assert.Single(canvas.Invocations["armMove"]).Arguments.ToArray());
             Assert.StartsWith("Click where to put ", Status(graph));
+            Assert.EndsWith(", or press Escape to cancel.", Status(graph));
             Assert.Contains(Warehouse.SourceId, Status(graph));
         });
-        var label = Status(graph)["Click where to put ".Length..];
+        var label = Status(graph)["Click where to put ".Length..^", or press Escape to cancel.".Length];
         await Move(graph, id, 300, 400);
 
         graph.WaitForAssertion(() => Assert.Equal($"Moved {label}", Status(graph)));
@@ -476,5 +477,26 @@ public sealed class GraphExplorerHoldTests
         await Move(graph, WarehouseId, 900, 40);
 
         Assert.Equal(new HeldPoint(900, 40), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[Warehouse]);
+    }
+
+    [Fact]
+    public void TheDiagramIsAnApplicationWithInstructionsAndTheMoveButtonHasAHint()
+    {
+        using var context = GraphTestContext.Create(Api());
+        GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        var diagram = graph.WaitForElement("[data-graph-diagram]");
+
+        Assert.Equal("application", diagram.GetAttribute("role"));
+        Assert.Equal("graph", diagram.GetAttribute("aria-roledescription"));
+        var instructions = graph.Find($"#{diagram.GetAttribute("aria-describedby")}");
+        Assert.Equal("Arrow keys move the selected entity; hold Shift for larger steps. Escape cancels Move.", instructions.TextContent.Trim());
+        Assert.Contains("visually-hidden", instructions.ClassList);
+
+        Inspect(graph);
+        var move = graph.Find("button[data-graph-move]");
+        var hint = graph.Find($"#{move.GetAttribute("aria-describedby")}");
+        Assert.False(string.IsNullOrWhiteSpace(hint.TextContent));
+        Assert.DoesNotContain("visually-hidden", hint.ClassList);
     }
 }

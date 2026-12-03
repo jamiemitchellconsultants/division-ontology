@@ -222,7 +222,7 @@ else
         if (frame is not { } current || diagram is null || diagramFailed) return;
         var key = current.View.Nodes.Keys.FirstOrDefault(node => WorkspaceLinks.GraphNodeId(node) == current.SelectedId);
         if (key is null) return;
-        moveStatus = $"Click where to put {Name(key)}";
+        moveStatus = $"Click where to put {Name(key)}, or press Escape to cancel.";
         await diagram.ArmMoveAsync(current.SelectedId);
     }
 
