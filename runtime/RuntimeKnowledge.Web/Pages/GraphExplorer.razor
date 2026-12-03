@@ -128,22 +128,26 @@ else
             }
         }
 
-        <GraphDiagram @key="diagramAttempt" @ref="diagram" Exploration="view" Focus="focus" SelectedId="@current.SelectedId"
-            ModulePath="@DiagramModulePath" OnRetry="RetryDiagram" OnFollow="Follow" OnInspect="Inspect"
-            OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; }"
-            OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()" />
-        <GraphNeighbourList @ref="neighbours" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnInspect="InspectNeighbour" />
-        @if (current.InspectorOpen)
-        {
-            <GraphInspector Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnClose="CloseInspector"
-                OnSnapshotObserved="snapshot => ObserveSnapshot(view, current.SelectedId, snapshot)"
-                CanManage="@(session?.CanManage == true)" ResumeEditor="current.ResumeEditor" FocusRequest="current.FocusRequest"
-                DetachedRelationshipId="current.DetachedRelationshipId" OnSaved="result => Saved(focus, result)" />
-            @if (SelectedBusyNode(current) is { } busy)
+        <div class="graph-stage @(current.InspectorOpen ? "inspecting" : null)">
+            <GraphDiagram @key="diagramAttempt" @ref="diagram" Exploration="view" Focus="focus" SelectedId="@current.SelectedId"
+                ModulePath="@DiagramModulePath" OnRetry="RetryDiagram" OnFollow="FollowFromDiagram" OnInspect="Inspect"
+                OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; }"
+                OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()" />
+            @if (current.InspectorOpen)
             {
-                <button type="button" data-graph-load-more-node="@current.SelectedId" @onclick="() => LoadMoreNode(busy)">Load more connections for @Name(busy)</button>
+                <div class="graph-details">
+                    <GraphInspector Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnClose="CloseInspector"
+                        OnSnapshotObserved="snapshot => ObserveSnapshot(view, current.SelectedId, snapshot)"
+                        CanManage="@(session?.CanManage == true)" ResumeEditor="current.ResumeEditor" FocusRequest="current.FocusRequest"
+                        DetachedRelationshipId="current.DetachedRelationshipId" OnSaved="result => Saved(focus, result)" />
+                    @if (SelectedBusyNode(current) is { } busy)
+                    {
+                        <button type="button" data-graph-load-more-node="@current.SelectedId" @onclick="() => LoadMoreNode(busy)">Load more connections for @Name(busy)</button>
+                    }
+                </div>
             }
-        }
+        </div>
+        <GraphNeighbourList @ref="neighbours" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnInspect="InspectNeighbour" />
     }
 }
 
@@ -253,7 +257,12 @@ else
             ? Read(new(new GraphQuery(frame.Focus, direction), ReadKind.Direction))
             : Task.CompletedTask;
 
-    private async Task Follow(PublishedKey key)
+    private Task Follow(PublishedKey key) => Follow(key, inspect: false);
+
+    // A double-click in the diagram follows the node and keeps its details open beside the diagram.
+    private Task FollowFromDiagram(PublishedKey key) => Follow(key, inspect: true);
+
+    private async Task Follow(PublishedKey key, bool inspect)
     {
         if (frame is not { } before || key == before.Focus || !WorkspaceLinks.CanGraph(key) || !before.View.Nodes.ContainsKey(key)) return;
         var viewport = diagram is not null ? await diagram.CaptureViewportAsync() : null;
@@ -261,7 +270,7 @@ else
         history.Push(new BackEntry(before.Focus, before.View.Direction, before.View.Generation, viewport,
             before.SelectedId, before.InspectorOpen));
         var id = WorkspaceLinks.GraphNodeId(key);
-        frame = before with { Focus = key, SelectedId = id, InspectorOpen = false, InspectedFromList = false,
+        frame = before with { Focus = key, SelectedId = id, InspectorOpen = inspect, InspectedFromList = false,
             ResumeEditor = null, DetachedRelationshipId = null, FocusRequest = 0 };
         refreshed = false;
         awaitingFlight = diagram is not null && !diagramFailed;
