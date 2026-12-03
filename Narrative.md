@@ -110,6 +110,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [100](#entry-docs-record-the-deployed-q2-rerun-for-incremental-graph-expansion) | 2026-12-03 | docs: record the deployed Q2 rerun for incremental graph expansion | product | - Clear the Q2 exception on the strength of the deployed rerun at the amended build. - Keep the 2 December failure in the record as history. - Leave the VoiceOver deferral as it stands. |
 | [101](#entry-fix-reject-altered-traversal-cursors-whose-frontier-is-not-a-walk) | 2026-12-03 | fix: reject altered traversal cursors whose frontier is not a walk | product | - Validate restored frontiers against the same walk rules as the forward traversal, and reject violations as `invalidCursor`. - Keep cursors unsigned, as ADR 0020 decided. |
 | [102](#entry-let-phase-prs-link-and-retire-other-features-adrs) | 2026-12-03 | Let phase PRs link and retire other features' ADRs | product | ADRs stay owned by their feature, but another feature may retire one. It may change the status to superseded or deprecated and set `superseded-by` to an ADR that lists it in `supersedes`, and nothing else. |
+| [103](#entry-fix-stop-a-cached-graph-module-blanking-the-diagram-on-click) | 2026-12-03 | fix: stop a cached graph module blanking the diagram on click | product | The module URL names its content: a build-time hash of `graph-diagram.mjs` goes into the import path. Both Caddy configurations also send `no-cache` for static files, as production does. |
 
 ---
 
@@ -2803,3 +2804,29 @@ Architects supersede or deprecate earlier ADRs in the same phase PR as the repla
 AI-Fingerprint: sha256:5bf8e5563267
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-fix-stop-a-cached-graph-module-blanking-the-diagram-on-click"></a>
+
+## Entry 103 — 2026-12-03 — fix: stop a cached graph module blanking the diagram on click
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The browser renderer and the Blazor component share a render protocol, and 287a82a changed it from full models to deltas. The assemblies are always fresh, but the module was an unversioned file, and the Caddy servers sent no `Cache-Control` for it. A browser that had cached the old module therefore ran it against the new assemblies, and the diagram went blank on the first click. Production already sent `no-cache` from S3. The demo and home-lab servers did not.
+
+## Decision
+
+The module URL names its content: a build-time hash of `graph-diagram.mjs` goes into the import path. Both Caddy configurations also send `no-cache` for static files, as production does. I rejected headers alone, because they can't evict copies browsers already hold. I also rejected .NET's import-map asset fingerprinting: the module is loaded through a relative dynamic import with a retry query, and the acceptance scripts import it from the page's `data-graph-module` path.
+
+## Consequences
+
+A change to `graph-diagram.mjs` changes its URL, so browsers fetch it again, and the vendored cytoscape import, which reuses the module's query, is refetched too. Every static file is now revalidated on each load in every environment. That costs a conditional request per file, but a browser can't mix releases. Other unversioned files (`graph-navigation-mark.js`, `workspace.css`) rely only on the revalidation header.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+AI-Fingerprint: sha256:e9434dd19c2a

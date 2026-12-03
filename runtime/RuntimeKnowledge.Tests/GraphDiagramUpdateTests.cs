@@ -66,7 +66,7 @@ public sealed class GraphDiagramUpdateTests
         graph.Merge(A, Page(A, B, C));
         GraphDiagram.GraphCandidates? offered = null;
         var diagram = context.Render<GraphDiagram>(parameters => parameters
-            .Add(p => p.Exploration, graph).Add(p => p.Focus, A).Add(p => p.ModulePath, "./graph-diagram.mjs")
+            .Add(p => p.Exploration, graph).Add(p => p.Focus, A).Add(p => p.ModulePath, GraphDiagramModule.Path(0))
             .Add(p => p.OnCandidates, (GraphDiagram.GraphCandidates candidates) => offered = candidates));
         await diagram.InvokeAsync(() => diagram.Instance.ExpansionCandidates(1, graph.Revision,
             [WorkspaceLinks.GraphNodeId(C), WorkspaceLinks.GraphNodeId(B), "n:unknown"], true));
@@ -75,7 +75,7 @@ public sealed class GraphDiagramUpdateTests
 
     private static IRenderedComponent<GraphDiagram> Render(BunitContext context, GraphExploration graph) =>
         context.Render<GraphDiagram>(parameters => parameters
-            .Add(p => p.Exploration, graph).Add(p => p.Focus, A).Add(p => p.ModulePath, "./graph-diagram.mjs"));
+            .Add(p => p.Exploration, graph).Add(p => p.Focus, A).Add(p => p.ModulePath, GraphDiagramModule.Path(0)));
 
     private static JsonElement Sent(BunitJSModuleInterop canvas) =>
         JsonSerializer.SerializeToElement(canvas.Invocations["render"][^1].Arguments[0], new JsonSerializerOptions(JsonSerializerDefaults.Web));
