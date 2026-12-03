@@ -263,6 +263,30 @@ public sealed class GraphExplorerArrangementTests
     {
         var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), StaleAtTheHub);
         using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal("These graph results have changed.", Status(graph)));
+        var arrangementGeneration = graph.FindComponent<GraphDiagram>().Instance.Exploration.Generation;
+
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+        await Move(graph, B, 900, 40);
+        Button(graph, "Reload").Click();
+
+        graph.WaitForAssertion(() => Assert.Contains(api.Requests, request => request == new TraversalRequest(A, "outgoing", 1, false)));
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+        Assert.Equal(2, api.Opens.Count);
+        // B6: held positions survive the restart, and the new exploration's first render carries them.
+        Assert.Equal(new HeldPoint(900, 40), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[B]);
+        graph.WaitForAssertion(() => Assert.Equal(900, FirstRenderAfter(canvas, arrangementGeneration)
+            .GetProperty("held").GetProperty(WorkspaceLinks.GraphNodeId(B)).GetProperty("x").GetDouble()));
+    }
+
+    [Fact]
+    public async Task ReloadAfterAFollowOpensTheArrangementAgainWhenItsPagingWentStale()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Problem(HttpStatusCode.Conflict, "staleCursor"), Traverse);
+        using var context = GraphTestContext.Create(api);
         GraphTestContext.SetupDiagram(context);
         var graph = RenderArrangement(context);
         graph.WaitForAssertion(() => Assert.Equal("These graph results have changed.", Status(graph)));
@@ -271,10 +295,39 @@ public sealed class GraphExplorerArrangementTests
         graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
         Button(graph, "Reload").Click();
 
-        graph.WaitForAssertion(() => Assert.Contains(api.Requests, request => request == new TraversalRequest(A, "outgoing", 1, false)));
-        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
-        Assert.Equal(2, api.Opens.Count);
+        graph.WaitForAssertion(() => Assert.Equal(new string?[] { null, "cursor-1", null, "cursor-1" }, api.Opens.Select(open => open.Cursor)));
+        graph.WaitForAssertion(() => Assert.StartsWith("Hub ·", graph.Find("h1").TextContent));
+        Assert.Empty(api.Requests);
     }
+
+    [Fact]
+    public async Task RetryAfterALaterPageFailsKeepsTheReadersMoves()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Problem(HttpStatusCode.UnprocessableEntity, "responseBudgetExceeded"));
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Contains("Could not load the arrangement.", graph.Markup));
+        var firstGeneration = graph.FindComponent<GraphDiagram>().Instance.Exploration.Generation;
+        // Only page one's entities are drawn, so the reader moves one of those.
+        await Move(graph, A, 900, 40);
+
+        graph.Find("button[data-graph-retry]").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(new string?[] { null, "cursor-1", null, "cursor-1" }, api.Opens.Select(open => open.Cursor)));
+        Assert.Equal(new HeldPoint(900, 40), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[A]);
+        graph.WaitForAssertion(() =>
+        {
+            var held = FirstRenderAfter(canvas, firstGeneration).GetProperty("held").GetProperty(WorkspaceLinks.GraphNodeId(A));
+            Assert.Equal(900, held.GetProperty("x").GetDouble());
+            Assert.Equal(40, held.GetProperty("y").GetDouble());
+        });
+    }
+
+    // The first render model sent for an exploration newer than the given generation.
+    private static JsonElement FirstRenderAfter(BunitJSModuleInterop canvas, long generation) =>
+        Enumerable.Range(0, canvas.Invocations["render"].Count).Select(index => Model(canvas, index))
+            .First(model => model.GetProperty("generation").GetInt64() > generation);
 
     [Fact]
     public async Task ANoteSavedOnAFollowedNodeKeepsThatFocusAndOffersTheSavedNote()
