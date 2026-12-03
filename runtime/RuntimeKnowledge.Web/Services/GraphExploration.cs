@@ -23,6 +23,7 @@ public sealed class GraphExploration(PublishedKey entry, string direction, long 
     private readonly HashSet<PublishedKey> truncated = [];
     private readonly List<GraphEdge> edges = [];
     private readonly HashSet<string> edgeIds = new(StringComparer.Ordinal);
+    private readonly List<PublishedKey> changes = [];
     private List<CoverageGap> gaps = [];
 
     public PublishedKey Entry { get; } = entry;
@@ -35,6 +36,8 @@ public sealed class GraphExploration(PublishedKey entry, string direction, long 
     public IReadOnlyDictionary<PublishedKey, TraversalEntity> Nodes => nodes;
     public IReadOnlyList<PublishedKey> Arrival => arrival;
     public IReadOnlyList<GraphEdge> Edges => edges;
+    // Keys whose entity or expansion state changed, oldest first, so a reader can catch up from where it left off.
+    public IReadOnlyList<PublishedKey> Changes => changes;
     public IReadOnlyDictionary<PublishedKey, NodeExpansion> Expansion => expansion;
     public IReadOnlyDictionary<PublishedKey, string> BusyCursors => busyCursors;
     public IReadOnlyCollection<PublishedKey> TruncatedNodes => truncated;
@@ -57,6 +60,7 @@ public sealed class GraphExploration(PublishedKey entry, string direction, long 
             if (expansion.TryAdd(entity.Key, NodeExpansion.Unexpanded))
                 arrival.Add(entity.Key);
             nodes[entity.Key] = entity;
+            changes.Add(entity.Key);
         }
 
         foreach (var path in page.Paths)
@@ -85,6 +89,7 @@ public sealed class GraphExploration(PublishedKey entry, string direction, long 
             busyCursors.Remove(expanded);
             expansion[expanded] = NodeExpansion.Expanded;
         }
+        changes.Add(expanded);
         Revision++;
         return MergeResult.Merged;
     }
@@ -136,6 +141,7 @@ public sealed class GraphExploration(PublishedKey entry, string direction, long 
         if (!expansion.ContainsKey(node))
             return;
         expansion[node] = state;
+        changes.Add(node);
         Revision++;
     }
 

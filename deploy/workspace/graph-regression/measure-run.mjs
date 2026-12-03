@@ -49,6 +49,40 @@ function listen(page) {
   return { pending, log };
 }
 
+const longFrameMs = 100;
+
+// Opt-in diagnostics for Q2: emulate a slower CPU or a slower network, and attribute long animation frames to scripts.
+async function diagnose(page, cdp) {
+  const cpuThrottle = Number(process.env.GRAPH_MEASURE_CPU_THROTTLE ?? 1);
+  const latencyMs = Number(process.env.GRAPH_MEASURE_LATENCY_MS ?? 0);
+  if (cpuThrottle > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpuThrottle });
+  if (latencyMs > 0) {
+    await cdp.send('Network.enable');
+    await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: latencyMs, downloadThroughput: -1, uploadThroughput: -1 });
+  }
+  await page.addInitScript(threshold => {
+    window.__graphLongFrames = [];
+    if (!PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')) return;
+    new PerformanceObserver(list => {
+      for (const frame of list.getEntries()) {
+        if (frame.duration < threshold) continue;
+        window.__graphLongFrames.push({ startTime: frame.startTime, duration: frame.duration, blockingDuration: frame.blockingDuration,
+          renderStart: frame.renderStart, styleAndLayoutStart: frame.styleAndLayoutStart,
+          scripts: frame.scripts.map(script => ({ invoker: script.invoker, invokerType: script.invokerType, duration: script.duration,
+            source: (script.sourceURL ?? '').split('/').pop() + ':' + (script.sourceFunctionName ?? '') })) });
+      }
+    }).observe({ type: 'long-animation-frame', buffered: true });
+  }, longFrameMs);
+  return {
+    async collect() {
+      const frames = await page.evaluate(() => window.__graphLongFrames ?? null);
+      if (cpuThrottle > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      if (latencyMs > 0) await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+      return { cpuThrottle, latencyMs, longFrameThresholdMs: longFrameMs, longFrames: frames };
+    }
+  };
+}
+
 export async function measure({ page, origin, snapshot, revision, seed, stage, pass, result, evidence, errors }) {
   const url = origin + '/graph/' + encode(start) + '?direction=outgoing';
   stage('read expansion configuration through the browser origin');
@@ -94,6 +128,7 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
 
   stage('measure the cap by zooming out and panning during expansion');
   await page.setViewportSize({ width: 1440, height: 1000 });
+  const diagnostics = await diagnose(page, cdp);
   const watcher = listen(page);
   await page.goto(url);
   await page.locator('[data-graph-diagram]').waitFor();
@@ -153,7 +188,7 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
     expansionStoppedMs: capped.expansionStoppedMs, finalNodes: final.nodes.length, nodesWhenCapCrossed: crossing.nodes,
     inFlightWhenCapCrossed: crossing.inFlight.length, heapUsedBytes: heap.usedSize, gestures: gestureCount,
     gesturesDuringExpansion: duringExpansion, longestInputGapMs: timing.maximum,
-    gapsMs: gaps, requestsAfterCap: lateRequests, responseBoundMs };
+    gapsMs: gaps, requestsAfterCap: lateRequests, responseBoundMs, diagnostics: await diagnostics.collect() };
   const capProblems = [...(capped.stopReason === 'CapReached' ? [] : ['Did not stop at the cap']),
     ...(gestureCount >= 10 ? [] : ['Fewer than ten gestures']),
     ...(duringExpansion > 0 ? [] : ['No gesture happened during expansion']),
