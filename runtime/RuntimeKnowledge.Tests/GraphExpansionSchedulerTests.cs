@@ -364,8 +364,8 @@ public sealed class GraphExpansionSchedulerTests
         public sealed class Call(TraversalRequest request)
         {
             public TraversalRequest Request { get; } = request;
-            public TaskCompletionSource<TraversalResult> Source { get; } =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+            // Synchronous continuations make the scheduler process a reply before Reply or Fail returns.
+            public TaskCompletionSource<TraversalResult> Source { get; } = new();
             public void Complete(TraversalResult page) => Source.SetResult(page);
         }
 
@@ -387,10 +387,7 @@ public sealed class GraphExpansionSchedulerTests
 
         private void Settle(PublishedKey node, Action<Call> settle)
         {
-            var call = Pending.First(candidate => candidate.Request.Start == node);
-            settle(call);
-            SpinWait.SpinUntil(() => call.Source.Task.IsCompleted);
-            Thread.Sleep(20);
+            settle(Pending.First(candidate => candidate.Request.Start == node));
         }
     }
 }
