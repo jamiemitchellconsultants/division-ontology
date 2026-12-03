@@ -107,6 +107,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [97](#entry-fix-let-the-graph-diagram-grow-with-the-window-height) | 2026-12-03 | fix: let the graph diagram grow with the window height | product | - Grow the diagram with the window and keep the stacked layout. - Rejected: moving Details into a column beside the diagram on wide windows. It would keep graph and details on screen together, but it is a larger layout change. |
 | [98](#entry-fix-send-the-graph-diagram-only-what-changed-282-q2-amendment) | 2026-12-03 | fix: send the graph diagram only what changed (#282 Q2 amendment) | product | - Send the diagram only what changed, instead of the whole graph on every change. Everything in an exploration is append-only, so no removal protocol is needed. - No behaviour, component or ADR changes. |
 | [99](#entry-docs-feature-vision-for-rearranging-and-saving-graph-layouts) | 2026-12-03 | docs(feature): vision for rearranging and saving graph layouts | product | Readers can drag entities to rearrange the graph and save named arrangements for themselves. Workspace managers can also share arrangements and mark one as the default for an entity. Arrangements reopen by focus entity, by name or by link. |
+| [100](#entry-docs-record-the-deployed-q2-rerun-for-incremental-graph-expansion) | 2026-12-03 | docs: record the deployed Q2 rerun for incremental graph expansion | product | - Clear the Q2 exception on the strength of the deployed rerun at the amended build. - Keep the 2 December failure in the record as history. - Leave the VoiceOver deferral as it stands. |
 
 ---
 
@@ -2715,3 +2716,33 @@ The analyst defines the behaviours next. Points left open for them: copying a sh
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
 AI-Fingerprint: sha256:d490d93e588c
+
+---
+
+<a id="entry-docs-record-the-deployed-q2-rerun-for-incremental-graph-expansion"></a>
+
+## Entry 100 — 2026-12-03 — docs: record the deployed Q2 rerun for incremental graph expansion
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+User acceptance closed on 2 December with deployed Q2 failing at 702 ms. The responsiveness investigation went back to the build in #282. The build amendment in #317 removed per-change work that grew with the loaded graph.
+
+## Decision
+
+- Clear the Q2 exception on the strength of the deployed rerun at the amended build.
+- Keep the 2 December failure in the record as history.
+- Leave the VoiceOver deferral as it stands.
+
+## Consequences
+
+- Q2 now passes in both environments: 60 ms on the Mac and 106 ms on the home lab.
+- The rerun had fewer gestures because expansion finished much faster. The long-frame record showed no frame of 100 ms or more during expansion.
+- The manual VoiceOver walkthrough remains open.
+
+---
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+AI-Fingerprint: sha256:72c9f16ab2e3
