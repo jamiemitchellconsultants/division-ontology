@@ -1,8 +1,12 @@
+---
+status: accepted
+date: 2026-11-10
+feature: 6
+---
+
 # 0009 — Use a dedicated read-only source App per division and discover grants by polling
 
-- **Status:** accepted
-- **Date:** 2026-11-10
-- **Feature:** #6 (docs/features/one-action-source-onboarding/)
+Feature: docs/features/one-action-source-onboarding/
 
 ## Context
 

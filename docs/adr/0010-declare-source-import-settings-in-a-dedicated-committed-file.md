@@ -1,8 +1,12 @@
+---
+status: accepted
+date: 2026-11-10
+feature: 6
+---
+
 # 0010 — Declare source import settings in a dedicated committed file
 
-- **Status:** accepted
-- **Date:** 2026-11-10
-- **Feature:** #6 (docs/features/one-action-source-onboarding/)
+Feature: docs/features/one-action-source-onboarding/
 
 ## Context
 

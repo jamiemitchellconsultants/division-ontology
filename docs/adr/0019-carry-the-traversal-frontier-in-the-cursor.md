@@ -1,8 +1,12 @@
+---
+status: accepted
+date: 2026-11-21
+feature: 119
+---
+
 # 0019 — Carry the traversal frontier in the cursor
 
-- **Status:** accepted
-- **Date:** 2026-11-21
-- **Feature:** #119 (docs/features/traversal-cursor-pagination/)
+Feature: docs/features/traversal-cursor-pagination/
 
 ## Context
 

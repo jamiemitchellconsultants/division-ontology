@@ -1,8 +1,12 @@
+---
+status: accepted
+date: 2026-11-19
+feature: 105
+---
+
 # 0014 — Serve the spec and Swagger UI anonymously from the API under /api
 
-- **Status:** accepted
-- **Date:** 2026-11-19
-- **Feature:** #105 (docs/features/workspace-api-openapi-docs/)
+Feature: docs/features/workspace-api-openapi-docs/
 
 ## Context
 

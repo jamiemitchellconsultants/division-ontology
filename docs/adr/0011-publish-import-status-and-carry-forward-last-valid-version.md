@@ -1,8 +1,12 @@
+---
+status: accepted
+date: 2026-11-10
+feature: 6
+---
+
 # 0011 — Publish import status in the catalog and carry the last valid version forward
 
-- **Status:** accepted
-- **Date:** 2026-11-10
-- **Feature:** #6 (docs/features/one-action-source-onboarding/)
+Feature: docs/features/one-action-source-onboarding/
 
 ## Context
 

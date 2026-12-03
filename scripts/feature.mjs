@@ -4,6 +4,7 @@
 //
 // Usage: node scripts/feature.mjs <subcommand> [--option value ...]
 
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,6 +13,7 @@ import {
   FULL_ARTEFACTS,
   PHASES,
   checkAdr,
+  checkAdrChange,
   checkFeatureArtefact,
   classifyPr,
   currentPhase,
@@ -268,7 +270,7 @@ function litePhaseFromBranch(head) {
   return m ? BRANCH_PHASE[m[1]] : null;
 }
 
-function gatePr(opts, { gh, out }) {
+function gatePr(opts, { gh, out, cwd }) {
   need(opts, "pr");
   const pr = gh.viewPr(issueNumber(opts, "pr"));
   const { phasePr, slugs, closes, override } = classifyPr(pr);
@@ -316,26 +318,59 @@ function gatePr(opts, { gh, out }) {
       if (!result.open) code = 2;
     }
   }
-  const reasons = prFrontmatterReasons(pr, featureOfSlug, [...targets.keys()], gh);
+  const reasons = prFrontmatterReasons(pr, featureOfSlug, [...targets.keys()], gh, cwd);
   reportFrontmatter(reasons, out);
   return reasons.length > 0 ? 2 : code;
 }
 
 const FEATURE_FILE = /^docs\/features\/([^/]+)\/([^/]+)$/;
 
-function prFrontmatterReasons(pr, featureOfSlug, featureNumbers, gh) {
+// The gate runs on the base commit, so cwd holds each ADR as the base branch has it, and the
+// pull request's own files are read from GitHub at its head.
+export function prFrontmatterReasons(pr, featureOfSlug, featureNumbers, gh, cwd) {
   const reasons = [];
   const deleted = new Set(pr.deleted ?? []);
-  for (const path of pr.files.filter((f) => !deleted.has(f))) {
+  const live = pr.files.filter((f) => !deleted.has(f));
+  const heads = new Map();
+  const readHead = (path) => {
+    if (!heads.has(path)) heads.set(path, gh.readPrFile(path, pr.headSha));
+    return heads.get(path);
+  };
+  const changedAdrs = live.filter(isAdrPath).map((path) => path.slice("docs/adr/".length));
+  const names = [...changedAdrs, ...adrNames(cwd).filter((name) => !deleted.has(`docs/adr/${name}`))];
+  const findAdr = adrFinder(names, (name) => {
+    try {
+      return readHead(`docs/adr/${name}`);
+    } catch {
+      return null;
+    }
+  });
+  for (const path of live) {
     const m = path.match(FEATURE_FILE);
     if (m && featureOfSlug.has(m[1]) && isArtefactName(m[2])) {
       const feature = { number: featureOfSlug.get(m[1]), slug: m[1] };
-      reasons.push(...checkFeatureArtefact({ path, text: gh.readPrFile(path, pr.headSha), feature }));
+      reasons.push(...checkFeatureArtefact({ path, text: readHead(path), feature }));
     } else if (isAdrPath(path) && featureNumbers.length > 0) {
-      reasons.push(...checkAdr({ path, text: gh.readPrFile(path, pr.headSha), features: featureNumbers }));
+      const baseText = readIfExists(join(cwd, path));
+      reasons.push(...checkAdrChange({ path, baseText, headText: readHead(path), features: featureNumbers, findAdr }));
     }
   }
   return reasons;
+}
+
+const adrNames = (cwd) => {
+  const dir = join(cwd, "docs", "adr");
+  return existsSync(dir) ? readdirSync(dir).filter((name) => isAdrPath(`docs/adr/${name}`)).sort() : [];
+};
+
+const readIfExists = (file) => (existsSync(file) ? readFileSync(file, "utf8") : null);
+
+// Looks an ADR up by number; names earlier in the list win, so a pull request's own file beats the base's.
+function adrFinder(names, read) {
+  return (id) => {
+    const name = names.find((n) => n.startsWith(`${id}-`));
+    return name === undefined ? null : read(name);
+  };
 }
 
 function reportFrontmatter(reasons, out) {
@@ -347,29 +382,47 @@ function reportFrontmatter(reasons, out) {
   for (const reason of reasons) out(`  - ${reason}`);
 }
 
-const ADR_LINK = /adr\/(\d{4}-[^)\s#/]+\.md)/g;
+const lines = (text) => text.split("\n").filter(Boolean);
 
 // Local twin of the gate-pr frontmatter check, so a persona can catch problems before pushing.
-// It cannot know which ADRs a branch touched, so it checks those that name this feature or are
-// linked from its artefacts.
-function checkFrontmatter(opts, { gh, out, cwd }) {
+// It checks the ADRs the branch adds or changes against where it leaves --base (origin/main by
+// default), uncommitted work included, and the ADRs that name this feature. ADRs an artefact only
+// links to are not checked: they may belong to other features or predate the convention.
+function checkFrontmatter(opts, { gh, out, cwd, git }) {
   need(opts, "feature");
   const n = issueNumber(opts, "feature");
   const { slug } = gh.loadFeature(n);
+  const baseRef = opts.base ?? "origin/main";
+  let mergeBase;
+  try {
+    mergeBase = git(["merge-base", baseRef, "HEAD"]).trim();
+  } catch {
+    throw new UsageError(`cannot find where this branch leaves ${baseRef}. Fetch it, or pass --base <ref>`);
+  }
   const reasons = [];
-  const linked = new Set();
   const dir = join(cwd, "docs", "features", slug);
   for (const name of existsSync(dir) ? readdirSync(dir).filter(isArtefactName).sort() : []) {
     const text = readFileSync(join(dir, name), "utf8");
-    for (const m of text.matchAll(ADR_LINK)) linked.add(m[1]);
     reasons.push(...checkFeatureArtefact({ path: `docs/features/${slug}/${name}`, text, feature: { number: n, slug } }));
   }
-  const adrDir = join(cwd, "docs", "adr");
-  for (const name of existsSync(adrDir) ? readdirSync(adrDir).sort() : []) {
+  const changed = new Set([
+    ...lines(git(["diff", "--name-only", "--diff-filter=d", mergeBase, "--", "docs/adr"])),
+    ...lines(git(["ls-files", "--others", "--exclude-standard", "--", "docs/adr"])),
+  ]);
+  const baseText = (path) => {
+    try {
+      return git(["show", `${mergeBase}:${path}`]);
+    } catch {
+      return null;
+    }
+  };
+  const findAdr = adrFinder(adrNames(cwd), (name) => readFileSync(join(cwd, "docs", "adr", name), "utf8"));
+  for (const name of adrNames(cwd)) {
     const path = `docs/adr/${name}`;
-    if (!isAdrPath(path)) continue;
-    const text = readFileSync(join(adrDir, name), "utf8");
-    if (linked.has(name) || parseFrontmatter(text)?.fields?.feature === String(n)) {
+    const text = readFileSync(join(cwd, path), "utf8");
+    if (changed.has(path)) {
+      reasons.push(...checkAdrChange({ path, baseText: baseText(path), headText: text, features: [n], findAdr }));
+    } else if (parseFrontmatter(text)?.fields?.feature === String(n)) {
       reasons.push(...checkAdr({ path, text, features: [n] }));
     }
   }
@@ -393,7 +446,9 @@ const COMMANDS = {
 
 export const SUBCOMMANDS = Object.keys(COMMANDS);
 
-export function main(argv, { gh, out = console.log, cwd = process.cwd() } = {}) {
+const makeGit = (cwd) => (args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+
+export function main(argv, { gh, out = console.log, cwd = process.cwd(), git = makeGit(cwd) } = {}) {
   const [name, ...rest] = argv;
   const command = Object.hasOwn(COMMANDS, name ?? "") ? COMMANDS[name] : undefined;
   if (!command) {
@@ -401,7 +456,7 @@ export function main(argv, { gh, out = console.log, cwd = process.cwd() } = {}) 
     return 1;
   }
   try {
-    return command(parseOptions(rest), { gh, out, cwd });
+    return command(parseOptions(rest), { gh, out, cwd, git });
   } catch (error) {
     out(`feature ${name}: ${error.message}`);
     return 1;

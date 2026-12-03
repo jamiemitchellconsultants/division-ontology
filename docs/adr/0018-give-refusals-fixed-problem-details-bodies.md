@@ -1,8 +1,13 @@
+---
+status: accepted
+date: 2026-11-19
+feature: 105
+---
+
 # 0018 — Give 400, 401 and 403 fixed problem-details bodies through one status-code hook
 
-- **Status:** accepted
-- **Date:** 2026-11-19
-- **Feature:** #105 (docs/features/workspace-api-openapi-docs/)
+Feature: docs/features/workspace-api-openapi-docs/
+
 - **Amends:** [ADR 0016](0016-check-spec-completeness-statically-and-by-observation.md), on which statuses count as an operation's statuses
 
 ## Context
