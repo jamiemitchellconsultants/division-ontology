@@ -1,13 +1,13 @@
 @page "/graph/{Key}"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize]
 @using Microsoft.JSInterop
-@implements IDisposable
+@implements IAsyncDisposable
 @inject WorkspaceClient Api
 @inject GraphExpansionOptions ExpansionOptions
 @inject IJSRuntime JS
 
 <PageTitle>Knowledge graph</PageTitle>
-<div class="graph-explorer" data-graph-maximised="@(maximised ? "true" : "false")" @onkeydown="OnKey">
+<div class="graph-explorer" data-graph-maximised="@(maximised ? "true" : "false")">
 @* The stage is what a maximised frame shows in one window: the heading, toolbar, statuses and diagram. *@
 <div class="graph-stage">
 <h1>@Heading</h1>
@@ -233,6 +233,9 @@ else
     private string? moveStatus;
 
     private bool maximised, afterRestore;
+    // What the page script was last told, so it is told again only when the frame changes, and released on dispose.
+    private bool pageMaximised;
+    private DotNetObjectReference<GraphExplorer>? frameCallbacks;
     private double scrollBeforeMaximise;
     private string? frameStatus;
     private ElementReference maximiseButton;
@@ -256,16 +259,27 @@ else
         frameStatus = "Graph restored";
     }
 
-    // One key, one action: an armed Move takes Escape in the diagram, which stops it reaching this handler.
-    private async Task OnKey(KeyboardEventArgs args)
+    // What the page script saw when Escape went down anywhere in the document while maximised.
+    public sealed record EscapeContext(bool MoveArmed, bool DialogOpen, bool FormFocused);
+
+    // One key, one action: an armed Move takes Escape (R8), and so do an open dialog and a form holding focus.
+    [JSInvokable]
+    public Task EscapePressed(EscapeContext context) => InvokeAsync(() =>
     {
-        if (args.Key != "Escape" || !maximised) return;
-        if (await JS.InvokeAsync<bool>("graphExplorer.dialogOpen") || await JS.InvokeAsync<bool>("graphExplorer.formOpen")) return;
+        if (!maximised || context.MoveArmed || context.DialogOpen || context.FormFocused) return;
         Restore();
-    }
+        StateHasChanged();
+    });
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        // Q5: while maximised the page behind the frame is inert, so focus cannot reach controls hidden under it.
+        if (maximised != pageMaximised)
+        {
+            pageMaximised = maximised;
+            frameCallbacks ??= DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("graphExplorer.setMaximised", maximised, frameCallbacks);
+        }
         if (!afterRestore) return;
         afterRestore = false;
         await JS.InvokeVoidAsync("graphExplorer.scrollTo", scrollBeforeMaximise);
@@ -560,11 +574,18 @@ else
         pending = null;
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
         CancelRead();
         scheduler.Changed -= OnExpansionChanged;
         scheduler.Cancel();
         history.Clear();
+        if (pageMaximised)
+        {
+            pageMaximised = false;
+            try { await JS.InvokeVoidAsync("graphExplorer.setMaximised", false, null); }
+            catch (Exception problem) when (problem is JSException or JSDisconnectedException or TaskCanceledException) { }
+        }
+        frameCallbacks?.Dispose();
     }
 }

@@ -846,3 +846,17 @@ test('restoring a view captured at another size puts the same point at the centr
     cy.destroy();
   }
 });
+
+test('a resize observed after teardown leaves a destroyed Cytoscape alone', async () => {
+  const { followResize } = await import(new URL('graph-diagram.mjs', web));
+  const { cy } = await sizedCy();
+  let resized = 0;
+  cy.resize = () => { resized++; return cy; };
+  followResize(cy, false);
+  assert.equal(resized, 1);
+  followResize(cy, true);
+  assert.equal(resized, 1);
+  cy.destroy();
+  assert.doesNotThrow(() => followResize(cy, false));
+  assert.equal(resized, 1);
+});

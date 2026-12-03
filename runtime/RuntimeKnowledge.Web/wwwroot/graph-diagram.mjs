@@ -617,6 +617,13 @@ export function keepCentre(cy, change) {
   restoreView(cy, view);
 }
 
+// Keeps the centre when the drawing area resizes. An observation can arrive after teardown has destroyed Cytoscape,
+// so it does nothing once the diagram is disposed or Cytoscape is gone.
+export function followResize(cy, disposed) {
+  if (disposed || cy.destroyed()) return;
+  keepCentre(cy, () => {});
+}
+
 export function mount(host, dotNetCallbacks) {
   const styles = getComputedStyle(host);
   const ink = styles.getPropertyValue('--graph-ink').trim();
@@ -680,7 +687,7 @@ export function mount(host, dotNetCallbacks) {
   });
 
   const resizeObserver = typeof ResizeObserver !== 'undefined'
-    ? new ResizeObserver(() => { if (!disposed) keepCentre(cy, () => {}); })
+    ? new ResizeObserver(() => followResize(cy, disposed))
     : null;
   resizeObserver?.observe(host);
 

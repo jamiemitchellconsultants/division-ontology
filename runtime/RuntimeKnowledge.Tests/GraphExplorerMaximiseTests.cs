@@ -1,5 +1,8 @@
 using Bunit;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.JSInterop;
+using RuntimeKnowledge.Contracts;
+using RuntimeKnowledge.Web.Services;
 using RuntimeKnowledge.Web.Pages;
 using Xunit;
 using static RuntimeKnowledge.Tests.GraphExplorerNavigationTests;
@@ -22,6 +25,17 @@ public sealed class GraphExplorerMaximiseTests
         Button(graph, "Maximise").Click();
         graph.WaitForAssertion(() => Assert.Equal("true", Frame(graph)));
         return graph;
+    }
+
+    private static IReadOnlyList<bool> FrameCalls(BunitContext context) =>
+        context.JSInterop.Invocations["graphExplorer.setMaximised"].Select(call => (bool)call.Arguments[0]!).ToList();
+
+    // What graph-navigation-mark.js does for an Escape keydown anywhere in the document while maximised.
+    private static Task PressEscape(BunitContext context, bool moveArmed = false, bool dialogOpen = false, bool formFocused = false)
+    {
+        var call = context.JSInterop.Invocations["graphExplorer.setMaximised"].Last(call => call.Arguments[0] is true);
+        var callbacks = Assert.IsType<DotNetObjectReference<GraphExplorer>>(call.Arguments[1]);
+        return callbacks.Value.EscapePressed(new GraphExplorer.EscapeContext(moveArmed, dialogOpen, formFocused));
     }
 
     private static int Focuses(BunitContext context) =>
@@ -54,14 +68,14 @@ public sealed class GraphExplorerMaximiseTests
     }
 
     [Fact]
-    public void EscapeRestoresTheGraphAndFocusesMaximiseAndTheScroll()
+    public async Task EscapeRestoresTheGraphAndFocusesMaximiseAndTheScroll()
     {
         using var context = GraphTestContext.Create(Api());
         context.JSInterop.Setup<double>("graphExplorer.scrollY").SetResult(240);
         var graph = Maximised(context);
         var focuses = Focuses(context);
 
-        graph.Find(".graph-explorer").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        await PressEscape(context);
 
         graph.WaitForAssertion(() =>
         {
@@ -85,33 +99,33 @@ public sealed class GraphExplorerMaximiseTests
     }
 
     [Fact]
-    public void EscapeDoesNotRestoreWhileAnEditorFormIsOpen()
+    public async Task EscapeDoesNotRestoreWhileAnEditorFormIsOpen()
     {
         using var context = GraphTestContext.Create(Api());
-        context.JSInterop.Setup<bool>("graphExplorer.formOpen").SetResult(true);
         var graph = Maximised(context);
 
-        graph.Find(".graph-explorer").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        // Focus is inside the editor's form, so Escape belongs to it.
+        await PressEscape(context, formFocused: true);
 
-        graph.WaitForAssertion(() => Assert.Single(context.JSInterop.Invocations["graphExplorer.formOpen"]));
+        Assert.Equal("true", Frame(graph));
+        // With focus outside the form, the same Escape restores.
+        await PressEscape(context);
+        graph.WaitForAssertion(() => Assert.Equal("false", Frame(graph)));
+    }
+
+    [Fact]
+    public async Task EscapeDoesNotRestoreWhileADialogIsOpen()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var graph = Maximised(context);
+
+        await PressEscape(context, dialogOpen: true);
+
         Assert.Equal("true", Frame(graph));
     }
 
     [Fact]
-    public void EscapeDoesNotRestoreWhileADialogIsOpen()
-    {
-        using var context = GraphTestContext.Create(Api());
-        context.JSInterop.Setup<bool>("graphExplorer.dialogOpen").SetResult(true);
-        var graph = Maximised(context);
-
-        graph.Find(".graph-explorer").KeyDown(new KeyboardEventArgs { Key = "Escape" });
-
-        graph.WaitForAssertion(() => Assert.Single(context.JSInterop.Invocations["graphExplorer.dialogOpen"]));
-        Assert.Equal("true", Frame(graph));
-    }
-
-    [Fact]
-    public void EscapeWhileAMoveIsArmedOnlyCancelsTheMove()
+    public async Task EscapeWhileAMoveIsArmedOnlyCancelsTheMove()
     {
         using var context = GraphTestContext.Create(Api());
         var canvas = GraphTestContext.SetupDiagram(context);
@@ -121,25 +135,30 @@ public sealed class GraphExplorerMaximiseTests
         Button(graph, "Maximise").Click();
         Button(graph, "Move").Click();
         graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["armMove"]));
+        // The page script reads this mark when Escape goes down, before the diagram disarms.
+        graph.WaitForAssertion(() => Assert.Equal("true", graph.Find("[data-graph-diagram]").GetAttribute("data-graph-move-armed")));
 
         graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        await PressEscape(context, moveArmed: true);
 
         graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["disarm"]));
         Assert.Equal("true", Frame(graph));
+        graph.WaitForAssertion(() => Assert.False(graph.Find("[data-graph-diagram]").HasAttribute("data-graph-move-armed")));
         // The move is over, so the next Escape restores.
         graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        await PressEscape(context);
         graph.WaitForAssertion(() => Assert.Equal("false", Frame(graph)));
     }
 
     [Fact]
-    public void EscapeRestoresAfterTheDirectionWasChanged()
+    public async Task EscapeRestoresAfterTheDirectionWasChanged()
     {
         using var context = GraphTestContext.Create(Api());
         var graph = Maximised(context);
         graph.Find("select[aria-label=Direction]").Change("incoming");
         graph.WaitForAssertion(() => Assert.Contains("incoming", graph.Markup));
 
-        graph.Find(".graph-explorer").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        await PressEscape(context);
 
         graph.WaitForAssertion(() => Assert.Equal("false", Frame(graph)));
     }
@@ -173,6 +192,69 @@ public sealed class GraphExplorerMaximiseTests
 
         Assert.True(stage >= 0 && list > stage);
         Assert.Empty(graph.FindAll(".graph-stage section[aria-label='Graph neighbours']"));
+    }
+
+    [Fact]
+    public void MaximiseMakesThePageBehindInertAndRestoreReleasesIt()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var graph = Maximised(context);
+        graph.WaitForAssertion(() => Assert.Equal([true], FrameCalls(context)));
+
+        Button(graph, "Restore").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal([true, false], FrameCalls(context)));
+    }
+
+    [Fact]
+    public async Task LeavingThePageWhileMaximisedReleasesThePageBehind()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var graph = Maximised(context);
+        graph.WaitForAssertion(() => Assert.Equal([true], FrameCalls(context)));
+
+        await context.DisposeComponentsAsync();
+
+        Assert.Equal([true, false], FrameCalls(context));
+    }
+
+    [Fact]
+    public void FollowingALinkToAnotherGraphWhileMaximisedReleasesThePageBehind()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var graph = Maximised(context);
+        graph.WaitForAssertion(() => Assert.Equal([true], FrameCalls(context)));
+
+        graph.Render(args => args.Add(component => component.Key, WorkspaceLinks.Encode(new PublishedKey("fixture/warehouse", "node", "https://example.test/warehouse#Order"))));
+
+        graph.WaitForAssertion(() =>
+        {
+            Assert.Equal("false", Frame(graph));
+            Assert.Equal([true, false], FrameCalls(context));
+        });
+    }
+
+    [Fact]
+    public void NoKeyHandlerWrapsTheExplorer()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var graph = Maximised(context);
+
+        // A wrapper handler re-rendered the whole explorer on every keystroke; Escape now reaches .NET from the page script.
+        Assert.Throws<MissingEventHandlerException>(() => graph.Find(".graph-explorer").KeyDown(new KeyboardEventArgs { Key = "Escape" }));
+        Assert.Throws<MissingEventHandlerException>(() => graph.Find(".graph-stage").KeyDown(new KeyboardEventArgs { Key = "a" }));
+    }
+
+    [Fact]
+    public void TheFrameStatusIsAnnouncedButNotShown()
+    {
+        using var context = GraphTestContext.Create(Api());
+        var graph = Maximised(context);
+        var status = graph.Find("[data-graph-frame-status]");
+
+        Assert.Contains("visually-hidden", status.ClassList);
+        Assert.Equal("polite", status.GetAttribute("aria-live"));
+        Assert.Equal("Graph maximised", status.TextContent.Trim());
     }
 
     [Fact]

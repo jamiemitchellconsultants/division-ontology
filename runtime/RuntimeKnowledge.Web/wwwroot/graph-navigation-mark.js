@@ -21,11 +21,51 @@
       return wasFirst ? 0 : null;
     }
   };
-  // Helpers for the explorer's Maximise frame: the page scroll to return to, and whether Escape belongs to a dialog or form.
+  // The facts that decide whether Escape restores a maximised graph, read as the key goes down, before the diagram
+  // handles it: an armed Move takes Escape first (R8), an open dialog keeps it, and so does a form holding focus.
+  function escapeContext(event, doc) {
+    var target = event.target, active = doc.activeElement;
+    return {
+      moveArmed: !!(target && target.closest && target.closest('[data-graph-move-armed]')),
+      dialogOpen: !!doc.querySelector('.graph-explorer dialog[open]'),
+      formFocused: !!(active && active.closest && active.closest('.graph-explorer form'))
+    };
+  }
+  // Every element beside the frame or one of its ancestors, up to the body, that is not already inert.
+  function outside(frame, body) {
+    var found = [];
+    for (var node = frame; node && node !== body && node.parentElement; node = node.parentElement) {
+      var siblings = node.parentElement.children;
+      for (var i = 0; i < siblings.length; i++) {
+        var sibling = siblings[i];
+        if (sibling !== node && !sibling.hasAttribute('inert') && !/^(SCRIPT|STYLE|LINK|TEMPLATE)$/.test(sibling.tagName)) found.push(sibling);
+      }
+    }
+    return found;
+  }
+  var frameState = null;
+  // The explorer's Maximise frame (B25-B27, Q5): the page scroll to return to and, while maximised, an inert page
+  // behind the frame and a document-level Escape that reaches .NET wherever focus is, even on blank frame space.
   window.graphExplorer = {
     scrollY: function () { return window.scrollY; },
     scrollTo: function (y) { window.scrollTo(0, y); },
-    dialogOpen: function () { return !!document.querySelector('.graph-explorer dialog[open]'); },
-    formOpen: function () { return !!document.querySelector('.graph-explorer form'); }
+    escapeContext: escapeContext,
+    setMaximised: function (on, callbacks) {
+      if (frameState) {
+        document.removeEventListener('keydown', frameState.listener, true);
+        frameState.inert.forEach(function (element) { element.removeAttribute('inert'); });
+        frameState = null;
+      }
+      var frame = on && document.querySelector('.graph-explorer');
+      if (!frame) return;
+      var listener = function (event) {
+        if (event.key === 'Escape' && !event.isComposing) callbacks.invokeMethodAsync('EscapePressed', escapeContext(event, document));
+      };
+      var inert = outside(frame, document.body);
+      inert.forEach(function (element) { element.setAttribute('inert', ''); });
+      // Capture, so the context is read before the diagram's own Escape handler disarms a Move.
+      document.addEventListener('keydown', listener, true);
+      frameState = { listener: listener, inert: inert };
+    }
   };
 })();

@@ -9,8 +9,10 @@
 }
 else
 {
-    @* The host takes arrow keys itself, so it is an application to assistive technology, with its keys described. *@
-    <div class="graph-diagram" data-graph-diagram data-graph-module="@ModulePath" @ref="host" tabindex="0" data-graph-inspecting="@(Inspecting && Node(SelectedId ?? "") is not null ? "true" : null)" @onkeydown="OnKeyDown" @onkeydown:stopPropagation="armed"
+    @* The host takes arrow keys itself, so it is an application to assistive technology, with its keys described.
+       The armed mark lets the page script leave Escape to the Move (R8) rather than restore a maximised graph. *@
+    <div class="graph-diagram" data-graph-diagram data-graph-module="@ModulePath" @ref="host" tabindex="0" data-graph-inspecting="@(Inspecting && Node(SelectedId ?? "") is not null ? "true" : null)"
+        data-graph-move-armed="@(armed ? "true" : null)" @onkeydown="OnKeyDown"
         role="application" aria-roledescription="graph" aria-label="Directed graph of the current neighbourhood" aria-describedby="graph-diagram-instructions"></div>
     <p id="graph-diagram-instructions" class="visually-hidden">Arrow keys move the selected entity; hold Shift for larger steps. Escape cancels Move.</p>
 }
