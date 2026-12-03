@@ -15,7 +15,7 @@ A **GraphArrangement** (an **arrangement** for short) is a named, saved picture 
 
 - its focus entity;
 - its direction (**Incoming**, **Outgoing** or **Both**);
-- its viewport (zoom and pan);
+- its viewport: the graph point at the centre of the view, and the zoom. Restoring it puts the same point at the centre at the same zoom, whatever the size of the window;
 - the position of every entity drawn when it was saved, whether or not the reader dragged it;
 - its owner and when it was last saved.
 
@@ -77,7 +77,7 @@ Held positions are kept only while the explorer is open. They are lost when the 
 - the current focus, direction and viewport;
 - the position of every entity drawn at that moment;
 - the reader as owner, and the time it was saved;
-- which published knowledge and workspace contributions it was saved against, so that later changes can be detected (B21).
+- enough to tell later whether its saved entities, or the relationships they have in its direction, have changed (B30).
 
 The arrangement becomes the open arrangement, and every entity it holds is held. Names have 1 to 100 characters, and a reader's own arrangement names are unique ignoring case. **Given** the reader already has an arrangement with that name, **when** they save, **then** they are asked to pick another name or replace the existing one. The explorer says whether the save worked.
 
@@ -165,20 +165,22 @@ Saved entities are loaded even when they lie outside the expansion area. They co
 
 ### Outcome 4 — Arrangements survive graph changes
 
-#### B21 — Reopen an arrangement after the graph has changed (P1)
+#### B30 — Reopen an arrangement after its entities have changed (P1)
 
-**Given** an arrangement was saved, and entities or relationships have since been published, contributed or removed, **when** a reader opens it, **then**:
+**Given** an arrangement was saved, and since then saved entities have stopped being available, or relationships that saved entities have in the arrangement's direction have been added or removed, whether published or contributed, **when** a reader opens it, **then**:
 
 - every saved entity that is still available is drawn at its saved position and held;
 - entities that are no longer available, whether removed from the published knowledge, removed as contributions, or excluded as unavailable endpoints, are left out, along with their relationships;
-- entities that the arrangement does not hold are placed automatically around the saved ones without moving them (B2);
-- the explorer says the graph has changed since the arrangement was saved, and how many saved entities are no longer available.
+- entities that the arrangement does not hold, including newly published neighbours of saved entities, are placed automatically around the saved ones without moving them (B2);
+- the explorer says the arrangement's entities have changed since it was saved, and how many saved entities are no longer available.
+
+**Given** nothing since the save has touched the saved entities or their relationships in the arrangement's direction, for example a new snapshot that leaves them alone, an annotation, or changes elsewhere in the graph, **when** a reader opens the arrangement, **then** it is restored as in the first three points above, and no change notice is shown. Changes to an entity's label or description do not count as a change.
 
 The arrangement itself is not changed until someone saves it.
 
 #### B22 — Point out entities that are new to the arrangement (P2)
 
-**Given** an arrangement has been reopened after the graph changed (B21), **when** expansion places entities the arrangement does not hold, **then** those entities are marked as new to this arrangement until the reader dismisses the marks, saves, or follows an entity.
+**Given** an arrangement has been reopened after its entities changed (B30), **when** expansion places entities the arrangement does not hold, **then** those entities are marked as new to this arrangement until the reader dismisses the marks, saves, or follows an entity.
 
 #### B23 — Recognise entities by their published identity (P1)
 
@@ -214,7 +216,7 @@ Because the view area is now larger, the expansion area grows with it and expans
 | Id | Statement and measure | Serves |
 | --- | --- | --- |
 | Q1 | **Time to first view of an arrangement.** For each route (entity, name, link), time is measured from the reader's choice to the focus and the saved entities among its direct neighbours being drawn at their saved positions. It is compared with the automatic first view of the same entity on the same fixture in the same run (`incremental-graph-expansion#Q1`), each the median of five runs. It passes when the arrangement's median is no more than 10% slower. The time until every saved entity is drawn is reported without a target. Any later phase may change the 10% without pushback, recording the new value and its reason (U14). | Outcome 2 |
-| Q2 | **Position fidelity.** After reopening by each route, and again after expansion stops, every saved entity that is still available is drawn within 1 graph unit of its saved position, and the restored zoom and pan match the saved viewport to within 1%. | Outcomes 2, 4 |
+| Q9 | **Position fidelity.** After reopening by each route, and again after expansion stops, every saved entity that is still available is drawn within 1 graph unit of its saved position. The graph point at the centre of the view is within 1 graph unit of the saved centre point, and the zoom is within 1% of the saved zoom. Both hold whatever the window size, normal or maximised. | Outcomes 2, 4 |
 | Q3 | **Held entities stay held.** Acceptance records every held entity's position before and after: expansion, a follow, **Back**, a direction change, **Reload**, a contribution save, **Maximise**, a window resize and **Restore**. No held entity moves in any of them. This extends `incremental-graph-expansion#Q6` to held entities. | Outcomes 1, 4, 5 |
 | Q4 | **Drag responsiveness.** On the reference large fixture (`incremental-graph-expansion#U16`), with the loaded graph at its cap and expansion running, the longest gap between a pointer movement during a drag and the next drawn frame is no more than 200 ms. Any later phase may change the 200 ms without pushback, recording the new value and its reason (U15). | Outcome 1 |
 | Q5 | **Accessibility.** WCAG 2.2 AA, as the explorer meets today, including 2.5.7 Dragging Movements (B4). Every action in this feature can be done from the keyboard. These are announced to assistive technology: the name of the open arrangement or "automatic placement", the result of each save, unsaved changes, the "graph has changed" message and entering or leaving **Maximise**. Focus is never lost when the view is maximised or restored. | All |
@@ -226,7 +228,7 @@ Because the view area is now larger, the expansion area grows with it and expans
 
 | Id | Question | Decision or deferral |
 | --- | --- | --- |
-| U1 | What does an arrangement hold: only dragged entities, or every entity drawn? Does it keep the viewport? | **User:** every entity drawn at save, plus the viewport (zoom and pan) and the direction (B8, B14). |
+| U1 | What does an arrangement hold: only dragged entities, or every entity drawn? Does it keep the viewport? | **User:** every entity drawn at save, plus the viewport and the direction (B8, B14). The viewport was first given as "zoom and pan". The architect pushback of 3 December 2026 made it the centre point and zoom (U32). |
 | U2 | How does an arrangement relate to direction? | **User**, with U1: it records the direction it was saved in and reopens in that direction (B14). Changing direction afterwards keeps held positions (B6) and shows unsaved changes (B15). |
 | U3 | What opens when an entity has no marked default but the reader has their own arrangement for it? | **User:** the reader's own most recently saved arrangement for that entity (B13). |
 | U4 | Which wins when an entity has a default and the reader has their own arrangement? | **User:** the reader's own latest. The default is what a reader sees until they save their own, which is how the analyst reads the vision's "for the first time". The default stays one switch away (B13). |
@@ -255,7 +257,10 @@ Because the view area is now larger, the expansion area grows with it and expans
 | U27 | How do readers see and choose between the views for an entity? | **User:** there must be an easy way to see and pick them. **Analyst's call:** an always-visible view picker for the current focus that switches in one choice (B28), plus marks on shared views that are new or changed (B29, P2). The arrangements list (B11) stays for browsing across every focus. |
 | U28 | On a touch screen, a one-finger drag moves an entity but pans when it starts on empty canvas, so a slightly missed entity pans the graph. Is that handled? | **User:** no. It is a limit of the device, and nothing beyond B1 and B4 is added. |
 | U29 | Can a reader gather a cluster quickly, such as an entity's neighbours or every entity on one relationship type, to regroup a relationship's entities as Outcome 1's measure describes? | **Out of scope for this feature:** parked as [#332](https://github.com/jamiemitchellconsultants/division-ontology/issues/332), which may become its own feature. Here a reader gathers entities one by one, or with shift-click and box select (B3). |
-| U30 | Should marking entities that are new to a reopened arrangement be needed for the first release? | **User:** no, B22 stays P2. In the first release, the change notice and the count of saved entities no longer available (B21) are enough. |
+| U30 | Should marking entities that are new to a reopened arrangement be needed for the first release? | **User:** no, B22 stays P2. In the first release, the change notice and the count of saved entities no longer available (B30, which replaced B21) are enough. |
+| U31 | Which changes since a save should trigger the change notice? | **User**, at architect review and in this amendment (3 December 2026): only changes to the arrangement's own entities. That means a saved entity no longer being available, or a relationship that a saved entity has in the arrangement's direction being added or removed, including a link to a newly published neighbour. A new snapshot, an annotation or a change elsewhere that leaves those alone does not trigger it, because every catalog sync activates a new snapshot. Label and description changes do not count. This meets the vision's Outcome 4 measure as written (B30, which replaces B21). |
+| U32 | What does a saved viewport restore when the window is a different size, or maximised? | **Analyst's call**, answering the architect pushback of 3 December 2026: the graph point at the centre of the view and the zoom, so a saved picture is centred the same way on any screen. A raw pan offset would point elsewhere at a different window size. Q9 replaces Q2 to measure it. |
+| U33 | When the change notice appears, does the reader need to see which entities and relationships are affected? | **User:** no, the notice and the count of saved entities no longer available are enough (B30). Marking entities that are new to the arrangement stays with B22 (P2). |
 
 ## Terms
 
@@ -270,3 +275,12 @@ It also uses these interface terms, which describe the screen rather than the do
 - **Maximise** and **Restore** (B25, B27).
 
 It reuses `ReadKnowledgeGraph`, `ManageKnowledgeGraph`, PublishedKnowledgeSnapshot, and #277's **view area**, **expansion area** and **loaded-graph cap**.
+
+## Retired behaviours
+
+Retired in the amendment answering the architect's pushback of 3 December 2026.
+
+| Id | Was | Reason | Replaced by |
+| --- | --- | --- | --- |
+| B21 | Reopen an arrangement after the graph has changed, with a change notice whenever entities or relationships were published, contributed or removed since the save | The notice now appears only when the arrangement's own entities or their relationships in its direction have changed (U31). Its meaning narrowed. | B30 |
+| Q2 | Position fidelity, with zoom and pan matching the saved viewport within 1% | The viewport is now the centre point and zoom, so that it can be restored at any window size (U32). The measure changed. | Q9 |
