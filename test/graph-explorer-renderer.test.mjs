@@ -381,6 +381,22 @@ test('restoring a viewport sets pan and zoom and offers no candidates', async ()
   }
 });
 
+test('a restore after a new generation render is not followed by a fit', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    renderer.render(modelOf(2, 1, ['a', 'b'], [['a', 'b']]));
+    renderer.restoreViewport({ pan: { x: 30, y: 50 }, zoom: 1.5 });
+    flush();
+    assert.deepEqual(cy.pan(), { x: 30, y: 50 });
+    assert.equal(cy.zoom(), 1.5);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
 test('metrics include the earliest pending input and first completed page', async () => {
   const { createGraphMetrics } = await import(new URL('graph-diagram.mjs', web));
   const frames = [];

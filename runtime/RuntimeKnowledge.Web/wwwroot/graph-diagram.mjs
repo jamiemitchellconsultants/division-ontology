@@ -479,6 +479,8 @@ export function createRenderer(cy, callbacks, options = {}) {
     hold,
     bindDrag,
     restoreViewport(viewport) {
+      // A restore wins over the fit a new generation asked for.
+      needsFit = false;
       settled.cancel();
       cy.stop();
       moving = false;

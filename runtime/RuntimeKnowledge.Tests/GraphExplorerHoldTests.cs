@@ -95,7 +95,6 @@ public sealed class GraphExplorerHoldTests
         Assert.Equal(viewport, canvas.Invocations["restoreViewport"][0].Arguments[0]);
         Assert.Equal(renders + 1, canvas.Invocations["render"].Count);
         Assert.True(Model(canvas, renders).GetProperty("generation").GetInt64() > Model(canvas, renders - 1).GetProperty("generation").GetInt64());
-        Assert.DoesNotContain(canvas.Invocations, call => call.Identifier == "fit");
         Assert.True(api.Requests.Count > reads);
     }
 
@@ -138,5 +137,36 @@ public sealed class GraphExplorerHoldTests
 
         Assert.Empty(graph.FindComponent<GraphDiagram>().Instance.Memory!.Held);
         Assert.Single(canvas.Invocations["render"]);
+    }
+
+    [Fact]
+    public async Task BackAfterARestartStillSendsTheHeldMapOnTheNewGeneration()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(request.Start == Warehouse
+            ? Page(Warehouse) : Page(Ecommerce, label: request.Direction))));
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
+        await Move(graph, WarehouseId, 900, 40);
+        graph.WaitForAssertion(() => Assert.Equal(2, canvas.Invocations["render"].Count));
+        graph.Find("button[data-graph-follow]").Click();
+        graph.WaitForAssertion(() => Assert.Contains(Warehouse.SourceId, graph.Find("h1").TextContent));
+        graph.Find("select[aria-label=Direction]").Change("incoming");
+        graph.WaitForAssertion(() => Assert.Equal("incoming", api.Requests.Last().Direction));
+        graph.WaitForAssertion(() => Assert.Equal(WarehouseId, Model(canvas, canvas.Invocations["render"].Count - 1).GetProperty("focus").GetString()));
+        var renders = canvas.Invocations["render"].Count;
+        var generation = Model(canvas, renders - 1).GetProperty("generation").GetInt64();
+
+        Button(graph, "Back").Click();
+
+        graph.WaitForAssertion(() =>
+        {
+            Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent);
+            var last = Model(canvas, canvas.Invocations["render"].Count - 1);
+            Assert.NotEqual(generation, last.GetProperty("generation").GetInt64());
+            Assert.Equal(900, Held(last).GetProperty(WarehouseId).GetProperty("x").GetDouble());
+            Assert.Equal(40, Held(last).GetProperty(WarehouseId).GetProperty("y").GetDouble());
+        });
     }
 }
