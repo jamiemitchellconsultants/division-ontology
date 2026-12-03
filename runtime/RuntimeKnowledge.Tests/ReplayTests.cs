@@ -152,6 +152,26 @@ public sealed class ReplayTests
         Assert.NotEqual(changed.StateDigest, (await replay.DescribeCurrentAsync(None)).StateDigest);
     }
 
+    [Fact]
+    [Trait("Category", "Database")]
+    public async Task A_held_key_with_quotes_newlines_and_backslashes_still_digests_and_rebuilds()  // Q7, R15
+    {
+        await using var s = await Scenario.OpenAsync();
+        await s.ActivateTraversalAsync("arrangement");
+        var store = new ArrangementStore(s.Db);
+        // Any reader can hold such a key; the digest must not depend on its text being valid bytea input.
+        var awkward = new PublishedKey("fixture/T", "node", "https://fixture.test/t#a\"b\nc\\d\\\\x41\\u0000");
+        var draft = Draft(s, "Awkward keys") with { Positions = [.. Positions(s, 3), new HeldPosition(awkward, 99, -1)] };
+        var saved = await store.CreateAsync(s.Actor, false, draft, None);
+        Assert.Contains(awkward, (await store.GetAsync(s.Actor, false, saved.Id, None))!.Positions.Select(p => p.Key));
+
+        var replay = new ReplayStore(s.Db, s.Bundles);
+        var live = await replay.DescribeCurrentAsync(None);
+        var rebuilt = await replay.RebuildAsync(live.ThroughPosition, None);
+        Assert.Equal(live.StateDigest, rebuilt.StateDigest);
+        Assert.Equal(await ArrangementRows(s, live.Generation), await ArrangementRows(s, rebuilt.Generation));
+    }
+
     [Theory]
     [Trait("Category", "Database")]
     [InlineData("unknownDelete")]

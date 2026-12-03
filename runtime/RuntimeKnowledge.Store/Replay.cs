@@ -369,7 +369,7 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
             """, state.Generation);
         await AddRowsAsync("""
             SELECT concat_ws(' ', arrangement_id, version, name, scope, focus_key, direction, centre_x, centre_y, zoom,
-                             encode(sha256(positions::text::bytea), 'hex'), fingerprint, deleted)
+                             encode(sha256(convert_to(positions::text, 'UTF8')), 'hex'), fingerprint, deleted)
               FROM workspace_projection.arrangements WHERE generation = $1 ORDER BY arrangement_id
             """, state.Generation);
         await AddRowsAsync("""
