@@ -41,3 +41,18 @@ test('an omitted or moved first-page node fails stability', () => {
   assert.deepEqual(checkStability(first, { a: { x: 0, y: 0 }, b: { x: 181, y: 0 } }).moved, ['b']);
   assert.equal(checkStability({}, {}).ok, false);
 });
+
+test('held nodes may not move by more than one unit', async () => {
+  const { checkHeld } = await import('../deploy/workspace/graph-regression/measure.mjs');
+  assert.equal(checkHeld({ a: { x: 0, y: 0 } }, { a: { x: 1, y: 0 } }).ok, true);
+  assert.equal(checkHeld({ a: { x: 0, y: 0 } }, { a: { x: 0.99, y: 0 } }).ok, true);
+  assert.deepEqual(checkHeld({ a: { x: 0, y: 0 } }, { a: { x: 1.01, y: 0 } }).moved, ['a']);
+  assert.deepEqual(checkHeld({ a: { x: 0, y: 0 } }, {}).moved, ['a']);
+});
+
+test('drag gaps pass at 200 ms and fail above', async () => {
+  const { checkDragGap } = await import('../deploy/workspace/graph-regression/measure.mjs');
+  assert.equal(checkDragGap(199.9).ok, true);
+  assert.equal(checkDragGap(200).ok, true);
+  assert.equal(checkDragGap(200.1).ok, false);
+});

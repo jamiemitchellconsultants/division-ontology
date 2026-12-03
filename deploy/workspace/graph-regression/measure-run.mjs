@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { checkResponseTime, checkStability, checkStop, coverage, responseBoundMs } from './measure.mjs';
+import { checkDragGap, checkHeld, checkResponseTime, checkStability, checkStop, coverage, dragBoundMs, responseBoundMs } from './measure.mjs';
 
 const start = { sourceId: 'fixture/synthetic-landscape', kind: 'node', identifier: 'https://example.test/landscape/graph#Start' };
 const encode = key => Buffer.from(JSON.stringify(key)).toString('base64url');
@@ -202,6 +202,66 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
     pass('measure CapReached', 'cap reached with in-flight pages drawn, no later requests and gaps within ' + responseBoundMs + ' ms',
       final.nodes.length + ' nodes, ' + gestureCount + ' gestures (' + duringExpansion + ' during expansion), longest gap ' +
       Math.round(timing.maximum) + ' ms, heap ' + Math.round(heap.usedSize / 1048576) + ' MiB');
+  }
+
+  stage('measure held positions and drag responsiveness while expansion runs');
+  await page.goto(url);
+  await page.locator('[data-graph-diagram]').waitFor();
+  await until('the first draw', async () => (await metrics(page))?.firstViewMs !== null && (await metrics(page)));
+  const dragBox = await page.locator('[data-graph-diagram]').boundingBox();
+  const drawn = ((await withDiagram(page, 'inspectState'))?.nodes ?? []).map(node => node.id);
+  const heldIds = [];
+  for (const id of drawn) {
+    const spot = await withDiagram(page, 'renderedPosition', id);
+    if (!spot || spot.x < 40 || spot.y < 40 || spot.x > dragBox.width - 40 || spot.y > dragBox.height - 40) continue;
+    await page.mouse.move(dragBox.x + spot.x, dragBox.y + spot.y);
+    await page.mouse.down();
+    await page.mouse.move(dragBox.x + spot.x + 60, dragBox.y + spot.y + 40, { steps: 8 });
+    await page.mouse.up();
+    heldIds.push(id);
+    if (heldIds.length === 3) break;
+  }
+  await until('a stop mark after dragging', async () => (await metrics(page))?.stopReason);
+  const pick = positions => Object.fromEntries(heldIds.filter(id => positions[id]).map(id => [id, positions[id]]));
+  const held = pick(await withDiagram(page, 'modelPositions'));
+  const dragGap = checkDragGap((await metrics(page))?.longestDragGapMs);
+  const heldChecks = [];
+  const settle = async () => {
+    await pause(500);
+    await until('a stop mark', async () => (await metrics(page))?.stopReason);
+  };
+  const record = async step => {
+    const after = pick(await withDiagram(page, 'modelPositions'));
+    const check = checkHeld(held, after);
+    heldChecks.push({ step, ok: check.ok, moved: check.moved });
+    return check;
+  };
+  const direction = page.getByLabel('Direction', { exact: true });
+  await page.locator('[data-graph-follow]').first().click();
+  await settle();
+  await record('follow');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await settle();
+  await record('back');
+  await direction.selectOption('incoming');
+  await settle();
+  await record('direction changed');
+  await direction.selectOption('outgoing');
+  await settle();
+  await record('direction restored');
+  await page.reload();
+  await page.locator('[data-graph-diagram]').waitFor();
+  await settle();
+  await record('reload');
+  report.samples.held = { dragged: heldIds, longestDragGapMs: dragGap.maximum, dragBoundMs, steps: heldChecks };
+  const heldProblems = [...(heldIds.length === 3 ? [] : ['Only ' + heldIds.length + ' nodes could be dragged']),
+    ...dragGap.reasons, ...heldChecks.filter(item => !item.ok).map(item => 'After ' + item.step + ', moved: ' + item.moved.join(', '))];
+  if (heldProblems.length) {
+    result('FAIL', 'measure held positions', 'three dragged nodes held within 1 unit and drag gaps within ' + dragBoundMs + ' ms', heldProblems.join('; '));
+    errors.push(new Error(heldProblems[0]));
+  } else {
+    pass('measure held positions', 'three dragged nodes held within 1 unit and drag gaps within ' + dragBoundMs + ' ms',
+      heldChecks.length + ' steps held, longest drag gap ' + Math.round(dragGap.maximum) + ' ms');
   }
   await evidence('expansion-report.json', report);
 }

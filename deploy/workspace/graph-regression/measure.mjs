@@ -42,3 +42,20 @@ export function checkStability(first, now) {
   const ok = missing.length === 0 && moved.length === 0 && Object.keys(first).length > 0;
   return { ok, missing, moved, reasons: ok ? [] : ['First-page positions changed or were omitted'] };
 }
+
+export const heldToleranceUnits = 1;
+export const dragBoundMs = 200;
+
+export function checkHeld(before, after) {
+  const moved = Object.entries(before).filter(([id, spot]) => {
+    const current = after[id];
+    return !current || Math.hypot(current.x - spot.x, current.y - spot.y) > heldToleranceUnits;
+  }).map(([id]) => id);
+  return { ok: moved.length === 0, moved, reasons: moved.length ? [moved.length + ' held node(s) moved by more than ' + heldToleranceUnits + ' unit'] : [] };
+}
+
+export function checkDragGap(ms) {
+  return typeof ms === 'number' && ms <= dragBoundMs
+    ? { ok: true, maximum: ms, reasons: [] }
+    : { ok: false, maximum: ms ?? null, reasons: ['Drag-to-frame gap ' + ms + ' ms exceeds ' + dragBoundMs + ' ms'] };
+}
