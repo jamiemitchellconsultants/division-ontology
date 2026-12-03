@@ -95,3 +95,60 @@ export function checkMaximisedLayout({ viewport, frame, framePaddingBottom, cont
     ...(near(diagram.top, top) ? [] : ['The diagram top ' + diagram.top + ' is not at ' + top + ', the bottom of the controls above it'])];
   return { ok: reasons.length === 0, reasons };
 }
+
+// Comparisons at an exact limit (1.1 x 100, a 0.6/0.8 offset, 2.02 / 2) must not fail on floating-point rounding.
+const slack = 1e-9;
+export const firstViewSamples = 5;
+export const firstViewTolerance = 0.10;
+
+export function median(values) {
+  const sorted = [...values].sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+// Q1: the median time to the first view of an arrangement is no more than 10% over the median automatic first view
+// of the same entity in the same run, each from at least five samples.
+export function checkFirstView(arrangementMs, automaticMs) {
+  const valid = samples => Array.isArray(samples) && samples.length >= firstViewSamples &&
+    samples.every(ms => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0);
+  if (!valid(arrangementMs) || !valid(automaticMs)) {
+    return { ok: false, arrangementMedianMs: null, automaticMedianMs: null, ratio: null,
+      reasons: ['Q1 needs at least ' + firstViewSamples + ' (five) timed samples of each first view'] };
+  }
+  const arrangementMedianMs = median(arrangementMs), automaticMedianMs = median(automaticMs);
+  const limit = automaticMedianMs * (1 + firstViewTolerance);
+  const ratio = automaticMedianMs > 0 ? arrangementMedianMs / automaticMedianMs : null;
+  const ok = arrangementMedianMs <= limit + slack;
+  return { ok, arrangementMedianMs, automaticMedianMs, ratio,
+    reasons: ok ? [] : ['Arrangement median ' + arrangementMedianMs + ' ms is over ' + Math.round(limit * 100) / 100 +
+      ' ms, 10% over the automatic median ' + automaticMedianMs + ' ms'] };
+}
+
+export const fidelityToleranceUnits = 1;
+export const zoomTolerance = 0.01;
+
+// Q9: every saved entity that is drawn is within 1 graph unit of its saved position, the graph point at the centre of
+// the view is within 1 unit of the saved centre, and the zoom is within 1% of the saved zoom. A saved entity that is
+// not drawn (yet, or because it is no longer available) is listed as missing; the caller decides whether that fails.
+export function checkFidelity(saved, drawn, savedView, drawnView) {
+  const moved = [], missing = [];
+  for (const [id, spot] of Object.entries(saved ?? {})) {
+    const current = drawn?.[id];
+    if (!current) missing.push(id);
+    else if (Math.hypot(current.x - spot.x, current.y - spot.y) > fidelityToleranceUnits + slack) moved.push(id);
+  }
+  const compared = Object.keys(saved ?? {}).length - missing.length;
+  const views = savedView && drawnView && [savedView.centreX, savedView.centreY, savedView.zoom, drawnView.centreX,
+    drawnView.centreY, drawnView.zoom].every(Number.isFinite) && savedView.zoom > 0;
+  const centreShift = views ? Math.hypot(drawnView.centreX - savedView.centreX, drawnView.centreY - savedView.centreY) : null;
+  const zoomChange = views ? Math.abs(drawnView.zoom / savedView.zoom - 1) : null;
+  const reasons = [
+    ...(compared > 0 ? [] : ['No saved entity was drawn']),
+    ...(moved.length ? [moved.length + ' saved entit' + (moved.length === 1 ? 'y is' : 'ies are') + ' more than ' +
+      fidelityToleranceUnits + ' unit from the saved position'] : []),
+    ...(views ? [] : ['The saved or drawn view is missing']),
+    ...(views && centreShift > fidelityToleranceUnits + slack ? ['The view centre is ' + centreShift + ' units from the saved centre'] : []),
+    ...(views && zoomChange > zoomTolerance + slack ? ['The zoom differs from the saved zoom by ' +
+      Math.round(zoomChange * 10000) / 100 + '%'] : [])];
+  return { ok: reasons.length === 0, moved, missing, centreShift, zoomChange, reasons };
+}

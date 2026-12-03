@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { checkDragGap, checkFit, checkHeld, checkMaximisedLayout, checkResponseTime, checkStability, checkStop, coverage, dragBoundMs, fitBoundMs, responseBoundMs } from './measure.mjs';
+import { checkDragGap, checkFidelity, checkFirstView, checkFit, checkHeld, checkMaximisedLayout, checkResponseTime, checkStability, checkStop, coverage, dragBoundMs, firstViewSamples, fitBoundMs, responseBoundMs } from './measure.mjs';
+import { arrangementUrl, graphAuthorization, removeArrangement, seedArrangement } from './fixture.mjs';
 
 const start = { sourceId: 'fixture/synthetic-landscape', kind: 'node', identifier: 'https://example.test/landscape/graph#Start' };
 const encode = key => Buffer.from(JSON.stringify(key)).toString('base64url');
@@ -409,4 +410,111 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
       fitSteps.map(item => item.step + ' ' + item.elapsedMs + ' ms').join('; '));
   }
   await evidence('expansion-report.json', report);
+}
+
+// Q1 and Q9 on the reference large fixture. Saves a temporary personal arrangement of the entry entity holding every
+// node drawn when automatic expansion stops at 1280x800, with the view at that moment. Then five times, alternating,
+// opens the entry entity automatically and the arrangement by its link, each in a fresh page load, timing navigation
+// to the first view. Each opening by link checks fidelity after the first page draws and after expansion stops; one
+// more opening by link is maximised before both checks. The arrangement is deleted at the end.
+export async function measureArrangement({ page, origin, run, stage, pass, result, evidence, errors }) {
+  const url = origin + '/graph/' + encode(start) + '?direction=outgoing';
+  const report = { units: { time: 'milliseconds', position: 'graph units' }, viewport: { width: 1280, height: 800 } };
+  const firstDrawn = () => until('the first draw', async () => {
+    const now = await metrics(page);
+    return now?.firstViewMs !== null && now?.firstViewMs !== undefined && now;
+  });
+  // Expansion has stopped and its last pages have been drawn when the stop mark is set and the node count holds.
+  const stopped = async () => {
+    await until('a stop mark', async () => (await metrics(page))?.stopReason);
+    let last = -1, since = Date.now();
+    await until('the drawn graph to go quiet', async () => {
+      const count = Object.keys((await withDiagram(page, 'modelPositions')) ?? {}).length;
+      if (count !== last) { last = count; since = Date.now(); return false; }
+      return Date.now() - since >= 800;
+    });
+    return metrics(page);
+  };
+  const drawnNodes = async () => Object.fromEntries(Object.entries((await withDiagram(page, 'modelPositions')) ?? {})
+    .filter(([id]) => id.startsWith('n:')));
+
+  stage('save an arrangement of the entry entity at the expansion stop');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  let session = { page, authorization: await graphAuthorization(page, () => page.goto(url)) };
+  await page.locator('[data-graph-diagram]').waitFor();
+  await firstDrawn();
+  const seedStop = await stopped();
+  const saved = await drawnNodes();
+  const savedView = await withDiagram(page, 'captureView');
+  const arrangement = await seedArrangement(session, { run, focus: start, positions: saved, view: savedView });
+  report.saved = { stopReason: seedStop.stopReason, held: arrangement.held, view: savedView };
+  const link = arrangementUrl(origin, arrangement.id);
+
+  try {
+    const automaticMs = [], arrangementMs = [], allSavedDrawnMs = [], fidelity = [];
+    const check = async (label, positions, { complete }) => {
+      const result = checkFidelity(saved, positions, savedView, await withDiagram(page, 'captureView'));
+      const reasons = [...result.reasons, ...(complete && result.missing.length ? [result.missing.length + ' saved entities are not drawn'] : [])];
+      fidelity.push({ step: label, ok: reasons.length === 0, moved: result.moved.length, missing: result.missing.length,
+        centreShift: result.centreShift, zoomChange: result.zoomChange, reasons });
+    };
+    const openByLink = async (label, { maximise = false } = {}) => {
+      await page.goto(link);
+      await page.locator('[data-graph-diagram]').waitFor();
+      const first = await firstDrawn();
+      if (maximise) {
+        await page.getByRole('button', { name: 'Maximise', exact: true }).click();
+        await pause(fitBoundMs + 100);
+      }
+      // The first page's positions as drawn, read at the first view; maximising does not move graph positions.
+      await check(label + ' after the first page draws', maximise ? await drawnNodes() : first.firstPagePositions ?? {}, { complete: false });
+      await until('every saved entity to be drawn', async () => {
+        const drawn = await withDiagram(page, 'modelPositions');
+        return drawn && Object.keys(saved).every(id => drawn[id]);
+      });
+      allSavedDrawnMs.push(await page.evaluate(() => performance.now()));
+      await stopped();
+      await check(label + ' after expansion stops', await drawnNodes(), { complete: true });
+      return first.firstViewMs;
+    };
+
+    for (let sample = 0; sample < firstViewSamples; sample++) {
+      stage('time automatic and arrangement first views, sample ' + (sample + 1));
+      await page.goto(url);
+      await page.locator('[data-graph-diagram]').waitFor();
+      automaticMs.push((await firstDrawn()).firstViewMs);
+      arrangementMs.push(await openByLink('open ' + (sample + 1) + ' at 1280x800'));
+    }
+    stage('check arrangement fidelity maximised');
+    await openByLink('open maximised at 1280x800', { maximise: true });
+
+    const firstView = checkFirstView(arrangementMs, automaticMs);
+    report.firstView = { automaticMs, arrangementMs, automaticMedianMs: firstView.automaticMedianMs,
+      arrangementMedianMs: firstView.arrangementMedianMs, ratio: firstView.ratio,
+      // Reported without a target (Q1): polled every 100 ms, so up to 100 ms late.
+      allSavedDrawnMs };
+    report.fidelity = fidelity;
+    if (firstView.ok) {
+      pass('measure arrangement first view', 'arrangement median within 10% of the automatic median over five samples',
+        firstView.arrangementMedianMs + ' ms against ' + firstView.automaticMedianMs + ' ms (ratio ' + firstView.ratio?.toFixed(3) + ')');
+    } else {
+      result('FAIL', 'measure arrangement first view', 'arrangement median within 10% of the automatic median over five samples', firstView.reasons.join('; '));
+      errors.push(new Error(firstView.reasons[0]));
+    }
+    const fidelityProblems = fidelity.filter(item => !item.ok).map(item => 'After ' + item.step + ': ' + item.reasons.join(', '));
+    if (fidelityProblems.length) {
+      result('FAIL', 'measure arrangement fidelity', 'saved positions and centre within 1 unit and zoom within 1%, normal and maximised', fidelityProblems.join('; '));
+      errors.push(new Error(fidelityProblems[0]));
+    } else {
+      pass('measure arrangement fidelity', 'saved positions and centre within 1 unit and zoom within 1%, normal and maximised',
+        fidelity.length + ' checks of ' + arrangement.held + ' held entities, largest centre shift ' +
+        Math.max(...fidelity.map(item => item.centreShift ?? 0)).toFixed(3) + ' units');
+    }
+  } finally {
+    stage('delete the temporary arrangement');
+    // A fresh token, so a long run does not expire the cleanup.
+    session = { page, authorization: await graphAuthorization(page, () => page.goto(url)).catch(() => session.authorization) };
+    await removeArrangement(session, arrangement);
+    await evidence('arrangement-report.json', report);
+  }
 }

@@ -112,3 +112,66 @@ test('Q8 maximised layout: the frame covers the window and the diagram runs from
   assert.equal(uncovered.ok, false);
   assert.match(uncovered.reasons.join(), /frame/);
 });
+
+test('Q1 first view passes at a 10% slower median and fails above it', async () => {
+  const { checkFirstView } = await import('../deploy/workspace/graph-regression/measure.mjs');
+  const pass = checkFirstView([110, 110, 110, 110, 110], [100, 100, 100, 100, 100]);
+  assert.equal(pass.ok, true);
+  assert.equal(pass.arrangementMedianMs, 110);
+  assert.equal(pass.automaticMedianMs, 100);
+  assert.deepEqual(pass.reasons, []);
+  const slow = checkFirstView([111, 111, 111, 111, 111], [100, 100, 100, 100, 100]);
+  assert.equal(slow.ok, false);
+  assert.match(slow.reasons.join(), /111/);
+  // Only the medians count: one slow outlier on either side does not decide it.
+  assert.equal(checkFirstView([90, 400, 110, 100, 105], [100, 100, 20, 100, 100]).ok, true);
+  assert.equal(checkFirstView([111, 111, 111, 0, 0], [100, 100, 100, 999, 999]).ok, false);
+  // The ratio is exact, so 1.1 times a median is not rounded below it.
+  assert.equal(checkFirstView([33, 33, 33, 33, 33], [30, 30, 30, 30, 30]).ok, true);
+  assert.equal(checkFirstView([3.3, 3.3, 3.3, 3.3, 3.3], [3, 3, 3, 3, 3]).ok, true);
+});
+
+test('Q1 first view needs five samples of each and fails with fewer', async () => {
+  const { checkFirstView } = await import('../deploy/workspace/graph-regression/measure.mjs');
+  const four = checkFirstView([100, 100, 100, 100], [100, 100, 100, 100, 100]);
+  assert.equal(four.ok, false);
+  assert.match(four.reasons.join(), /five/);
+  assert.equal(checkFirstView([100, 100, 100, 100, 100], [100, 100, 100, 100]).ok, false);
+  assert.equal(checkFirstView([], []).ok, false);
+  assert.equal(checkFirstView(undefined, undefined).ok, false);
+  assert.equal(checkFirstView([100, 100, 100, null, 100], [100, 100, 100, 100, 100]).ok, false);
+});
+
+test('Q9 fidelity passes at exactly 1 unit and 1% zoom and fails just above either', async () => {
+  const { checkFidelity } = await import('../deploy/workspace/graph-regression/measure.mjs');
+  const saved = { a: { x: 0, y: 0 }, b: { x: 10, y: 20 } };
+  const view = { centreX: 50, centreY: 60, zoom: 2 };
+  const exact = checkFidelity(saved, { a: { x: 1, y: 0 }, b: { x: 10.6, y: 20.8 } }, view, { centreX: 51, centreY: 60, zoom: 2.02 });
+  assert.deepEqual(exact, { ok: true, moved: [], missing: [], centreShift: 1, zoomChange: exact.zoomChange, reasons: [] });
+  assert.ok(Math.abs(exact.zoomChange - 0.01) < 1e-9);
+  assert.equal(checkFidelity(saved, saved, view, { centreX: 50, centreY: 59, zoom: 1.98 }).ok, true);
+
+  const moved = checkFidelity(saved, { a: { x: 1.01, y: 0 }, b: { x: 10, y: 20 } }, view, view);
+  assert.equal(moved.ok, false);
+  assert.deepEqual(moved.moved, ['a']);
+  const centre = checkFidelity(saved, saved, view, { centreX: 51.01, centreY: 60, zoom: 2 });
+  assert.equal(centre.ok, false);
+  assert.match(centre.reasons.join(), /centre/);
+  const zoomed = checkFidelity(saved, saved, view, { centreX: 50, centreY: 60, zoom: 2.021 });
+  assert.equal(zoomed.ok, false);
+  assert.match(zoomed.reasons.join(), /zoom/);
+  assert.equal(checkFidelity(saved, saved, view, { centreX: 50, centreY: 60, zoom: 1.979 }).ok, false);
+});
+
+test('Q9 fidelity reports saved entities that are not drawn and fails when none is drawn', async () => {
+  const { checkFidelity } = await import('../deploy/workspace/graph-regression/measure.mjs');
+  const view = { centreX: 0, centreY: 0, zoom: 1 };
+  // After the first page only part of the arrangement is drawn, so absent entities are listed, not failed.
+  const partial = checkFidelity({ a: { x: 0, y: 0 }, b: { x: 5, y: 5 } }, { a: { x: 0, y: 0 }, c: { x: 9, y: 9 } }, view, view);
+  assert.equal(partial.ok, true);
+  assert.deepEqual(partial.missing, ['b']);
+  const none = checkFidelity({ a: { x: 0, y: 0 } }, {}, view, view);
+  assert.equal(none.ok, false);
+  assert.equal(checkFidelity({}, {}, view, view).ok, false);
+  assert.equal(checkFidelity({ a: { x: 0, y: 0 } }, { a: { x: 0, y: 0 } }, view, null).ok, false);
+});
