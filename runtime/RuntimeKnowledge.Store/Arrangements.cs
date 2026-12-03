@@ -482,7 +482,8 @@ internal sealed record OpenCursor(int V, Guid Id, int Version, int Page, string 
                 throw Invalid();
             return new OpenCursor(schema, arrangement, at, index, snapshot.GetString()!);
         }
-        catch (Exception error) when (error is FormatException or JsonException)
+        // A lone escaped surrogate (for example "\ud800") parses, but reading it as text throws InvalidOperationException.
+        catch (Exception error) when (error is FormatException or JsonException or InvalidOperationException)
         {
             throw Invalid();
         }

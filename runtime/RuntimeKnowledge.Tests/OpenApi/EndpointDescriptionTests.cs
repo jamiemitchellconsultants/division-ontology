@@ -49,6 +49,17 @@ public sealed class EndpointDescriptionTests
         { "get", "/api/assessments/{id}/markdown", "Download a saved assessment's Markdown", "Assessments", Read, "200 text/markdown", null, ["assessmentNotFound"] },
         { "put", "/api/assessments/{id}", "Edit a saved assessment", "Assessments", Manage, "200 AssessmentSaved", "AssessmentEditRequest",
             ["invalidAssessment", "approvalNotSupported", "assessmentNotFound", "versionConflict", "snapshotMismatch", "snapshotChanged", "impactUnavailable", "snapshotUnavailable", "writesPaused"] },
+        { "post", "/api/arrangements", "Save a new graph arrangement", "Arrangements", Read, "201 ArrangementSaved", "ArrangementDraft",
+            ["invalidArrangement", "arrangementNotAllowed", "arrangementNameTaken", "snapshotUnavailable", "writesPaused"] },
+        { "get", "/api/arrangements/{id}", "Read a saved graph arrangement", "Arrangements", Read, "200 ArrangementRecord", null, ["arrangementNotFound"] },
+        { "put", "/api/arrangements/{id}", "Save over a graph arrangement", "Arrangements", Read, "200 ArrangementSaved", "ArrangementChanges",
+            ["invalidArrangement", "arrangementNotFound", "arrangementNotAllowed", "versionConflict", "snapshotUnavailable", "writesPaused"] },
+        { "post", "/api/arrangements/{id}/rename", "Rename a graph arrangement", "Arrangements", Read, "200 ArrangementSaved", "RenameArrangementRequest",
+            ["invalidArrangement", "arrangementNotFound", "arrangementNotAllowed", "versionConflict", "arrangementNameTaken", "snapshotUnavailable", "writesPaused"] },
+        { "post", "/api/arrangements/{id}/delete", "Delete a graph arrangement", "Arrangements", Read, "204 none", "DeleteArrangementRequest",
+            ["arrangementNotFound", "arrangementNotAllowed", "versionConflict", "snapshotUnavailable", "writesPaused"] },
+        { "post", "/api/arrangements/{id}/open", "Open a graph arrangement one page at a time", "Arrangements", Read, "200 ArrangementOpenPage", "OpenArrangementRequest",
+            ["arrangementNotFound", "invalidCursor", "staleCursor", "snapshotUnavailable"] },
         { "post", "/api/contributions/annotations", "Create an annotation", "Contributions", Manage, "201 ContributionResult", "CreateAnnotation",
             ["invalidAnnotation", "endpointUnavailable", "snapshotUnavailable", "writesPaused"] },
         { "post", "/api/contributions/relationships", "Create a runtime relationship", "Contributions", Manage, "201 ContributionResult", "CreateRelationship",
@@ -72,7 +83,9 @@ public sealed class EndpointDescriptionTests
         Assert.Equal($"[\"{tag}\"]", op["tags"]!.ToJsonString());
         Assert.Equal(role, (string)op["x-workspace-role"]!);
         var (status, schema) = (success.Split(' ')[0], success.Split(' ')[1]);
-        if (schema.Contains('/'))
+        if (schema == "none")
+            Assert.Null(op["responses"]![status]!["content"]);   // no body, as 204 No Content
+        else if (schema.Contains('/'))
             Assert.Equal("string", (string)op["responses"]![status]!["content"]![schema]!["schema"]!["type"]!);   // a non-JSON media type
         else
             Assert.Equal($"#/components/schemas/{schema}", (string)op["responses"]![status]!["content"]!["application/json"]!["schema"]!["$ref"]!);
@@ -84,8 +97,35 @@ public sealed class EndpointDescriptionTests
             .Concat(op["requestBody"] is not null || op["parameters"] is not null ? ["400"] : [])
             .Distinct().Order(StringComparer.Ordinal);
         Assert.Equal(expected, op["responses"]!.AsObject().Select(r => r.Key));
+        // A refusal shares its status with any declared code of that status, so it is listed beside them; it is never declared.
+        var refusals = ProblemResponses.Refusals.Values.Select(refusal => refusal.Code).ToHashSet(StringComparer.Ordinal);
         Assert.Equal(codes.Order(StringComparer.Ordinal),
-            op["responses"]!.AsObject().SelectMany(r => r.Value!["x-workspace-codes"]?.AsArray().Select(n => (string)n!) ?? []).Order(StringComparer.Ordinal));
+            op["responses"]!.AsObject().SelectMany(r => r.Value!["x-workspace-codes"]?.AsArray().Select(n => (string)n!) ?? [])
+                .Where(code => !refusals.Contains(code)).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task EveryArrangementRouteIsTaggedArrangements()
+    {
+        await using var host = OpenApiHost.Start();
+        var paths = (await host.SpecAsync())["paths"]!;
+        foreach (var (path, method) in new[] { ("/api/arrangements", "post"), ("/api/arrangements/{id}", "get"),
+                     ("/api/arrangements/{id}", "put"), ("/api/arrangements/{id}/rename", "post"),
+                     ("/api/arrangements/{id}/delete", "post"), ("/api/arrangements/{id}/open", "post") })
+            Assert.Equal("[\"Arrangements\"]", paths[path]?[method]?["tags"]?.ToJsonString());
+        Assert.Equal(6, paths.AsObject().Where(p => p.Key.StartsWith("/api/arrangements", StringComparison.Ordinal))
+            .Sum(p => p.Value!.AsObject().Count));
+    }
+
+    [Fact]
+    public async Task A_declared_403_code_is_listed_beside_roleRequired()
+    {
+        await using var host = OpenApiHost.Start();
+        var forbidden = (await host.SpecAsync())["paths"]!["/api/arrangements/{id}"]!["put"]!["responses"]!["403"]!;
+        Assert.Equal("[\"arrangementNotAllowed\",\"roleRequired\"]", forbidden["x-workspace-codes"]!.ToJsonString());
+        Assert.Equal("#/components/schemas/WorkspaceProblem",
+            (string)forbidden["content"]!["application/problem+json"]!["schema"]!["$ref"]!);
+        Assert.Contains(ProblemResponses.Refusals[403].Title, (string)forbidden["description"]!);
     }
 
     [Fact]

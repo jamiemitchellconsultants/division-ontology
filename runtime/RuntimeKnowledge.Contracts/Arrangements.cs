@@ -27,3 +27,12 @@ public sealed record ArrangementSaved(Guid Id, int Version, long Position);
 public sealed record ArrangementOpenPage(string SnapshotId, ArrangementRecord? Arrangement,
     IReadOnlyList<TraversalEntity> Entities, IReadOnlyList<TraversalStep> Relationships,
     IReadOnlyList<PublishedKey> Unavailable, string? NextCursor);
+
+/// <summary>A new name for an arrangement, checked against the version the caller opened.</summary>
+public sealed record RenameArrangementRequest(int ExpectedVersion, string Name);
+
+/// <summary>A deletion, checked against the version the caller opened.</summary>
+public sealed record DeleteArrangementRequest(int ExpectedVersion);
+
+/// <summary>Opens an arrangement: no cursor for the first page, then the previous page's <c>NextCursor</c>.</summary>
+public sealed record OpenArrangementRequest(string? Cursor = null);

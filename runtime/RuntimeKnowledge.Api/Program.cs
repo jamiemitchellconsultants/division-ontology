@@ -73,6 +73,7 @@ public partial class ApiProgram
             endpoints.MapImpactRoutes();
             endpoints.MapAssessmentRoutes();
             endpoints.MapSuccessorRoute();
+            endpoints.MapArrangementRoutes();
             endpoints.MapOpenApi("/api/openapi/{documentName}.json").AllowAnonymous();
         });
     }

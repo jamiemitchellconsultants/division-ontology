@@ -49,8 +49,20 @@ internal static class OpenApiExamples
     public static readonly AssessmentDraftRequest AssessmentDraft = new(ExampleSnapshot, ExampleRecord());
     public static readonly AssessmentEditRequest AssessmentEdit = new(ExampleSnapshot, 1, ExampleRecord());
 
+    private static readonly ArrangementViewport ArrangementView = new(120, 40, 1.25);
+    private static readonly IReadOnlyList<HeldPosition> HeldPositions = [new(Order, 0, 0), new(Invoice, 240, 80)];
+    public static readonly ArrangementDraft ArrangementDraft =
+        new("Example order billing view", "personal", Order, "outgoing", ArrangementView, HeldPositions);
+    public static readonly ArrangementChanges ArrangementChanges =
+        new(1, Order, "both", ArrangementView with { Zoom = 0.8 }, [new(Order, 0, 0), new(Invoice, 300, 40)]);
+    public static readonly RenameArrangementRequest RenameArrangement = new(2, "Example billing view");
+    public static readonly DeleteArrangementRequest DeleteArrangement = new(3);
+    public static readonly OpenArrangementRequest OpenArrangement = new();
+    public static readonly OpenArrangementRequest OpenArrangementNextPage = new("opaque-continuation-cursor");
+
     public static IReadOnlyList<object> All { get; } =
         [CreateAnnotation, CreateRelationship, Search, Traversal, TraversalNextPage, ContributionCollection,
          ContributionRecordOpen, ContributionRecordResume, ImpactSearch, ImpactSearchNextPage, ImpactPaths, ImpactView,
-         AssessmentDraft, AssessmentEdit];
+         AssessmentDraft, AssessmentEdit, ArrangementDraft, ArrangementChanges, RenameArrangement, DeleteArrangement,
+         OpenArrangement, OpenArrangementNextPage];
 }

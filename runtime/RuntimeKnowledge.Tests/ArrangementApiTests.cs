@@ -1,0 +1,309 @@
+using System.Buffers.Text;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json.Nodes;
+using Npgsql;
+using RuntimeKnowledge.Contracts;
+using Xunit;
+
+namespace RuntimeKnowledge.Tests;
+
+/// <summary>The arrangement routes (Task 11): who may read and change an arrangement, and how refusals are reported.</summary>
+[Trait("Category", "Database")]
+public sealed class ArrangementApiTests
+{
+    private static readonly string[] Read = ["ReadKnowledgeGraph"];
+    private static readonly string[] Manage = ["ReadKnowledgeGraph", "ManageKnowledgeGraph"];
+    private const string Owner = "fixture-user";
+    private const string RelBase = "https://github.com/jamiemitchellconsultants/division-ontology#link-relations/";
+
+    private static Task<ApiFixture> OpenAsync() =>
+        ApiFixture.OpenAsync("Keycloak", scenario => scenario.ActivateTraversalAsync("arrangement"));
+
+    // The focus hub at (0, 0), then s0, s1, ... at x = index * 10.
+    private static IReadOnlyList<HeldPosition> Positions(Scenario scenario, int count) =>
+        Enumerable.Range(0, count).Select(index =>
+            new HeldPosition(index == 0 ? scenario.Hub : Scenario.TraversalKey($"s{index - 1}"), index * 10, 0)).ToArray();
+
+    private static ArrangementDraft Draft(Scenario scenario, string name = "Ordering view", int count = 3, double zoom = 1) =>
+        new(name, "personal", scenario.Hub, "outgoing", new ArrangementViewport(10, 20, zoom), Positions(scenario, count));
+
+    private static ArrangementChanges Changes(Scenario scenario, int expectedVersion) =>
+        new(expectedVersion, scenario.Hub, "both", new ArrangementViewport(-3, 4, 0.5), Positions(scenario, 4));
+
+    private static async Task<ArrangementSaved> CreateAsync(HttpClient client, ArrangementDraft draft)
+    {
+        using var response = await client.PostAsJsonAsync("/api/arrangements", draft, WorkspaceJson.Options);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<ArrangementSaved>(WorkspaceJson.Options))!;
+    }
+
+    private static async Task<ArrangementRecord> GetAsync(HttpClient client, Guid id)
+    {
+        using var response = await client.GetAsync($"/api/arrangements/{id:D}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<ArrangementRecord>(WorkspaceJson.Options))!;
+    }
+
+    private static Task<HttpResponseMessage> PutAsync(HttpClient client, Guid id, ArrangementChanges changes) =>
+        client.PutAsJsonAsync($"/api/arrangements/{id:D}", changes, WorkspaceJson.Options);
+
+    private static Task<HttpResponseMessage> RenameAsync(HttpClient client, Guid id, int expectedVersion, string name) =>
+        client.PostAsJsonAsync($"/api/arrangements/{id:D}/rename", new RenameArrangementRequest(expectedVersion, name),
+            WorkspaceJson.Options);
+
+    private static Task<HttpResponseMessage> DeleteAsync(HttpClient client, Guid id, int expectedVersion) =>
+        client.PostAsJsonAsync($"/api/arrangements/{id:D}/delete", new DeleteArrangementRequest(expectedVersion),
+            WorkspaceJson.Options);
+
+    private static Task<HttpResponseMessage> OpenPageAsync(HttpClient client, Guid id, string? cursor) =>
+        client.PostAsJsonAsync($"/api/arrangements/{id:D}/open", new OpenArrangementRequest(cursor), WorkspaceJson.Options);
+
+    private static async Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string code)
+    {
+        using (response)
+        {
+            var text = await response.Content.ReadAsStringAsync();
+            Assert.True(status == response.StatusCode, $"Expected {(int)status} {code}, got {(int)response.StatusCode}: {text}");
+            Assert.Equal("application/problem+json", response.Content.Headers.ContentType!.MediaType);
+            Assert.Equal(code, (string)JsonNode.Parse(text)!["code"]!);
+        }
+    }
+
+    private static async Task<long> CountAsync(ApiFixture api, string sql)
+    {
+        await using var connection = await api.Scenario.Db.OpenAsync(CancellationToken.None);
+        await using var command = new NpgsqlCommand(sql, connection);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private static Task<long> RowCountAsync(ApiFixture api) =>
+        CountAsync(api, "SELECT count(*) FROM workspace_projection.arrangements");
+
+    private static Task<long> EventCountAsync(ApiFixture api) =>
+        CountAsync(api, "SELECT count(*) FROM workspace_journal.events WHERE event_type LIKE 'arrangement%'");
+
+    private static string Links(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("Link", out var values) ? string.Join(",", values) : "";
+
+    [Fact]
+    public async Task A_reader_creates_and_reads_their_own_arrangement()                                   // B8
+    {
+        await using var api = await OpenAsync();
+        var reader = api.ClientWithToken(Read);
+
+        using var created = await reader.PostAsJsonAsync("/api/arrangements", Draft(api.Scenario, "  Ordering view "),
+            WorkspaceJson.Options);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var saved = (await created.Content.ReadFromJsonAsync<ArrangementSaved>(WorkspaceJson.Options))!;
+        Assert.Equal(1, saved.Version);
+        Assert.Equal($"/api/arrangements/{saved.Id:D}", created.Headers.Location!.OriginalString);
+        Assert.Contains($"</api/arrangements/{saved.Id:D}>; rel=\"{RelBase}arrangement\"", Links(created));
+
+        using var response = await reader.GetAsync($"/api/arrangements/{saved.Id:D}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains($"</api/arrangements/{saved.Id:D}>; rel=\"{RelBase}arrangement\"", Links(response));
+        var record = (await response.Content.ReadFromJsonAsync<ArrangementRecord>(WorkspaceJson.Options))!;
+        Assert.Equal((saved.Id, 1, "Ordering view", "personal"), (record.Id, record.Version, record.Name, record.Scope));
+        Assert.Equal(new Actor("https://issuer.test", Owner), record.Owner);
+        Assert.Equal(new ArrangementViewport(10, 20, 1), record.Viewport);
+        Assert.Equal(Positions(api.Scenario, 3), record.Positions);
+        Assert.True(record.CanChange);
+
+        using var changed = await PutAsync(reader, saved.Id, Changes(api.Scenario, 1));
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        Assert.Equal(2, (await changed.Content.ReadFromJsonAsync<ArrangementSaved>(WorkspaceJson.Options))!.Version);
+        using var renamed = await RenameAsync(reader, saved.Id, 2, "Billing view");
+        Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        Assert.Equal(3, (await renamed.Content.ReadFromJsonAsync<ArrangementSaved>(WorkspaceJson.Options))!.Version);
+        var after = await GetAsync(reader, saved.Id);
+        Assert.Equal(("Billing view", 3, "both", 4), (after.Name, after.Version, after.Direction, after.Positions.Count));
+
+        using var deleted = await DeleteAsync(reader, saved.Id, 3);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.Empty(await deleted.Content.ReadAsByteArrayAsync());
+        await AssertProblemAsync(await reader.GetAsync($"/api/arrangements/{saved.Id:D}"), HttpStatusCode.NotFound, "arrangementNotFound");
+    }
+
+    [Fact]
+    public async Task A_second_reader_reads_it_read_only_and_every_change_is_refused()                    // Review focus 2
+    {
+        await using var api = await OpenAsync();
+        var owner = api.ClientWithToken(Read);
+        var second = api.ClientWithToken(Read, subject: "second-reader");
+        var saved = await CreateAsync(owner, Draft(api.Scenario));
+
+        var record = await GetAsync(second, saved.Id);
+        Assert.Equal(saved.Id, record.Id);
+        Assert.Equal(new Actor("https://issuer.test", Owner), record.Owner);
+        Assert.False(record.CanChange);
+
+        await AssertProblemAsync(await PutAsync(second, saved.Id, Changes(api.Scenario, 1)), HttpStatusCode.Forbidden, "arrangementNotAllowed");
+        await AssertProblemAsync(await RenameAsync(second, saved.Id, 1, "Taken over"), HttpStatusCode.Forbidden, "arrangementNotAllowed");
+        await AssertProblemAsync(await DeleteAsync(second, saved.Id, 1), HttpStatusCode.Forbidden, "arrangementNotAllowed");
+
+        var unchanged = await GetAsync(owner, saved.Id);
+        Assert.Equal((1, "Ordering view", "outgoing"), (unchanged.Version, unchanged.Name, unchanged.Direction));
+        Assert.Equal(1L, await EventCountAsync(api));
+    }
+
+    [Fact]
+    public async Task A_manager_is_also_refused_on_someone_elses_personal_arrangement()
+    {
+        await using var api = await OpenAsync();
+        var owner = api.ClientWithToken(Read);
+        var manager = api.ClientWithToken(Manage, subject: "manager");
+        var saved = await CreateAsync(owner, Draft(api.Scenario));
+
+        Assert.False((await GetAsync(manager, saved.Id)).CanChange);
+        await AssertProblemAsync(await PutAsync(manager, saved.Id, Changes(api.Scenario, 1)), HttpStatusCode.Forbidden, "arrangementNotAllowed");
+        await AssertProblemAsync(await RenameAsync(manager, saved.Id, 1, "Taken over"), HttpStatusCode.Forbidden, "arrangementNotAllowed");
+        await AssertProblemAsync(await DeleteAsync(manager, saved.Id, 1), HttpStatusCode.Forbidden, "arrangementNotAllowed");
+        Assert.Equal(1L, await EventCountAsync(api));
+    }
+
+    [Fact]
+    public async Task A_shared_arrangement_needs_the_manage_role()
+    {
+        await using var api = await OpenAsync();
+        var shared = Draft(api.Scenario) with { Scope = "shared" };
+        await AssertProblemAsync(await api.ClientWithToken(Read).PostAsJsonAsync("/api/arrangements", shared, WorkspaceJson.Options),
+            HttpStatusCode.Forbidden, "arrangementNotAllowed");
+        Assert.Equal(0L, await RowCountAsync(api));
+
+        var saved = await CreateAsync(api.ClientWithToken(Manage, subject: "manager"), shared);
+        Assert.True((await GetAsync(api.ClientWithToken(Manage, subject: "another-manager"), saved.Id)).CanChange);
+        Assert.False((await GetAsync(api.ClientWithToken(Read, subject: "second-reader"), saved.Id)).CanChange);
+    }
+
+    [Fact]
+    public async Task No_role_is_refused_and_writes_nothing()
+    {
+        await using var api = await OpenAsync();
+        var nobody = api.ClientWithToken([]);
+        await AssertProblemAsync(await nobody.PostAsJsonAsync("/api/arrangements", Draft(api.Scenario), WorkspaceJson.Options),
+            HttpStatusCode.Forbidden, "roleRequired");
+        Assert.Equal(0L, await RowCountAsync(api));
+        Assert.Equal(0L, await EventCountAsync(api));
+
+        var saved = await CreateAsync(api.ClientWithToken(Read), Draft(api.Scenario));
+        await AssertProblemAsync(await nobody.GetAsync($"/api/arrangements/{saved.Id:D}"), HttpStatusCode.Forbidden, "roleRequired");
+        await AssertProblemAsync(await PutAsync(nobody, saved.Id, Changes(api.Scenario, 1)), HttpStatusCode.Forbidden, "roleRequired");
+        await AssertProblemAsync(await RenameAsync(nobody, saved.Id, 1, "Other"), HttpStatusCode.Forbidden, "roleRequired");
+        await AssertProblemAsync(await DeleteAsync(nobody, saved.Id, 1), HttpStatusCode.Forbidden, "roleRequired");
+        await AssertProblemAsync(await OpenPageAsync(nobody, saved.Id, null), HttpStatusCode.Forbidden, "roleRequired");
+        Assert.Equal(1L, await RowCountAsync(api));
+        Assert.Equal(1L, await EventCountAsync(api));
+    }
+
+    [Fact]
+    public async Task An_unknown_id_is_not_found()
+    {
+        await using var api = await OpenAsync();
+        var reader = api.ClientWithToken(Read);
+        var unknown = Guid.NewGuid();
+        await AssertProblemAsync(await reader.GetAsync($"/api/arrangements/{unknown:D}"), HttpStatusCode.NotFound, "arrangementNotFound");
+        await AssertProblemAsync(await PutAsync(reader, unknown, Changes(api.Scenario, 1)), HttpStatusCode.NotFound, "arrangementNotFound");
+        await AssertProblemAsync(await RenameAsync(reader, unknown, 1, "Other"), HttpStatusCode.NotFound, "arrangementNotFound");
+        await AssertProblemAsync(await DeleteAsync(reader, unknown, 1), HttpStatusCode.NotFound, "arrangementNotFound");
+        await AssertProblemAsync(await OpenPageAsync(reader, unknown, null), HttpStatusCode.NotFound, "arrangementNotFound");
+    }
+
+    [Fact]
+    public async Task A_stale_version_is_a_conflict_and_changes_nothing()                                 // Review focus 1
+    {
+        await using var api = await OpenAsync();
+        var reader = api.ClientWithToken(Read);
+        var saved = await CreateAsync(reader, Draft(api.Scenario));
+        using (var first = await PutAsync(reader, saved.Id, Changes(api.Scenario, 1)))
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        await AssertProblemAsync(await PutAsync(reader, saved.Id, Changes(api.Scenario, 1) with { Direction = "incoming" }),
+            HttpStatusCode.Conflict, "versionConflict");
+        await AssertProblemAsync(await RenameAsync(reader, saved.Id, 1, "Other"), HttpStatusCode.Conflict, "versionConflict");
+        await AssertProblemAsync(await DeleteAsync(reader, saved.Id, 1), HttpStatusCode.Conflict, "versionConflict");
+
+        var record = await GetAsync(reader, saved.Id);
+        Assert.Equal((2, "Ordering view", "both"), (record.Version, record.Name, record.Direction));
+        Assert.Equal(2L, await EventCountAsync(api));
+    }
+
+    [Fact]
+    public async Task A_duplicate_name_is_taken()                                                         // B16
+    {
+        await using var api = await OpenAsync();
+        var reader = api.ClientWithToken(Read);
+        await CreateAsync(reader, Draft(api.Scenario));
+        await AssertProblemAsync(await reader.PostAsJsonAsync("/api/arrangements", Draft(api.Scenario, "ORDERING view"),
+            WorkspaceJson.Options), HttpStatusCode.Conflict, "arrangementNameTaken");
+
+        var other = await CreateAsync(reader, Draft(api.Scenario, "Billing view"));
+        await AssertProblemAsync(await RenameAsync(reader, other.Id, 1, " ordering VIEW "), HttpStatusCode.Conflict, "arrangementNameTaken");
+        Assert.Equal(2L, await RowCountAsync(api));
+
+        // Another reader's personal names are their own.
+        await CreateAsync(api.ClientWithToken(Read, subject: "second-reader"), Draft(api.Scenario));
+    }
+
+    [Fact]
+    public async Task An_invalid_draft_is_refused()
+    {
+        await using var api = await OpenAsync();
+        await AssertProblemAsync(await api.ClientWithToken(Read).PostAsJsonAsync("/api/arrangements", Draft(api.Scenario, zoom: 0),
+            WorkspaceJson.Options), (HttpStatusCode)422, "invalidArrangement");
+        Assert.Equal(0L, await RowCountAsync(api));
+    }
+
+    [Fact]
+    public async Task Opening_pages_through_the_arrangement_and_links_the_next_page()                     // B14
+    {
+        await using var api = await OpenAsync();
+        var owner = api.ClientWithToken(Read);
+        var saved = await CreateAsync(owner, Draft(api.Scenario, count: 250));
+        var second = api.ClientWithToken(Read, subject: "second-reader");
+
+        using var first = await OpenPageAsync(second, saved.Id, null);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var page = (await first.Content.ReadFromJsonAsync<ArrangementOpenPage>(WorkspaceJson.Options))!;
+        Assert.Equal(200, page.Entities.Count);
+        Assert.Equal(api.Scenario.Hub, page.Entities[0].Key);
+        Assert.Equal(saved.Id, page.Arrangement!.Id);
+        Assert.False(page.Arrangement.CanChange);
+        Assert.NotNull(page.NextCursor);
+        Assert.Contains($"</api/arrangements/{saved.Id:D}>; rel=\"{RelBase}arrangement\"", Links(first));
+        Assert.Contains($"</api/arrangements/{saved.Id:D}/open>; rel=\"next\"", Links(first));
+
+        using var next = await OpenPageAsync(second, saved.Id, page.NextCursor);
+        Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+        var last = (await next.Content.ReadFromJsonAsync<ArrangementOpenPage>(WorkspaceJson.Options))!;
+        Assert.Equal(50, last.Entities.Count);
+        Assert.Null(last.Arrangement);
+        Assert.Null(last.NextCursor);
+        Assert.DoesNotContain("rel=\"next\"", Links(next));
+
+        // A save makes an outstanding cursor stale.
+        using (var changed = await PutAsync(owner, saved.Id, Changes(api.Scenario, 1)))
+            Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        await AssertProblemAsync(await OpenPageAsync(second, saved.Id, page.NextCursor), HttpStatusCode.Conflict, "staleCursor");
+    }
+
+    public static TheoryData<string> CraftedCursors => new()
+    {
+        "x",
+        Base64Url.EncodeToString(Encoding.UTF8.GetBytes("""{"v":1,"id":"ID","version":1,"page":1,"snapshot":"\ud800"}""")),
+        Base64Url.EncodeToString(Encoding.UTF8.GetBytes("""{"v":1,"id":"\ud800","version":1,"page":1,"snapshot":"s"}""")),
+    };
+
+    [Theory, MemberData(nameof(CraftedCursors))]
+    public async Task A_crafted_cursor_is_invalid_not_a_server_error(string cursor)                       // Task 10 review
+    {
+        await using var api = await OpenAsync();
+        var reader = api.ClientWithToken(Read);
+        var saved = await CreateAsync(reader, Draft(api.Scenario));
+        var text = Encoding.UTF8.GetString(Base64Url.IsValid(cursor) ? Base64Url.DecodeFromChars(cursor) : []);
+        if (text.Contains("\"ID\"", StringComparison.Ordinal))
+            cursor = Base64Url.EncodeToString(Encoding.UTF8.GetBytes(text.Replace("\"ID\"", $"\"{saved.Id:D}\"", StringComparison.Ordinal)));
+        await AssertProblemAsync(await OpenPageAsync(reader, saved.Id, cursor), (HttpStatusCode)422, "invalidCursor");
+    }
+}

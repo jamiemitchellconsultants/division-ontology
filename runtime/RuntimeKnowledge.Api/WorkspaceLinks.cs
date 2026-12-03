@@ -91,6 +91,13 @@ internal static class WorkspaceLinks
         $"</api/assessments/{id:D}/markdown>; rel=\"{Rel("assessmentMarkdown")}\""
     ];
 
+    public static IReadOnlyList<string> Arrangement(Guid id) =>
+        [$"</api/arrangements/{id:D}>; rel=\"{Rel("arrangement")}\""];
+
+    /// <summary>The next page of an opened arrangement. The cursor travels in the POST body, as for traverse.</summary>
+    public static IReadOnlyList<string> ArrangementOpenNext(Guid id, string? nextCursor) =>
+        nextCursor is null ? [] : [$"</api/arrangements/{id:D}/open>; rel=\"next\""];
+
     public static IReadOnlyList<string> NextPage(string path, string? nextCursor, int? limit = null, Guid? contributionId = null)
     {
         if (nextCursor is null) return [];

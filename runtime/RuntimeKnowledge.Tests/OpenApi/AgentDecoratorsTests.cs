@@ -33,6 +33,12 @@ public sealed class AgentDecoratorsTests
         { "get", "/api/assessments/{id}/revisions/{version}", "getAssessmentRevision", "workspace_get_assessment_revision", "none", true, true, "parameters", "AssessmentRevision" },
         { "get", "/api/assessments/{id}/markdown", "getAssessmentMarkdown", "workspace_get_assessment_markdown", "none", true, true, "parameters", "none" },
         { "put", "/api/assessments/{id}", "editAssessment", "workspace_edit_assessment", "updates-assessment", false, false, "AssessmentEditRequest", "AssessmentSaved" },
+        { "post", "/api/arrangements", "createArrangement", "workspace_create_arrangement", "creates-arrangement", false, false, "ArrangementDraft", "ArrangementSaved" },
+        { "get", "/api/arrangements/{id}", "getArrangement", "workspace_get_arrangement", "none", true, true, "parameters", "ArrangementRecord" },
+        { "put", "/api/arrangements/{id}", "saveArrangement", "workspace_save_arrangement", "updates-arrangement", false, false, "ArrangementChanges", "ArrangementSaved" },
+        { "post", "/api/arrangements/{id}/rename", "renameArrangement", "workspace_rename_arrangement", "updates-arrangement", false, false, "RenameArrangementRequest", "ArrangementSaved" },
+        { "post", "/api/arrangements/{id}/delete", "deleteArrangement", "workspace_delete_arrangement", "deletes-arrangement", false, false, "DeleteArrangementRequest", "none" },
+        { "post", "/api/arrangements/{id}/open", "openArrangement", "workspace_open_arrangement", "none", true, true, "OpenArrangementRequest", "ArrangementOpenPage" },
         { "post", "/api/contributions/annotations", "createAnnotation", "workspace_create_annotation", "creates-contribution", false, false, "CreateAnnotation", "ContributionResult" },
         { "post", "/api/contributions/relationships", "createRelationship", "workspace_create_relationship", "creates-contribution", false, false, "CreateRelationship", "ContributionResult" },
         { "put", "/api/contributions/{id}", "editContribution", "workspace_edit_contribution", "updates-contribution", false, false, "EditContributionRequest", "ContributionResult" },
@@ -82,7 +88,7 @@ public sealed class AgentDecoratorsTests
         Assert.Equal("/api/docs", (string)discovery["docs"]!);
         Assert.Equal("/health", (string)discovery["health"]!["path"]!);
         var tags = spec["tags"]!.AsArray().ToDictionary(t => (string)t!["name"]!, t => (string)t!["description"]!);
-        Assert.Equal(["Assessments", "Contributions", "Health", "Impact", "Reading"], tags.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(["Arrangements", "Assessments", "Contributions", "Health", "Impact", "Reading"], tags.Keys.Order(StringComparer.Ordinal));
         Assert.All(tags.Values, description => Assert.False(string.IsNullOrWhiteSpace(description)));
     }
 
@@ -224,6 +230,26 @@ public sealed class AgentDecoratorsTests
     }
 
     [Fact]
+    public async Task ArrangementsLinkToTheirLifecycleAndOpenPagesLinkTheNextPage()
+    {
+        var id = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        Assert.Equal([$"</api/arrangements/{id:D}>; rel=\"{RelBase}arrangement\""], WorkspaceLinks.Arrangement(id));
+        Assert.Equal([$"</api/arrangements/{id:D}/open>; rel=\"next\""], WorkspaceLinks.ArrangementOpenNext(id, "c"));
+        Assert.Equal([], WorkspaceLinks.ArrangementOpenNext(id, null));
+        var spec = await Spec();
+        Assert.Equal("getArrangement", (string)spec["x-agent-discovery"]!["linkRelations"]![RelBase + "arrangement"]!);
+        Assert.Contains("openArrangement", (string)spec["x-agent-discovery"]!["linkRelations"]!["next"]!);
+        var created = spec["paths"]!["/api/arrangements"]!["post"]!["responses"]!["201"]!["links"]!.AsObject();
+        Assert.Equal("$response.body#/id", (string)created["getArrangement"]!["parameters"]!["id"]!);
+        var open = spec["paths"]!["/api/arrangements/{id}/open"]!["post"]!["responses"]!["200"]!["links"]!.AsObject();
+        Assert.Equal("openArrangement", (string)open["next"]!["operationId"]!);
+        Assert.Equal("$request.path.id", (string)open["next"]!["parameters"]!["id"]!);
+        var deleted = spec["paths"]!["/api/arrangements/{id}/delete"]!["post"]!["responses"]!["204"]!;
+        Assert.Null(deleted["content"]);
+        Assert.NotEmpty(deleted["links"]!.AsObject());
+    }
+
+    [Fact]
     public async Task HealthIsInternalInTheAgentMetadata()
     {
         var spec = await Spec();
@@ -244,7 +270,8 @@ public sealed class AgentDecoratorsTests
         var headers = WorkspaceLinks.Health.Concat(WorkspaceLinks.Session).Concat(WorkspaceLinks.Inventory)
             .Concat(WorkspaceLinks.EntityDetail).Concat(WorkspaceLinks.RelationshipDetail).Concat(WorkspaceLinks.Search)
             .Concat(WorkspaceLinks.Traverse).Concat(WorkspaceLinks.NextPage("/api/history", "c", 5, id))
-            .Concat(WorkspaceLinks.Contribution(id, codifiable: true)).Concat(WorkspaceLinks.ContributionHistory(id));
+            .Concat(WorkspaceLinks.Contribution(id, codifiable: true)).Concat(WorkspaceLinks.ContributionHistory(id))
+            .Concat(WorkspaceLinks.Arrangement(id)).Concat(WorkspaceLinks.ArrangementOpenNext(id, "c"));
         var rels = headers.Select(h => h.Split("rel=\"")[1].TrimEnd('"')).Distinct().ToArray();
         var registered = new HashSet<string> { "next", "service-desc", "service-doc" };
         Assert.All(rels, rel => Assert.True(registered.Contains(rel) ||

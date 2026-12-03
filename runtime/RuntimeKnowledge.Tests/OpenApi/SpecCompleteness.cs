@@ -64,7 +64,9 @@ internal static partial class SpecCompleteness
         if (accepts?.RequestType is not null && operation["requestBody"]?["content"]?["application/json"]?["schema"] is null)
             yield return "no request schema";
 
-        if (!responses.Any(r => r.Key.StartsWith('2') && r.Value?["content"]?.AsObject().Any(c => c.Value?["schema"] is not null) == true))
+        // 204 No Content is described by having no content at all; every other success needs a schema.
+        if (!responses.Any(r => r.Key == "204" ? r.Value?["content"] is null
+                : r.Key.StartsWith('2') && r.Value?["content"]?.AsObject().Any(c => c.Value?["schema"] is not null) == true))
             yield return "no success response schema";
 
         if (WorkspaceOpenApi.RoleFor(endpoint.Metadata.ToList()) is not null)
