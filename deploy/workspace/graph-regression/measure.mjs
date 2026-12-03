@@ -46,12 +46,19 @@ export function checkStability(first, now) {
 export const heldToleranceUnits = 1;
 export const dragBoundMs = 200;
 
+// B6 promises held positions only to entities that load again, so a held node that is absent is reported as
+// missing and does not fail the check. Only a held node that is present somewhere else fails it.
 export function checkHeld(before, after) {
-  const moved = Object.entries(before).filter(([id, spot]) => {
+  const moved = [], missing = [];
+  for (const [id, spot] of Object.entries(before)) {
     const current = after[id];
-    return !current || Math.hypot(current.x - spot.x, current.y - spot.y) > heldToleranceUnits;
-  }).map(([id]) => id);
-  return { ok: moved.length === 0, moved, reasons: moved.length ? [moved.length + ' held node(s) moved by more than ' + heldToleranceUnits + ' unit'] : [] };
+    if (!current) missing.push(id);
+    else if (Math.hypot(current.x - spot.x, current.y - spot.y) > heldToleranceUnits) moved.push(id);
+  }
+  const none = Object.keys(before).length === 0;
+  const reasons = [...(none ? ['No held nodes were recorded before the step'] : []),
+    ...(moved.length ? [moved.length + ' held node(s) moved by more than ' + heldToleranceUnits + ' unit'] : [])];
+  return { ok: reasons.length === 0, moved, missing, reasons };
 }
 
 export function checkDragGap(ms) {

@@ -47,7 +47,26 @@ test('held nodes may not move by more than one unit', async () => {
   assert.equal(checkHeld({ a: { x: 0, y: 0 } }, { a: { x: 1, y: 0 } }).ok, true);
   assert.equal(checkHeld({ a: { x: 0, y: 0 } }, { a: { x: 0.99, y: 0 } }).ok, true);
   assert.deepEqual(checkHeld({ a: { x: 0, y: 0 } }, { a: { x: 1.01, y: 0 } }).moved, ['a']);
-  assert.deepEqual(checkHeld({ a: { x: 0, y: 0 } }, {}).moved, ['a']);
+  assert.equal(checkHeld({ a: { x: 0, y: 0 } }, { a: { x: 1.01, y: 0 } }).ok, false);
+});
+
+test('a held node that does not load again is reported as missing, not moved (B6)', async () => {
+  const { checkHeld } = await import('../deploy/workspace/graph-regression/measure.mjs');
+  const missing = checkHeld({ a: { x: 0, y: 0 }, b: { x: 5, y: 5 } }, { a: { x: 0, y: 0 } });
+  assert.equal(missing.ok, true);
+  assert.deepEqual(missing.moved, []);
+  assert.deepEqual(missing.missing, ['b']);
+  const both = checkHeld({ a: { x: 0, y: 0 }, b: { x: 5, y: 5 } }, { a: { x: 9, y: 0 } });
+  assert.equal(both.ok, false);
+  assert.deepEqual(both.moved, ['a']);
+  assert.deepEqual(both.missing, ['b']);
+});
+
+test('a held check with nothing held before fails', async () => {
+  const { checkHeld } = await import('../deploy/workspace/graph-regression/measure.mjs');
+  const empty = checkHeld({}, { a: { x: 0, y: 0 } });
+  assert.equal(empty.ok, false);
+  assert.ok(empty.reasons.length > 0);
 });
 
 test('drag gaps pass at 200 ms and fail above', async () => {

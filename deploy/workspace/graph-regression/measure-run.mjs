@@ -256,10 +256,14 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
   const dragGap = checkDragGap(Math.max(earlyGap, lateGap));
   const heldChecks = [];
   const settle = quiet;
-  const record = async step => {
+  const record = async (step, { requirePresent = false } = {}) => {
     const after = pick(await withDiagram(page, 'modelPositions'));
     const check = checkHeld(held, after);
-    heldChecks.push({ step, ok: check.ok, moved: check.moved });
+    const present = Object.keys(held).length - check.missing.length;
+    // At least one held node has to load again here, or the step proves nothing about held positions.
+    const ok = check.ok && (!requirePresent || present > 0);
+    heldChecks.push({ step, ok, moved: check.moved, missing: check.missing, present,
+      reasons: [...check.reasons, ...(ok || !check.ok ? [] : ['no held node loaded again'])] });
     return check;
   };
   const direction = page.getByLabel('Direction', { exact: true });
@@ -274,22 +278,32 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
   await record('direction changed');
   await direction.selectOption('outgoing');
   await settle();
-  await record('direction restored');
-  await page.reload();
-  await page.locator('[data-graph-diagram]').waitFor();
+  await record('direction restored', { requirePresent: true });
+  // B6 ends held positions when the reader leaves the page, so there is no browser reload here. The restart that
+  // Back causes after a direction change ("Back reloaded the view") starts a new exploration instead.
+  await page.locator('[data-graph-follow]').first().click();
   await settle();
-  await record('reload');
+  await record('follow before the restart');
+  await direction.selectOption('incoming');
+  await settle();
+  await record('direction changed after following');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByText('The view was reloaded.', { exact: true }).waitFor();
+  await settle();
+  await record('back reloaded the view');
   report.samples.held = { dragged: heldIds, redragged: lateDrag, expandingAtFirstDrag, reachedCap, loadedAtCap, cap, longestDragGapMs: dragGap.maximum, dragBoundMs, steps: heldChecks };
   const heldProblems = [...(heldIds.length === 3 ? [] : ['Only ' + heldIds.length + ' nodes could be dragged']),
     ...(expandingAtFirstDrag ? [] : ['Expansion had already stopped before the first drag']),
     ...(reachedCap && lateDrag.length === heldIds.length ? [] : ['The loaded graph did not reach the cap (' + loadedAtCap + ' of ' + cap + ' nodes) or the nodes could not be dragged again at the cap']),
-    ...dragGap.reasons, ...heldChecks.filter(item => !item.ok).map(item => 'After ' + item.step + ', moved: ' + item.moved.join(', '))];
+    ...dragGap.reasons, ...heldChecks.filter(item => !item.ok).map(item => 'After ' + item.step + ': ' + item.reasons.join(', ') +
+      (item.moved.length ? ' (moved: ' + item.moved.join(', ') + ')' : ''))];
   if (heldProblems.length) {
     result('FAIL', 'measure held positions', 'three dragged nodes held within 1 unit and drag gaps within ' + dragBoundMs + ' ms', heldProblems.join('; '));
     errors.push(new Error(heldProblems[0]));
   } else {
     pass('measure held positions', 'three dragged nodes held within 1 unit and drag gaps within ' + dragBoundMs + ' ms',
-      heldChecks.length + ' steps held, longest drag gap ' + Math.round(dragGap.maximum) + ' ms');
+      heldChecks.length + ' steps held (' + heldChecks.map(item => item.step + ' ' + item.present + '/' + heldIds.length + ' present').join('; ') +
+      '), longest drag gap ' + Math.round(dragGap.maximum) + ' ms');
   }
   await evidence('expansion-report.json', report);
 }
