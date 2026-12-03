@@ -150,11 +150,12 @@ async function headlessRenderer(options = {}) {
   const cy = cytoscape({ headless: true });
   const frames = [];
   const reports = [];
-  const renderer = createRenderer(cy, { candidates: (...report) => reports.push(report) }, {
+  const { callbacks = {}, ...rendererOptions } = options;
+  const renderer = createRenderer(cy, { candidates: (...report) => reports.push(report), ...callbacks }, {
     requestFrame: callback => { frames.push(callback); return frames.length; },
     cancelFrame: handle => { frames[handle - 1] = null; },
     extent: () => ({ x1: -10000, y1: -10000, w: 20000, h: 20000 }),
-    ...options
+    ...rendererOptions
   });
   const flush = () => { while (frames.some(Boolean)) frames.splice(0).forEach(callback => callback?.()); };
   return { cy, renderer, frames, reports, flush };
@@ -487,4 +488,81 @@ test('a fly always ends with one report after the view settles, even when nothin
     renderer.dispose();
     cy.destroy();
   }
+});
+
+test('a held node arrives at its held spot and placement goes around it', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']], { held: { b: { x: 900, y: 40 } } }));
+    flush();
+    assert.deepEqual(cy.getElementById('b').position(), { x: 900, y: 40 });
+    const { cellKey } = await import(new URL('graph-diagram.mjs', web));
+    assert.notEqual(cellKey(cy.getElementById('c').position()), cellKey({ x: 900, y: 40 }));
+    renderer.render(modelOf(2, 1, ['a', 'b'], [['a', 'b']], { held: { b: { x: 900, y: 40 } } }));
+    flush();
+    assert.deepEqual(cy.getElementById('b').position(), { x: 900, y: 40 });
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('holdNode frees the old cell only when no other node is in it, and takes the new one', async () => {
+  const { holdNode, cellKey } = await import(new URL('graph-diagram.mjs', web));
+  const state = { positions: {}, occupancy: new Set() };
+  holdNode(state, 'b', 10, 10);
+  holdNode(state, 'd', 20, 20);
+  assert.equal(state.occupancy.size, 1);
+  holdNode(state, 'b', 0, 300);
+  assert.ok(state.occupancy.has(cellKey({ x: 10, y: 10 })));
+  assert.ok(state.occupancy.has(cellKey({ x: 0, y: 300 })));
+  assert.deepEqual(state.positions.b, { x: 0, y: 300 });
+  holdNode(state, 'd', 500, 500);
+  assert.equal(state.occupancy.has(cellKey({ x: 10, y: 10 })), false);
+});
+
+test('a held delta moves an already drawn node and nothing else, without reporting a move', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']]));
+    flush();
+    const before = { a: cy.getElementById('a').position(), c: cy.getElementById('c').position() };
+    renderer.render(modelOf(1, 2, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']], { held: { b: { x: -700, y: 55 } } }));
+    flush();
+    assert.deepEqual(cy.getElementById('b').position(), { x: -700, y: 55 });
+    assert.deepEqual(cy.getElementById('a').position(), before.a);
+    assert.deepEqual(cy.getElementById('c').position(), before.c);
+    assert.deepEqual(renderer.positions.b, { x: -700, y: 55 });
+    assert.deepEqual(moves, []);
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('dragfree reports each node that moved as { id, x, y }', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    cy.getElementById('b').position({ x: 321, y: 123 });
+    cy.getElementById('b').emit('dragfree');
+    assert.deepEqual(moves, [[{ id: 'b', x: 321, y: 123 }]]);
+    assert.deepEqual(renderer.positions.b, { x: 321, y: 123 });
+    cy.getElementById('b').emit('dragfree');
+    assert.equal(moves.length, 1);
+    renderer.hold('a', 5, 6);
+    assert.deepEqual(moves[1], [{ id: 'a', x: 5, y: 6 }]);
+    assert.deepEqual(cy.getElementById('a').position(), { x: 5, y: 6 });
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('metrics record the longest drag gap separately from input', async () => {
+  const { createGraphMetrics } = await import(new URL('graph-diagram.mjs', web));
+  const frames = [];
+  let now = 0;
+  const m = createGraphMetrics(() => now, callback => frames.push(callback));
+  m.open(0);
+  m.drag(100);
+  now = 220;
+  frames.splice(0).forEach(fn => fn());
+  const view = m.snapshot();
+  assert.equal(view.longestDragGapMs, 120);
+  assert.equal(view.longestInputGapMs, 0);
 });

@@ -23,7 +23,21 @@ export function diagramFor(host) {
   return diagrams.get(host) ?? null;
 }
 
-const cellKey = ({ x, y }) => `${Math.floor(x / cellSize)},${Math.floor(y / cellSize)}`;
+export const cellKey = ({ x, y }) => `${Math.floor(x / cellSize)},${Math.floor(y / cellSize)}`;
+
+// Puts a node where the reader chose. The old cell is freed only when no other drawn node still sits in it.
+export function holdNode(state, id, x, y) {
+  const { positions, occupancy } = state;
+  const old = positions[id];
+  positions[id] = { x, y };
+  if (old) {
+    const oldKey = cellKey(old);
+    const shared = Object.entries(positions).some(([other, spot]) => other !== id && cellKey(spot) === oldKey);
+    if (!shared) occupancy.delete(oldKey);
+  }
+  occupancy.add(cellKey({ x, y }));
+  return state;
+}
 
 export function placeBeside(newNodes, edges, positions, occupancy, parents = {}, limit = Infinity) {
   const placed = { ...positions };
@@ -160,12 +174,14 @@ export function reconcileEdges(cy, edges) {
 }
 
 export function createGraphMetrics(clock = () => performance.now(), nextFrame = callback => requestAnimationFrame(callback)) {
-  let start = null, firstViewMs = null, stoppedMs = null, firstPage = null, longest = 0;
+  let start = null, firstViewMs = null, stoppedMs = null, firstPage = null, longest = 0, longestDrag = 0;
+  let dragPending = null, dragQueued = false;
   let pending = null, queued = false, loadedNodes = null, stopReason = null;
   const copy = positions => Object.fromEntries(Object.entries(positions).map(([id, spot]) => [id, { x: spot.x, y: spot.y }]));
   return {
     open(at = clock()) {
-      start = at; firstViewMs = null; stoppedMs = null; firstPage = null; longest = 0;
+      start = at; firstViewMs = null; stoppedMs = null; firstPage = null; longest = 0; longestDrag = 0;
+      dragPending = null;
       pending = null; loadedNodes = null; stopReason = null;
     },
     get opened() { return start !== null; },
@@ -186,6 +202,17 @@ export function createGraphMetrics(clock = () => performance.now(), nextFrame = 
         pending = null;
       });
     },
+    drag(at = clock()) {
+      if (dragPending === null) dragPending = at;
+      if (dragQueued) return;
+      dragQueued = true;
+      nextFrame(() => {
+        dragQueued = false;
+        if (dragPending === null) return;
+        longestDrag = Math.max(longestDrag, clock() - dragPending);
+        dragPending = null;
+      });
+    },
     stop(reason, count) {
       if (start === null) return;
       stoppedMs = clock() - start;
@@ -194,7 +221,7 @@ export function createGraphMetrics(clock = () => performance.now(), nextFrame = 
     },
     snapshot() {
       return Object.freeze({
-        firstViewMs, expansionStoppedMs: stoppedMs, longestInputGapMs: longest, loadedNodes, stopReason,
+        firstViewMs, expansionStoppedMs: stoppedMs, longestInputGapMs: longest, longestDragGapMs: longestDrag, loadedNodes, stopReason,
         firstPagePositions: firstPage ? copy(firstPage) : null
       });
     }
@@ -211,6 +238,7 @@ export function createRenderer(cy, callbacks, options = {}) {
   let nodesById = new Map(), edgeEnds = [], edgeSlots = new Map(), waitingEdges = new Map();
   let pendingNodes = [], pendingEdges = [], scheduled = null, needsFit = false, disposed = false, lastReport = null;
   let moving = false, fitting = false, pendingFly = null, forceReport = false;
+  let held = {}, heldIds = new Set();
 
   const nodeClasses = (element, node) => {
     element.toggleClass('focus', node.id === model.focus);
@@ -231,11 +259,13 @@ export function createRenderer(cy, callbacks, options = {}) {
   const drawBatch = () => {
     if (disposed || !model) return;
     const byId = nodesById;
-    let result = placeBeside(pendingNodes, edgeEnds, positions, occupancy, parents, frameBudget);
+    const heldNow = pendingNodes.filter(id => heldIds.has(id));
+    let result = placeBeside(pendingNodes.filter(id => !heldIds.has(id)), edgeEnds, positions, occupancy, parents, frameBudget);
     let budget = frameBudget - result.placed.length;
     ({ positions, occupancy, parents } = result);
-    let drawn = [...result.placed];
+    let drawn = [...heldNow, ...result.placed];
     cy.batch(() => {
+      for (const id of heldNow) addNode(byId.get(id));
       for (const id of result.placed) addNode(byId.get(id));
       const remaining = [];
       for (const edge of pendingEdges) {
@@ -249,7 +279,7 @@ export function createRenderer(cy, callbacks, options = {}) {
       }
       pendingEdges = remaining;
       if (drawn.length === 0 && pendingNodes.length > 0 && Object.keys(positions).length > 0) {
-        const orphan = pendingNodes[0];
+        const orphan = pendingNodes.find(id => !heldIds.has(id));
         const anchor = Object.keys(positions)[0];
         result = placeBeside([orphan], [{ source: anchor, target: orphan }], positions, occupancy, parents, 1);
         ({ positions, occupancy, parents } = result);
@@ -272,9 +302,51 @@ export function createRenderer(cy, callbacks, options = {}) {
   };
 
   const addNode = node => {
-    const element = cy.add({ group: 'nodes', data: node, position: positions[node.id] });
+    const element = cy.add({ group: 'nodes', data: node, position: { ...positions[node.id] } });
     nodeClasses(element, node);
   };
+
+  // Moves a drawn (or about to be drawn) node to a spot the reader chose and keeps the grid in step.
+  const putAt = (id, x, y) => {
+    const state = { positions, occupancy };
+    holdNode(state, id, x, y);
+    ({ positions, occupancy } = state);
+    const element = cy.getElementById(id);
+    if (!element.empty()) element.position({ x, y });
+  };
+
+  const hold = (id, x, y, fromReader = true) => {
+    if (disposed) return;
+    putAt(id, x, y);
+    held[id] = { x, y };
+    if (fromReader) callbacks.moved?.([{ id, x, y }]);
+    report();
+  };
+
+  const draggedNodes = () => {
+    const moved = [];
+    cy.nodes().forEach(node => {
+      const { x, y } = node.position();
+      const known = positions[node.id()];
+      if (known && (known.x !== x || known.y !== y)) moved.push({ id: node.id(), x, y });
+    });
+    return moved;
+  };
+
+  const bindDrag = target => {
+    target.on('dragfree', () => {
+      if (disposed) return;
+      const moved = draggedNodes();
+      if (moved.length === 0) return;
+      for (const { id, x, y } of moved) {
+        putAt(id, x, y);
+        held[id] = { x, y };
+      }
+      callbacks.moved?.(moved);
+      report();
+    });
+  };
+  bindDrag(cy);
 
   const report = () => {
     if (disposed || !model || moving) return;
@@ -329,6 +401,8 @@ export function createRenderer(cy, callbacks, options = {}) {
         positions = {};
         occupancy = new Set();
         parents = {};
+        held = {};
+        heldIds = new Set();
         pendingNodes = [];
         pendingEdges = [];
         needsFit = true;
@@ -355,6 +429,12 @@ export function createRenderer(cy, callbacks, options = {}) {
           } else if (!known && !Object.hasOwn(positions, node.id)) {
             pendingNodes.push(node.id);
           }
+        }
+        for (const [id, spot] of Object.entries(next.held ?? {})) {
+          held[id] = { x: spot.x, y: spot.y };
+          if (!nodesById.has(id)) continue;
+          putAt(id, spot.x, spot.y);
+          if (cy.getElementById(id).empty()) heldIds.add(id);
         }
         for (const id of restyle) {
           const element = cy.getElementById(id);
@@ -390,6 +470,8 @@ export function createRenderer(cy, callbacks, options = {}) {
       schedule();
     },
     flyTo: fly,
+    hold,
+    bindDrag,
     restoreViewport(viewport) {
       settled.cancel();
       cy.stop();
@@ -465,7 +547,7 @@ export function mount(host, dotNetCallbacks) {
     container: host,
     layout: { name: 'preset', fit: false },
     autounselectify: true,
-    autoungrabify: true,
+    autoungrabify: false,
     minZoom: 0.08,
     maxZoom: 3,
     style: diagramStyles(ink, paper, window.devicePixelRatio || 1)
@@ -490,6 +572,7 @@ export function mount(host, dotNetCallbacks) {
   host.addEventListener('wheel', record, { passive: true });
   host.addEventListener('pointerdown', record, { passive: true });
   host.addEventListener('pointermove', recordDrag, { passive: true });
+  cy.on('drag', event => metrics.drag(event.originalEvent?.timeStamp));
   const call = (name, ...args) => disposed ? undefined : dotNetCallbacks.invokeMethodAsync(name, ...args)
     .catch(error => { if (!disposed) throw error; });
   const renderer = createRenderer(cy, {
