@@ -109,7 +109,8 @@ This document records what was asked, what was decided, why, and what followed.
 | [99](#entry-docs-feature-vision-for-rearranging-and-saving-graph-layouts) | 2026-12-03 | docs(feature): vision for rearranging and saving graph layouts | product | Readers can drag entities to rearrange the graph and save named arrangements for themselves. Workspace managers can also share arrangements and mark one as the default for an entity. Arrangements reopen by focus entity, by name or by link. |
 | [100](#entry-docs-record-the-deployed-q2-rerun-for-incremental-graph-expansion) | 2026-12-03 | docs: record the deployed Q2 rerun for incremental graph expansion | product | - Clear the Q2 exception on the strength of the deployed rerun at the amended build. - Keep the 2 December failure in the record as history. - Leave the VoiceOver deferral as it stands. |
 | [101](#entry-fix-reject-altered-traversal-cursors-whose-frontier-is-not-a-walk) | 2026-12-03 | fix: reject altered traversal cursors whose frontier is not a walk | product | - Validate restored frontiers against the same walk rules as the forward traversal, and reject violations as `invalidCursor`. - Keep cursors unsigned, as ADR 0020 decided. |
-| [102](#entry-fix-stop-a-cached-graph-module-blanking-the-diagram-on-click) | 2026-12-03 | fix: stop a cached graph module blanking the diagram on click | product | The module URL names its content: a build-time hash of `graph-diagram.mjs` goes into the import path. Both Caddy configurations also send `no-cache` for static files, as production does. |
+| [102](#entry-let-phase-prs-link-and-retire-other-features-adrs) | 2026-12-03 | Let phase PRs link and retire other features' ADRs | product | ADRs stay owned by their feature, but another feature may retire one. It may change the status to superseded or deprecated and set `superseded-by` to an ADR that lists it in `supersedes`, and nothing else. |
+| [103](#entry-fix-stop-a-cached-graph-module-blanking-the-diagram-on-click) | 2026-12-03 | fix: stop a cached graph module blanking the diagram on click | product | The module URL names its content: a build-time hash of `graph-diagram.mjs` goes into the import path. Both Caddy configurations also send `no-cache` for static files, as production does. |
 
 ---
 
@@ -2780,9 +2781,35 @@ AI-Fingerprint: sha256:d7819cb4d5ae
 
 ---
 
+<a id="entry-let-phase-prs-link-and-retire-other-features-adrs"></a>
+
+## Entry 102 — 2026-12-03 — Let phase PRs link and retire other features' ADRs
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The feature gate made each ADR the property of the feature named in its frontmatter and rejected any edit to it from another feature's phase PR. The local `check-frontmatter` also treated every ADR linked from an artefact as touched. As a result, #277 could not mark ADRs 0022 and 0023 as superseded, and they still read as accepted. Visions had to cite earlier ADRs as plain text. #305 (saved graph arrangements) is about to need both: it will cite and probably supersede the explorer's ADRs.
+
+## Decision
+
+ADRs stay owned by their feature, but another feature may retire one. It may change the status to superseded or deprecated and set `superseded-by` to an ADR that lists it in `supersedes`, and nothing else. A new `supersedes` entry must come with that retirement in the same PR, so the two records cannot drift apart. The local check judges ADRs by what the branch changes, not by what artefacts link to. ADRs that predate the convention were given frontmatter outside any phase, so ownership is always known. Rejected: letting any phase PR edit any ADR, which loses ownership; using a `gate-override` for each supersession, which turns a routine step into an exception; and recording supersession only on the newer ADR, which leaves stale ADRs reading as accepted.
+
+## Consequences
+
+Architects supersede or deprecate earlier ADRs in the same phase PR as the replacement, and the gate checks both sides. A partly replaced ADR is marked superseded, so its replacement must restate what still stands. A repository that still has ADRs without frontmatter must backfill them in a separate PR before a feature can retire one. ADRs 0046 and 0047 still say that ADRs 0022 and 0023 were left unedited. That was true when they were written and is left as history.
+
+---
+
+AI-Fingerprint: sha256:5bf8e5563267
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
 <a id="entry-fix-stop-a-cached-graph-module-blanking-the-diagram-on-click"></a>
 
-## Entry 102 — 2026-12-03 — fix: stop a cached graph module blanking the diagram on click
+## Entry 103 — 2026-12-03 — fix: stop a cached graph module blanking the diagram on click
 
 *Kind: product. Status: accepted.*
 
