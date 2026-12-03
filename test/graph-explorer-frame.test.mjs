@@ -55,7 +55,7 @@ class Element {
   }
 }
 
-function page() {
+function page({ navigator = {} } = {}) {
   const el = (tag, attributes) => new Element(tag, attributes);
   const header = el('header').append(el('nav').append(el('a', { href: '' })));
   const form = el('form').append(el('textarea'));
@@ -79,7 +79,7 @@ function page() {
     querySelector: selector => [...html.walk()].find(node => node.matches(selector)) ?? null
   };
   const window = {};
-  vm.runInNewContext(source, { window, document, performance: { now: () => 0 } });
+  vm.runInNewContext(source, { window, document, navigator, performance: { now: () => 0 } });
   const calls = [];
   const callbacks = { invokeMethodAsync: (name, ...args) => { calls.push({ name, args }); return Promise.resolve(); } };
   const keydown = (key, target = document.activeElement) => {
@@ -155,4 +155,34 @@ test('Escape context: a form blocks only while focus is inside it, and an armed 
 
   frame.append(new Element('dialog', { open: '' }));
   assert.equal(context(restore).dialogOpen, true);
+});
+
+test('Arrangement dialogs open modally and close once, and a closed dialog is left alone', () => {
+  const { window } = page();
+  const calls = [];
+  const dialog = {
+    open: false,
+    showModal() { calls.push('showModal'); this.open = true; },
+    close() { calls.push('close'); this.open = false; }
+  };
+
+  window.graphExplorer.showDialog(dialog);
+  window.graphExplorer.showDialog(dialog);
+  window.graphExplorer.closeDialog(dialog);
+  window.graphExplorer.closeDialog(dialog);
+  window.graphExplorer.showDialog(null);
+  window.graphExplorer.closeDialog(null);
+
+  assert.deepEqual(calls, ['showModal', 'close']);
+});
+
+test('Copy link writes the text to the clipboard, and a refused clipboard rejects', async () => {
+  const written = [];
+  const { window } = page({ navigator: { clipboard: { writeText: text => { written.push(text); return Promise.resolve(); } } } });
+
+  await window.graphExplorer.copyText('https://workspace.test/graph/arrangement/1');
+
+  assert.deepEqual(written, ['https://workspace.test/graph/arrangement/1']);
+  const refused = page({ navigator: { clipboard: { writeText: () => Promise.reject(new Error('NotAllowedError')) } } });
+  await assert.rejects(() => refused.window.graphExplorer.copyText('x'), /NotAllowedError/);
 });

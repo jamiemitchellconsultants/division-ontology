@@ -15,3 +15,10 @@ public sealed class ArrangementSession
     /// <summary>Forgets the open arrangement, for example when the explorer moves to another route entry.</summary>
     public void Closed() => Open = null;
 }
+
+/// <summary>
+/// What a save takes from the explorer at the moment it is made (B8, B9): the current frame's focus and direction, the
+/// graph point at the centre of the view with the zoom, and every drawn entity's position, held ones where the reader put them.
+/// </summary>
+public sealed record ArrangementDraftParts(PublishedKey Focus, string Direction, ArrangementViewport View,
+    IReadOnlyList<HeldPosition> Positions);

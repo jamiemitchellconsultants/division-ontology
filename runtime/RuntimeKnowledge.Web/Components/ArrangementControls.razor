@@ -1,0 +1,360 @@
+@using Microsoft.JSInterop
+@inject WorkspaceClient Api
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+
+@* B8-B10, B12: save, save as, rename, delete and copy link for the explorer's graph. The dialogs stay inside the
+   explorer frame, so the page script sees an open one and leaves Escape to it rather than restoring a maximised graph. *@
+<div class="actions" role="group" aria-label="Arrangement" data-arrangement-controls>
+    @if (CanSave)
+    {
+        @if (Open is { CanChange: true })
+        {
+            <button type="button" data-arrangement-save disabled="@(busy || Loading)" @onclick="Save">Save</button>
+        }
+        <button type="button" data-arrangement-save-as @ref="saveAsButton" disabled="@(busy || Loading)" @onclick="() => Ask(Prompt.SaveAs)">Save as</button>
+    }
+    @if (Open is { CanChange: true })
+    {
+        <button type="button" data-arrangement-rename disabled="@busy" @onclick="() => Ask(Prompt.Rename)">Rename</button>
+        <button type="button" data-arrangement-delete disabled="@busy" @onclick="() => Ask(Prompt.Delete)">Delete</button>
+    }
+    @if (Open is not null)
+    {
+        <button type="button" data-arrangement-copy-link @onclick="CopyLink">Copy link</button>
+    }
+</div>
+<p role="status" aria-live="polite" data-arrangement-status>@status</p>
+
+<dialog @ref="nameDialog" class="graph-arrangement-dialog" data-arrangement-name-dialog aria-labelledby="arrangement-name-title" @onclose="PromptClosed">
+    @if (prompt is Prompt.SaveAs or Prompt.Rename)
+    {
+        <form @onsubmit="SubmitName">
+            <h2 id="arrangement-name-title">@(prompt == Prompt.Rename ? "Rename the arrangement" : "Save as a new arrangement")</h2>
+            <label>Name
+                <input @ref="nameInput" @bind="name" maxlength="100" autofocus autocomplete="off" aria-describedby="arrangement-name-status" />
+            </label>
+            <p id="arrangement-name-status" role="status" aria-live="polite" data-arrangement-dialog-status>@dialogStatus</p>
+            <div class="actions">
+                @if (clash)
+                {
+                    <button type="button" data-arrangement-pick-another disabled="@busy" @onclick="PickAnother">Pick another name</button>
+                    @if (prompt == Prompt.SaveAs)
+                    {
+                        <button type="button" data-arrangement-replace disabled="@busy" @onclick="Replace">Replace</button>
+                    }
+                }
+                else
+                {
+                    <button type="submit" disabled="@busy">@(prompt == Prompt.Rename ? "Rename arrangement" : "Save arrangement")</button>
+                }
+                <button type="button" @onclick="ClosePrompt">Cancel</button>
+            </div>
+        </form>
+    }
+</dialog>
+
+<dialog @ref="deleteDialog" class="graph-arrangement-dialog" data-arrangement-delete-dialog aria-labelledby="arrangement-delete-title"
+    aria-describedby="arrangement-delete-warning" @onclose="PromptClosed">
+    @if (prompt == Prompt.Delete && Open is { } doomed)
+    {
+        <h2 id="arrangement-delete-title">Delete “@doomed.Name”?</h2>
+        <p id="arrangement-delete-warning">Deleting cannot be undone, and its link will stop working. The graph stays as it is.</p>
+        <p role="status" aria-live="polite" data-arrangement-dialog-status>@dialogStatus</p>
+        <div class="actions">
+            <button type="button" data-arrangement-confirm-delete disabled="@busy" @onclick="ConfirmDelete">Delete arrangement</button>
+            <button type="button" autofocus @onclick="ClosePrompt">Cancel</button>
+        </div>
+    }
+</dialog>
+
+@code {
+    /// <summary>The arrangement the explorer has open, if any.</summary>
+    [Parameter] public ArrangementRecord? Open { get; set; }
+    /// <summary>Whether the reader may share arrangements. Unused until sharing arrives (Task 17): every save here is personal.</summary>
+    [Parameter] public bool CanManage { get; set; }
+    /// <summary>Whether a graph is drawn, so there is something to save.</summary>
+    [Parameter] public bool CanSave { get; set; }
+    /// <summary>Whether the graph is still loading, so a save now would leave out what has not arrived yet.</summary>
+    [Parameter] public bool Loading { get; set; }
+    /// <summary>Takes what a save records from the explorer, or null when the diagram cannot say.</summary>
+    [Parameter, EditorRequired] public Func<Task<ArrangementDraftParts?>> Capture { get; set; } = default!;
+    [Parameter] public EventCallback<ArrangementRecord> OnSaved { get; set; }
+    [Parameter] public EventCallback<ArrangementRecord> OnRenamed { get; set; }
+    [Parameter] public EventCallback OnDeleted { get; set; }
+
+    private enum Prompt { None, SaveAs, Rename, Delete }
+
+    private const string Unavailable = "The diagram is unavailable, so the arrangement could not be saved.";
+    private const string Personal = "personal";
+
+    private Prompt prompt;
+    private string name = "";
+    private string? status, dialogStatus;
+    private bool busy, clash, showPrompt, focusName, focusSaveAs;
+    // The Save as draft the server refused for its name, sent again unchanged by Replace (B8).
+    private ArrangementDraft? clashing;
+    private ElementReference nameDialog, deleteDialog, nameInput, saveAsButton;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (showPrompt)
+        {
+            showPrompt = false;
+            await CallPage("graphExplorer.showDialog", prompt == Prompt.Delete ? deleteDialog : nameDialog);
+        }
+        if (focusName)
+        {
+            focusName = false;
+            await Focus(nameInput);
+        }
+        if (focusSaveAs)
+        {
+            // The Delete button that opened the dialog is gone, so focus moves to Save as rather than being lost.
+            focusSaveAs = false;
+            if (CanSave) await Focus(saveAsButton);
+        }
+    }
+
+    private void Ask(Prompt next)
+    {
+        if (busy) return;
+        prompt = next;
+        name = next == Prompt.Rename ? Open?.Name ?? "" : "";
+        clash = false;
+        clashing = null;
+        dialogStatus = null;
+        showPrompt = true;
+    }
+
+    // B9: Save updates the open arrangement with the current focus, direction, view and positions, keeping its name and link.
+    private async Task Save()
+    {
+        if (busy || Open is not { CanChange: true } open) return;
+        busy = true;
+        status = null;
+        try
+        {
+            var parts = await Capture();
+            if (parts is null)
+            {
+                status = Unavailable;
+                return;
+            }
+            var saved = await Api.SaveArrangement(open.Id,
+                new ArrangementChanges(open.Version, parts.Focus, parts.Direction, parts.View, parts.Positions));
+            status = $"Saved “{open.Name}”.";
+            await OnSaved.InvokeAsync(open with
+            {
+                Version = saved.Version, Focus = parts.Focus, Direction = parts.Direction, Viewport = parts.View, Positions = parts.Positions
+            });
+        }
+        catch (WorkspaceApiException problem)
+        {
+            // A refusal or a newer save elsewhere leaves the view as it is; the server says why.
+            status = $"Could not save “{open.Name}”. {problem.Message}";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task SubmitName()
+    {
+        if (busy) return;
+        var chosen = name.Trim();
+        clash = false;
+        clashing = null;
+        if (chosen.Length is < 1 or > 100)
+        {
+            dialogStatus = "Names have 1 to 100 characters.";
+            focusName = true;
+            return;
+        }
+        if (prompt == Prompt.Rename) await RenameTo(chosen);
+        else if (prompt == Prompt.SaveAs) await SaveAs(chosen);
+    }
+
+    // B8: Save as makes a new personal arrangement, which becomes the open one.
+    private async Task SaveAs(string chosen)
+    {
+        busy = true;
+        dialogStatus = null;
+        try
+        {
+            var parts = await Capture();
+            if (parts is null)
+            {
+                dialogStatus = Unavailable;
+                return;
+            }
+            await Create(new ArrangementDraft(chosen, Personal, parts.Focus, parts.Direction, parts.View, parts.Positions));
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task Replace()
+    {
+        if (busy || clashing is not { } draft) return;
+        busy = true;
+        try
+        {
+            await Create(draft with { ReplaceExisting = true });
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void PickAnother()
+    {
+        clash = false;
+        clashing = null;
+        dialogStatus = null;
+        focusName = true;
+    }
+
+    private async Task Create(ArrangementDraft draft)
+    {
+        ArrangementSaved saved;
+        try
+        {
+            saved = await Api.CreateArrangement(draft);
+        }
+        catch (WorkspaceApiException problem) when (problem.Code == "arrangementNameTaken" && !draft.ReplaceExisting)
+        {
+            clash = true;
+            clashing = draft;
+            dialogStatus = $"You already have an arrangement called “{draft.Name}”. Pick another name, or replace that arrangement with this one.";
+            return;
+        }
+        catch (WorkspaceApiException problem)
+        {
+            dialogStatus = $"Could not save the arrangement. {problem.Message}";
+            return;
+        }
+        await ClosePrompt();
+        try
+        {
+            var record = await Api.GetArrangement(saved.Id);
+            status = $"Saved “{record.Name}”.";
+            await OnSaved.InvokeAsync(record);
+        }
+        catch (WorkspaceApiException problem)
+        {
+            status = $"Saved “{draft.Name}”, but it could not be opened. {problem.Message}";
+        }
+    }
+
+    // B10: a new name follows B8's rules, and the arrangement keeps its link.
+    private async Task RenameTo(string chosen)
+    {
+        if (Open is not { CanChange: true } open) return;
+        busy = true;
+        dialogStatus = null;
+        try
+        {
+            var saved = await Api.RenameArrangement(open.Id, new RenameArrangementRequest(open.Version, chosen));
+            await ClosePrompt();
+            status = $"Renamed to “{chosen}”.";
+            await OnRenamed.InvokeAsync(open with { Name = chosen, Version = saved.Version });
+        }
+        catch (WorkspaceApiException problem) when (problem.Code == "arrangementNameTaken")
+        {
+            // A rename has nothing to replace with, so the only way on is another name.
+            clash = true;
+            dialogStatus = $"You already have an arrangement called “{chosen}”. Pick another name.";
+        }
+        catch (WorkspaceApiException problem)
+        {
+            dialogStatus = $"Could not rename “{open.Name}”. {problem.Message}";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // B10: once confirmed, the arrangement is gone and nothing is open, but the graph on screen stays as it is.
+    private async Task ConfirmDelete()
+    {
+        if (busy || Open is not { CanChange: true } open) return;
+        busy = true;
+        dialogStatus = null;
+        try
+        {
+            try
+            {
+                await Api.DeleteArrangement(open.Id, new DeleteArrangementRequest(open.Version));
+                status = $"Deleted “{open.Name}”.";
+            }
+            catch (WorkspaceApiException problem) when (problem.Status == System.Net.HttpStatusCode.NotFound)
+            {
+                status = $"“{open.Name}” no longer exists.";
+            }
+            await ClosePrompt();
+            focusSaveAs = true;
+            await OnDeleted.InvokeAsync();
+        }
+        catch (WorkspaceApiException problem)
+        {
+            dialogStatus = $"Could not delete “{open.Name}”. {problem.Message}";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // B12: the link names the arrangement, whoever opens it.
+    private async Task CopyLink()
+    {
+        if (Open is not { } open) return;
+        var link = $"{Navigation.BaseUri}graph/arrangement/{open.Id:D}";
+        status = null;
+        try
+        {
+            await JS.InvokeVoidAsync("graphExplorer.copyText", link);
+            status = "Link copied";
+        }
+        catch (JSException)
+        {
+            status = $"Could not copy the link. It is {link}";
+        }
+    }
+
+    private async Task ClosePrompt()
+    {
+        var shown = prompt == Prompt.Delete ? deleteDialog : nameDialog;
+        PromptClosed();
+        await CallPage("graphExplorer.closeDialog", shown);
+    }
+
+    // The dialog closed, by Escape, Cancel or a finished action.
+    private void PromptClosed()
+    {
+        prompt = Prompt.None;
+        clash = false;
+        clashing = null;
+        dialogStatus = null;
+        showPrompt = false;
+        focusName = false;
+    }
+
+    private async Task CallPage(string identifier, ElementReference element)
+    {
+        try { await JS.InvokeVoidAsync(identifier, element); }
+        catch (JSException) { }
+    }
+
+    private static async Task Focus(ElementReference element)
+    {
+        try { await element.FocusAsync(); }
+        catch (Exception problem) when (problem is JSException or InvalidOperationException) { }
+    }
+}

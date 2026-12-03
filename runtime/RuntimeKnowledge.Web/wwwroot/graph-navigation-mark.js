@@ -50,6 +50,12 @@
     scrollY: function () { return window.scrollY; },
     scrollTo: function (y) { window.scrollTo(0, y); },
     escapeContext: escapeContext,
+    // The arrangement dialogs (B8-B10) are native modal dialogs: Escape closes one, and while one is open the Maximise
+    // Escape above leaves it alone.
+    showDialog: function (dialog) { if (dialog && !dialog.open) dialog.showModal(); },
+    closeDialog: function (dialog) { if (dialog && dialog.open) dialog.close(); },
+    // Copy link (B12). A browser without clipboard access rejects, and .NET then shows the link instead.
+    copyText: function (text) { return navigator.clipboard.writeText(text); },
     setMaximised: function (on, callbacks) {
       if (frameState) {
         document.removeEventListener('keydown', frameState.listener, true);

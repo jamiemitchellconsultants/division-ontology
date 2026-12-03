@@ -44,3 +44,8 @@ li { margin-block: .5rem; }
 .graph-explorer[data-graph-maximised=true] > .graph-stage > [data-graph-expansion],
 .graph-explorer[data-graph-maximised=true] > .graph-stage > p:empty { margin-block: 0; }
 .graph-explorer[data-graph-maximised=true] .graph-diagram { flex: 1 1 0; min-height: 14rem; height: auto; margin-block: .5rem 0; }
+/* B8-B10: the arrangement dialogs. A modal dialog is drawn in the top layer, so it shows over a maximised frame too. */
+.graph-arrangement-dialog { width: min(32rem, calc(100vw - 2rem)); box-sizing: border-box; }
+.graph-arrangement-dialog h2 { margin-block-start: 0; }
+.graph-arrangement-dialog input { width: 100%; box-sizing: border-box; }
+.graph-arrangement-dialog::backdrop { background: rgb(0 0 0 / .35); }

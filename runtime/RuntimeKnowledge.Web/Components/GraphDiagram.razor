@@ -314,10 +314,26 @@ else
     private PublishedKey? Node(string id) =>
         keys.TryGetValue(id, out var key) && Exploration.Nodes.ContainsKey(key) ? key : null;
 
-    public async ValueTask<GraphViewport?> CaptureViewportAsync()
+    public ValueTask<GraphViewport?> CaptureViewportAsync() => AskDiagram<GraphViewport>("captureViewport");
+
+    // The graph point at the centre of the view and the zoom, which an arrangement saves (Q9).
+    public ValueTask<ArrangementViewport?> CaptureViewAsync() => AskDiagram<ArrangementViewport>("captureView");
+
+    // Where the renderer has put each node of the current exploration that it has drawn, by published identity.
+    public async ValueTask<IReadOnlyDictionary<PublishedKey, GraphPoint>?> ModelPositionsAsync()
+    {
+        var positions = await AskDiagram<Dictionary<string, GraphPoint>>("modelPositions");
+        if (positions is null) return null;
+        var drawn = new Dictionary<PublishedKey, GraphPoint>();
+        foreach (var (id, point) in positions)
+            if (point is not null && Node(id) is { } key) drawn[key] = point;
+        return drawn;
+    }
+
+    private async ValueTask<T?> AskDiagram<T>(string action) where T : class
     {
         if (diagram is null || failed || disposed) return null;
-        try { return await diagram.InvokeAsync<GraphViewport?>("captureViewport"); }
+        try { return await diagram.InvokeAsync<T?>(action); }
         catch (JSException)
         {
             if (!disposed) await ShowFailure();

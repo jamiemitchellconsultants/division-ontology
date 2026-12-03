@@ -14,6 +14,7 @@ using static RuntimeKnowledge.Tests.GraphExplorerNavigationTests;
 namespace RuntimeKnowledge.Tests;
 
 // Task 12 (B12, B14): opening a saved arrangement in the explorer, page by page.
+// Task 13 (B8, B9, B10, B12, Q5): saving, renaming, deleting and linking to arrangements from the explorer.
 public sealed class GraphExplorerArrangementTests
 {
     private static readonly Guid ArrangementId = Guid.Parse("0b6f4f3e-8f7a-4c1e-9d55-2a7f0c1d9e01");
@@ -28,8 +29,8 @@ public sealed class GraphExplorerArrangementTests
         Viewport, [new(Hub, 0, 0), new(A, 10, 0), new(B, 20, 0), new(C, 30, 0)], "snapshot",
         Owner, Owner, DateTimeOffset.Parse("2026-12-01T10:00:00Z"), false, true);
 
-    private static ArrangementOpenPage PageOne(string? next = "cursor-1") =>
-        new("snapshot", Record, [Entity(Hub), Entity(A)], [Step(Hub, A, "hands off")], [], next);
+    private static ArrangementOpenPage PageOne(string? next = "cursor-1", ArrangementRecord? record = null) =>
+        new("snapshot", record ?? Record, [Entity(Hub), Entity(A)], [Step(Hub, A, "hands off")], [], next);
 
     private static ArrangementOpenPage PageTwo() =>
         new("snapshot", null, [Entity(B), Entity(C)], [Step(Hub, B, "ships"), Step(A, C, "bills")], [], null);
@@ -389,6 +390,291 @@ public sealed class GraphExplorerArrangementTests
         graph.WaitForAssertion(() => Assert.Equal(new HeldPoint(20, 0), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[B]));
     }
 
+    // ---- Task 13: save, save as, rename, delete and copy link ----
+
+    private static readonly Guid SavedId = Guid.Parse("6a1c2b3d-4e5f-4a7b-8c9d-0e1f2a3b4c5d");
+    private static readonly ArrangementViewport CapturedView = new(5, 6, 0.8);
+
+    [Fact]
+    public async Task SaveAsPostsEveryDrawnPositionWithHeldOnesWinningAndTheCapturedView()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), TraverseHub);
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        FakeDrawing(canvas, (Hub, 1, 1), (A, 2, 2), (B, 3, 3));
+        var graph = context.Render<GraphExplorer>(args => args.Add(component => component.Key, WorkspaceLinks.Encode(Hub)));
+        graph.WaitForAssertion(() => Assert.Equal(3, graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.Count));
+        graph.WaitForAssertion(() => Assert.NotEmpty(canvas.Invocations["render"]));
+        await Move(graph, A, 500, 60);
+        // Nothing is open yet, so there is nothing to save over, rename, delete or link to.
+        Assert.Empty(graph.FindAll("button[data-arrangement-save]"));
+        Assert.Empty(graph.FindAll("button[data-arrangement-copy-link]"));
+
+        Button(graph, "Save as").Click();
+        graph.WaitForAssertion(() => Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.showDialog"));
+        graph.Find("dialog[data-arrangement-name-dialog] input").Change("My view");
+        graph.Find("dialog[data-arrangement-name-dialog] form").Submit();
+
+        graph.WaitForAssertion(() => Assert.Single(api.Drafts));
+        var draft = api.Drafts.Single();
+        Assert.Equal("My view", draft.Name);
+        Assert.Equal("personal", draft.Scope);
+        Assert.Equal(Hub, draft.Focus);
+        Assert.Equal("both", draft.Direction);
+        Assert.Equal(CapturedView, draft.Viewport);
+        Assert.False(draft.ReplaceExisting);
+        // Every drawn node, at its model position unless the reader holds it somewhere else.
+        Assert.Equal(3, draft.Positions.Count);
+        Assert.Equal(new HeldPosition(Hub, 1, 1), draft.Positions.Single(position => position.Key == Hub));
+        Assert.Equal(new HeldPosition(A, 500, 60), draft.Positions.Single(position => position.Key == A));
+        Assert.Equal(new HeldPosition(B, 3, 3), draft.Positions.Single(position => position.Key == B));
+
+        // B8: the new arrangement becomes the open one, with every entity it holds held, and its link can be copied.
+        graph.WaitForElement("button[data-arrangement-copy-link]");
+        Assert.Equal($"/api/arrangements/{SavedId:D}", Assert.Single(api.Fetches));
+        Assert.Equal(3, graph.FindComponent<GraphDiagram>().Instance.Memory!.Held.Count);
+        Assert.Equal(new HeldPoint(1, 1), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[Hub]);
+        Button(graph, "Copy link").Click();
+        graph.WaitForAssertion(() => Assert.Equal(Link(context, SavedId),
+            Assert.Single(context.JSInterop.Invocations["graphExplorer.copyText"]).Arguments[0]));
+        Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.closeDialog");
+    }
+
+    [Fact]
+    public void SaveSendsTheOpenVersionThenTheVersionItSaved()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse);
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        FakeDrawing(canvas, (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        Button(graph, "Save").Click();
+
+        graph.WaitForAssertion(() => Assert.Single(api.Saves));
+        var (path, changes) = api.Saves.Single();
+        Assert.Equal($"/api/arrangements/{ArrangementId:D}", path);
+        Assert.Equal(1, changes.ExpectedVersion);
+        Assert.Equal(Hub, changes.Focus);
+        Assert.Equal("outgoing", changes.Direction);
+        Assert.Equal(CapturedView, changes.Viewport);
+        // The opened arrangement holds every saved entity, so its held positions win over the model's.
+        Assert.Equal(Record.Positions.OrderBy(position => position.X), changes.Positions.OrderBy(position => position.X));
+
+        graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
+        Button(graph, "Save").Click();
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Saves.Count));
+        Assert.Equal(2, api.Saves.Last().Changes.ExpectedVersion);
+        Assert.Empty(api.Drafts);
+    }
+
+    [Fact]
+    public void AReaderWhoCannotChangeTheArrangementIsOfferedOnlySaveAsAndCopyLink()
+    {
+        var readOnly = Record with { CanChange = false };
+        var api = new ArrangementHandler(_ => Json(PageOne(record: readOnly)), _ => Json(PageTwo()), Traverse);
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        Assert.NotNull(Button(graph, "Save as"));
+        Assert.NotNull(Button(graph, "Copy link"));
+        var offered = graph.FindAll("button").Select(button => button.TextContent.Trim()).ToArray();
+        Assert.DoesNotContain("Save", offered);
+        Assert.DoesNotContain("Rename", offered);
+        Assert.DoesNotContain("Delete", offered);
+    }
+
+    [Fact]
+    public void ANameClashOffersPickAnotherNameOrReplace()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        {
+            Create = draft => draft.Name == "Ordering view" ? Problem(HttpStatusCode.Conflict, "arrangementNameTaken") : Created()
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        SaveAs(graph, "Ordering view");
+
+        graph.WaitForElement("button[data-arrangement-replace]");
+        Assert.Equal("Replace", graph.Find("button[data-arrangement-replace]").TextContent.Trim());
+        Assert.Equal("Pick another name", graph.Find("button[data-arrangement-pick-another]").TextContent.Trim());
+        Assert.Contains("You already have an arrangement called “Ordering view”.", graph.Find("[data-arrangement-dialog-status]").TextContent);
+
+        graph.Find("button[data-arrangement-pick-another]").Click();
+
+        Assert.Empty(graph.FindAll("button[data-arrangement-replace]"));
+        graph.Find("dialog[data-arrangement-name-dialog] input").Change("Ordering view, by warehouse");
+        graph.Find("dialog[data-arrangement-name-dialog] form").Submit();
+        graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view, by warehouse”.", ArrangementStatus(graph)));
+        Assert.Equal(new[] { "Ordering view", "Ordering view, by warehouse" }, api.Drafts.Select(draft => draft.Name));
+        Assert.All(api.Drafts, draft => Assert.False(draft.ReplaceExisting));
+    }
+
+    [Fact]
+    public void ReplaceSendsTheSameDraftAgainWithReplaceExisting()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        {
+            Create = draft => draft.ReplaceExisting ? Created() : Problem(HttpStatusCode.Conflict, "arrangementNameTaken")
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        SaveAs(graph, "Ordering view");
+        graph.WaitForElement("button[data-arrangement-replace]").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Drafts.Count));
+        var (first, second) = (api.Drafts.First(), api.Drafts.Last());
+        Assert.True(second.ReplaceExisting);
+        Assert.Equal(first with { ReplaceExisting = true }, second with { Positions = first.Positions });
+        Assert.Equal(first.Positions, second.Positions);
+        graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
+        Assert.Empty(graph.FindAll("button[data-arrangement-replace]"));
+    }
+
+    [Fact]
+    public void DeletingKeepsTheViewAsItIsAndNoArrangementStaysOpen()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse);
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        var exploration = graph.FindComponent<GraphDiagram>().Instance.Exploration;
+
+        Button(graph, "Delete").Click();
+        graph.WaitForElement("button[data-arrangement-confirm-delete]").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("Deleted “Ordering view”.", ArrangementStatus(graph)));
+        var (path, request) = Assert.Single(api.Deletes);
+        Assert.Equal($"/api/arrangements/{ArrangementId:D}/delete", path);
+        Assert.Equal(1, request.ExpectedVersion);
+        // B10: the drawn graph stays exactly as it was, with no new exploration or open request.
+        Assert.Same(exploration, graph.FindComponent<GraphDiagram>().Instance.Exploration);
+        Assert.Equal(new[] { Hub, A, B, C }, exploration.Arrival);
+        Assert.All(Enumerable.Range(0, canvas.Invocations["render"].Count),
+            index => Assert.Equal(exploration.Generation, Model(canvas, index).GetProperty("generation").GetInt64()));
+        Assert.Equal(2, api.Opens.Count);
+        Assert.NotEmpty(graph.FindAll("[data-graph-diagram]"));
+        var offered = graph.FindAll("button").Select(button => button.TextContent.Trim()).ToArray();
+        Assert.Contains("Save as", offered);
+        Assert.DoesNotContain("Copy link", offered);
+        Assert.DoesNotContain("Rename", offered);
+        Assert.DoesNotContain("Delete", offered);
+        Assert.DoesNotContain("Save", offered);
+    }
+
+    [Fact]
+    public void CopyLinkWritesTheArrangementsAddressAndSaysSo()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse);
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        Button(graph, "Copy link").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("Link copied", ArrangementStatus(graph)));
+        var copy = Assert.Single(context.JSInterop.Invocations["graphExplorer.copyText"]);
+        Assert.Equal(Link(context, ArrangementId), copy.Arguments[0]);
+        Assert.EndsWith($"/graph/arrangement/{ArrangementId:D}", (string)copy.Arguments[0]!);
+    }
+
+    [Fact]
+    public void SaveAndRenameResultsAreAnnouncedPolitely()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse);
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        var status = graph.Find("[data-arrangement-status]");
+        Assert.Equal("status", status.GetAttribute("role"));
+        Assert.Equal("polite", status.GetAttribute("aria-live"));
+
+        Button(graph, "Save").Click();
+        graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
+
+        Button(graph, "Rename").Click();
+        var input = graph.WaitForElement("dialog[data-arrangement-name-dialog] input");
+        Assert.Equal("Ordering view", input.GetAttribute("value"));
+        input.Change("Hand-offs");
+        graph.Find("dialog[data-arrangement-name-dialog] form").Submit();
+
+        graph.WaitForAssertion(() => Assert.Equal("Renamed to “Hand-offs”.", ArrangementStatus(graph)));
+        var (path, rename) = Assert.Single(api.Renames);
+        Assert.Equal($"/api/arrangements/{ArrangementId:D}/rename", path);
+        Assert.Equal(new RenameArrangementRequest(2, "Hand-offs"), rename);
+        Assert.Equal("polite", graph.Find("[data-arrangement-status]").GetAttribute("aria-live"));
+    }
+
+    [Fact]
+    public void ARefusedSaveShowsTheServersMessageAndKeepsTheView()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        {
+            Save = _ => Problem(HttpStatusCode.Forbidden, "arrangementNotAllowed")
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        var exploration = graph.FindComponent<GraphDiagram>().Instance.Exploration;
+
+        Button(graph, "Save").Click();
+
+        graph.WaitForAssertion(() => Assert.Contains("arrangementNotAllowed", ArrangementStatus(graph)));
+        Assert.Same(exploration, graph.FindComponent<GraphDiagram>().Instance.Exploration);
+        Assert.NotNull(Button(graph, "Copy link"));
+        Assert.Equal(new HeldPoint(10, 0), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[A]);
+    }
+
+    private static void SaveAs(IRenderedComponent<GraphExplorer> graph, string name)
+    {
+        Button(graph, "Save as").Click();
+        graph.WaitForElement("dialog[data-arrangement-name-dialog] input").Change(name);
+        graph.Find("dialog[data-arrangement-name-dialog] form").Submit();
+    }
+
+    private static void WaitUntilOpened(IRenderedComponent<GraphExplorer> graph)
+    {
+        graph.WaitForAssertion(() => Assert.Equal(4, graph.FindComponent<GraphDiagram>().Instance.Exploration.Arrival.Count));
+        graph.WaitForAssertion(() => Assert.DoesNotContain("Loading the arrangement…", graph.Markup));
+    }
+
+    private static string ArrangementStatus(IRenderedComponent<GraphExplorer> graph) =>
+        graph.Find("[data-arrangement-status]").TextContent.Trim();
+
+    private static string Link(BunitContext context, Guid id) =>
+        $"{context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().BaseUri}graph/arrangement/{id:D}";
+
+    // The diagram module's model positions and centred view, as the renderer would report them.
+    private static void FakeDrawing(BunitJSModuleInterop canvas, params (PublishedKey Key, double X, double Y)[] drawn)
+    {
+        canvas.Setup<Dictionary<string, GraphDiagram.GraphPoint>>("modelPositions")
+            .SetResult(drawn.ToDictionary(node => WorkspaceLinks.GraphNodeId(node.Key), node => new GraphDiagram.GraphPoint(node.X, node.Y)));
+        canvas.Setup<ArrangementViewport>("captureView").SetResult(CapturedView);
+    }
+
+    private static HttpResponseMessage Created() => Json(new ArrangementSaved(SavedId, 1, 1), HttpStatusCode.Created);
+
+    private static Task<HttpResponseMessage> TraverseHub(TraversalRequest request, CancellationToken token) =>
+        request.Start == Hub
+            ? Task.FromResult(Json(new TraversalResult("snapshot",
+                [new TraversalPath([Step(Hub, A, "hands off")]), new TraversalPath([Step(Hub, B, "ships")])], [], false,
+                [Entity(Hub), Entity(A), Entity(B)])))
+            : Traverse(request, token);
+
     private static Task<HttpResponseMessage> Traverse(TraversalRequest request, CancellationToken _) =>
         Task.FromResult(Json(new TraversalResult("snapshot", [], [], false, [Entity(request.Start)])));
 
@@ -437,13 +723,55 @@ public sealed class GraphExplorerArrangementTests
         public ConcurrentQueue<OpenArrangementRequest> Opens { get; } = new();
         public ConcurrentQueue<string> OpenPaths { get; } = new();
         public ConcurrentQueue<CreateAnnotation> Notes { get; } = new();
+        public ConcurrentQueue<ArrangementDraft> Drafts { get; } = new();
+        public ConcurrentQueue<string> Fetches { get; } = new();
+        public ConcurrentQueue<(string Path, ArrangementChanges Changes)> Saves { get; } = new();
+        public ConcurrentQueue<(string Path, RenameArrangementRequest Request)> Renames { get; } = new();
+        public ConcurrentQueue<(string Path, DeleteArrangementRequest Request)> Deletes { get; } = new();
         public bool CanManage { get; init; }
+        public Func<ArrangementDraft, HttpResponseMessage> Create { get; init; } = _ => Created();
+        public Func<ArrangementChanges, HttpResponseMessage> Save { get; init; } =
+            changes => Json(new ArrangementSaved(ArrangementId, changes.ExpectedVersion + 1, 1));
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var path = request.RequestUri!.AbsolutePath;
             if (path == "/api/session")
                 return Json(new WorkspaceSession(true, CanManage));
+            if (path == "/api/arrangements" && request.Method == HttpMethod.Post)
+            {
+                var draft = (await request.Content!.ReadFromJsonAsync<ArrangementDraft>(WorkspaceJson.Options, token))!;
+                Drafts.Enqueue(draft);
+                return Create(draft);
+            }
+            if (path.StartsWith("/api/arrangements/", StringComparison.Ordinal) && !path.EndsWith("/open", StringComparison.Ordinal))
+            {
+                if (request.Method == HttpMethod.Get)
+                {
+                    Fetches.Enqueue(path);
+                    var last = Drafts.Last();
+                    return Json(Record with { Id = SavedId, Name = last.Name, Focus = last.Focus, Direction = last.Direction,
+                        Viewport = last.Viewport, Positions = last.Positions });
+                }
+                if (request.Method == HttpMethod.Put)
+                {
+                    var changes = (await request.Content!.ReadFromJsonAsync<ArrangementChanges>(WorkspaceJson.Options, token))!;
+                    Saves.Enqueue((path, changes));
+                    return Save(changes);
+                }
+                if (path.EndsWith("/rename", StringComparison.Ordinal))
+                {
+                    var rename = (await request.Content!.ReadFromJsonAsync<RenameArrangementRequest>(WorkspaceJson.Options, token))!;
+                    Renames.Enqueue((path, rename));
+                    return Json(new ArrangementSaved(ArrangementId, rename.ExpectedVersion + 1, 1));
+                }
+                if (path.EndsWith("/delete", StringComparison.Ordinal))
+                {
+                    var delete = (await request.Content!.ReadFromJsonAsync<DeleteArrangementRequest>(WorkspaceJson.Options, token))!;
+                    Deletes.Enqueue((path, delete));
+                    return new HttpResponseMessage(HttpStatusCode.NoContent);
+                }
+            }
             if (path == "/api/contributions/annotations")
             {
                 Notes.Enqueue((await request.Content!.ReadFromJsonAsync<CreateAnnotation>(WorkspaceJson.Options, token))!);
