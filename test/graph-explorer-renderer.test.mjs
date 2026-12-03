@@ -566,3 +566,18 @@ test('metrics record the longest drag gap separately from input', async () => {
   assert.equal(view.longestDragGapMs, 120);
   assert.equal(view.longestInputGapMs, 0);
 });
+
+test('a held position applies to a node that arrives in a later render of the generation', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    const { cellKey } = await import(new URL('graph-diagram.mjs', web));
+    renderer.render(modelOf(1, 1, ['a'], [], { held: { b: { x: 900, y: 40 } } }));
+    flush();
+    renderer.render(modelOf(1, 2, ['a', 'b'], [['a', 'b']]));
+    flush();
+    assert.deepEqual(cy.getElementById('b').position(), { x: 900, y: 40 });
+    renderer.render(modelOf(1, 3, ['a', 'b', 'c'], [['b', 'c']]));
+    flush();
+    assert.notEqual(cellKey(cy.getElementById('c').position()), cellKey({ x: 900, y: 40 }));
+  } finally { renderer.dispose(); cy.destroy(); }
+});

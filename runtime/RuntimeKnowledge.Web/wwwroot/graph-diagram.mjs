@@ -430,8 +430,14 @@ export function createRenderer(cy, callbacks, options = {}) {
             pendingNodes.push(node.id);
           }
         }
+        for (const [id, spot] of Object.entries(next.held ?? {})) held[id] = { x: spot.x, y: spot.y };
+        // The whole held map of this generation applies to any node the first time it arrives.
+        for (const id of pendingNodes) {
+          if (heldIds.has(id) || !Object.hasOwn(held, id) || Object.hasOwn(positions, id)) continue;
+          putAt(id, held[id].x, held[id].y);
+          heldIds.add(id);
+        }
         for (const [id, spot] of Object.entries(next.held ?? {})) {
-          held[id] = { x: spot.x, y: spot.y };
           if (!nodesById.has(id)) continue;
           putAt(id, spot.x, spot.y);
           if (cy.getElementById(id).empty()) heldIds.add(id);
