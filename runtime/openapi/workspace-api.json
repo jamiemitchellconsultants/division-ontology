@@ -577,7 +577,7 @@
           "Arrangements"
         ],
         "summary": "Open a graph arrangement one page at a time",
-        "description": "Read-only despite POST. Opens an arrangement as a paged saved subgraph on the active snapshot: up to 200 held entities per page, nearest the focus first, with the relationships among the entities of this and earlier pages, and the held keys that are no longer available. The first page also carries the arrangement. Pass nextCursor back as cursor for the next page and stop when it is null; never invent a cursor. A malformed cursor fails 422 invalidCursor, and a cursor issued before a new snapshot or a later save fails 409 staleCursor: open the arrangement again from its first page.",
+        "description": "Read-only despite POST. Opens an arrangement as a paged saved subgraph on the active snapshot: up to 200 held entities per page, nearest the focus first, with the relationships among the entities of this and earlier pages, and the held keys that are no longer available. The first page also carries the arrangement. Pass nextCursor back as cursor for the next page and stop when it is null; never invent a cursor. A malformed cursor fails 422 invalidCursor, and a cursor issued before a new snapshot or a later save fails 409 staleCursor: open the arrangement again from its first page. A page whose serialized response would exceed the 5 MiB response budget fails 422 responseBudgetExceeded and returns nothing, so its cursor does not advance.",
         "operationId": "openArrangement",
         "parameters": [
           {
@@ -676,7 +676,7 @@
             ]
           },
           "422": {
-            "description": "Unprocessable Entity. Codes: invalidCursor",
+            "description": "Unprocessable Entity. Codes: invalidCursor, responseBudgetExceeded",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -685,7 +685,8 @@
               }
             },
             "x-workspace-codes": [
-              "invalidCursor"
+              "invalidCursor",
+              "responseBudgetExceeded"
             ]
           },
           "500": {

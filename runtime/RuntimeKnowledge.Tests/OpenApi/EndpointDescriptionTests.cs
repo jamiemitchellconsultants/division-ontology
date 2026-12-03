@@ -59,7 +59,7 @@ public sealed class EndpointDescriptionTests
         { "post", "/api/arrangements/{id}/delete", "Delete a graph arrangement", "Arrangements", Read, "204 none", "DeleteArrangementRequest",
             ["arrangementNotFound", "arrangementNotAllowed", "versionConflict", "snapshotUnavailable", "writesPaused"] },
         { "post", "/api/arrangements/{id}/open", "Open a graph arrangement one page at a time", "Arrangements", Read, "200 ArrangementOpenPage", "OpenArrangementRequest",
-            ["arrangementNotFound", "invalidCursor", "staleCursor", "snapshotUnavailable"] },
+            ["arrangementNotFound", "invalidCursor", "staleCursor", "snapshotUnavailable", "responseBudgetExceeded"] },
         { "post", "/api/contributions/annotations", "Create an annotation", "Contributions", Manage, "201 ContributionResult", "CreateAnnotation",
             ["invalidAnnotation", "endpointUnavailable", "snapshotUnavailable", "writesPaused"] },
         { "post", "/api/contributions/relationships", "Create a runtime relationship", "Contributions", Manage, "201 ContributionResult", "CreateRelationship",

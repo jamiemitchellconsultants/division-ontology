@@ -288,6 +288,30 @@ public sealed class ArrangementApiTests
         await AssertProblemAsync(await OpenPageAsync(second, saved.Id, page.NextCursor), HttpStatusCode.Conflict, "staleCursor");
     }
 
+    [Fact]
+    public async Task An_open_page_over_the_response_budget_is_refused_whole_on_both_hosts()               // ADR 0042, ADR 0050
+    {
+        await using var api = await OpenAsync();
+        var reader = api.ClientWithToken(Read);
+        var saved = await CreateAsync(reader, Draft(api.Scenario));
+        // A runtime relationship between two held entities, whose explanation escapes to more than the 5 MiB budget.
+        await new RuntimeKnowledge.Store.ContributionStore(api.Scenario.Db).ApplyAsync(api.Scenario.Actor,
+            new CreateRelationship(api.Scenario.Hub, Scenario.TraversalKey("s0"),
+                RelationshipMeaning.Custom("Feeds", new string('"', 3 * 1024 * 1024))), CancellationToken.None);
+
+        using var response = await OpenPageAsync(reader, saved.Id, null);
+        Assert.DoesNotContain("rel=\"next\"", Links(response));
+        Assert.DoesNotContain("arrangement\"", Links(response));
+        await AssertProblemAsync(response, (HttpStatusCode)422, "responseBudgetExceeded");
+
+        var refused = await api.CreateLambdaHost().FunctionHandlerAsync(ContributionResponseBudgetTests.Request(
+                $"/api/arrangements/{saved.Id:D}/open", "{}", reader.DefaultRequestHeaders.Authorization?.ToString()),
+            new ContributionResponseBudgetTests.FixtureContext());
+        Assert.Equal(422, refused.StatusCode);
+        Assert.Contains("responseBudgetExceeded", refused.Body);
+        Assert.DoesNotContain("entities", refused.Body);
+    }
+
     public static TheoryData<string> CraftedCursors => new()
     {
         "x",

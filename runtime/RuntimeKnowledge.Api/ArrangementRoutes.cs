@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using RuntimeKnowledge.Contracts;
 using RuntimeKnowledge.Store;
 
@@ -83,10 +84,15 @@ internal static class ArrangementRoutes
                     ?? throw NotFound();
                 if (page.Arrangement is not null) WorkspaceLinks.Append(context, WorkspaceLinks.Arrangement(id));
                 WorkspaceLinks.Append(context, WorkspaceLinks.ArrangementOpenNext(id, page.NextCursor));
-                return page;
+                // A page is refused whole when it exceeds the response budget, so no cursor advances past it (ADR 0042, ADR 0050).
+                ContributionResponseBudget.PrepareHeaders(context);
+                return ContributionReadRoutes.BoundedJson(
+                    JsonSerializer.SerializeToUtf8Bytes(page, ContributionReadRoutes.WireOptions), context, "arrangementOpen");
             })
             .WithSummary("Open a graph arrangement one page at a time").WithTags(Arrangements)
-            .ProducesWorkspaceErrors("arrangementNotFound", "invalidCursor", "staleCursor", "snapshotUnavailable")
+            .Produces<ArrangementOpenPage>()
+            .ProducesWorkspaceErrors("arrangementNotFound", "invalidCursor", "staleCursor", "snapshotUnavailable",
+                "responseBudgetExceeded")
             .WithMetadata(new RequestExamples([("firstPage", OpenApiExamples.OpenArrangement),
                 ("nextPage", OpenApiExamples.OpenArrangementNextPage)]));
     }
