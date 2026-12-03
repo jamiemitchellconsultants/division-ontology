@@ -111,6 +111,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [101](#entry-fix-reject-altered-traversal-cursors-whose-frontier-is-not-a-walk) | 2026-12-03 | fix: reject altered traversal cursors whose frontier is not a walk | product | - Validate restored frontiers against the same walk rules as the forward traversal, and reject violations as `invalidCursor`. - Keep cursors unsigned, as ADR 0020 decided. |
 | [102](#entry-let-phase-prs-link-and-retire-other-features-adrs) | 2026-12-03 | Let phase PRs link and retire other features' ADRs | product | ADRs stay owned by their feature, but another feature may retire one. It may change the status to superseded or deprecated and set `superseded-by` to an ADR that lists it in `supersedes`, and nothing else. |
 | [103](#entry-fix-stop-a-cached-graph-module-blanking-the-diagram-on-click) | 2026-12-03 | fix: stop a cached graph module blanking the diagram on click | product | The module URL names its content: a build-time hash of `graph-diagram.mjs` goes into the import path. Both Caddy configurations also send `no-cache` for static files, as production does. |
+| [104](#entry-ci-push-narrative-refreshes-with-the-division-writer-app-token) | 2026-12-03 | ci: push narrative refreshes with the division-writer App token | product | Narrative refreshes now push with the division-writer App token, so the push starts the required checks itself. `GITHUB_TOKEN` is kept only as a fallback for repositories where the App isn't configured. |
 
 ---
 
@@ -2830,3 +2831,23 @@ A change to `graph-diagram.mjs` changes its URL, so browsers fetch it again, and
 ---
 
 AI-Fingerprint: sha256:e9434dd19c2a
+
+---
+
+<a id="entry-ci-push-narrative-refreshes-with-the-division-writer-app-token"></a>
+
+## Entry 104 — 2026-12-03 — ci: push narrative refreshes with the division-writer App token
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Narrative proposal PRs are refreshed automatically whenever `main` moves. The refresh push used `GITHUB_TOKEN`, which by GitHub's design starts no workflows. Each refreshed proposal was left without its required `merge-policy` check until someone noticed and started it by hand.
+
+## Decision
+
+Narrative refreshes now push with the division-writer App token, so the push starts the required checks itself. `GITHUB_TOKEN` is kept only as a fallback for repositories where the App isn't configured.
+
+## Consequences
+
+Refreshed proposals become mergeable without manual intervention. The division-writer App now also writes to `automation/narrative-pr-*` branches, which widens where its credential is used. Newly created proposals are still opened with `GITHUB_TOKEN`, so their checks still have to be started by hand. If a refresh merges workflow-file changes from `main`, the push still needs a `workflows` permission that neither token has, and the action skips that branch with a warning, the same as before.
