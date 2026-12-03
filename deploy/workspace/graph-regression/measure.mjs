@@ -55,7 +55,7 @@ export function checkHeld(before, after) {
 }
 
 export function checkDragGap(ms) {
-  return typeof ms === 'number' && ms <= dragBoundMs
+  return typeof ms === 'number' && ms > 0 && ms <= dragBoundMs
     ? { ok: true, maximum: ms, reasons: [] }
-    : { ok: false, maximum: ms ?? null, reasons: ['Drag-to-frame gap ' + ms + ' ms exceeds ' + dragBoundMs + ' ms'] };
+    : { ok: false, maximum: ms ?? null, reasons: [typeof ms === 'number' && ms > 0 ? 'Drag-to-frame gap ' + ms + ' ms exceeds ' + dragBoundMs + ' ms' : 'No drag gap was recorded, so no drag was observed'] };
 }

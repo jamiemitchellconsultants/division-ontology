@@ -56,3 +56,9 @@ test('drag gaps pass at 200 ms and fail above', async () => {
   assert.equal(checkDragGap(200).ok, true);
   assert.equal(checkDragGap(200.1).ok, false);
 });
+
+test('a drag gap of zero or undefined means no drag was observed and fails', async () => {
+  const { checkDragGap } = await import('../deploy/workspace/graph-regression/measure.mjs');
+  assert.equal(checkDragGap(0).ok, false);
+  assert.equal(checkDragGap(undefined).ok, false);
+});

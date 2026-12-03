@@ -205,31 +205,57 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
   }
 
   stage('measure held positions and drag responsiveness while expansion runs');
+  const heldWatcher = listen(page);
   await page.goto(url);
   await page.locator('[data-graph-diagram]').waitFor();
   await until('the first draw', async () => (await metrics(page))?.firstViewMs !== null && (await metrics(page)));
   const dragBox = await page.locator('[data-graph-diagram]').boundingBox();
-  const drawn = ((await withDiagram(page, 'inspectState'))?.nodes ?? []).map(node => node.id);
   const heldIds = [];
-  for (const id of drawn) {
-    const spot = await withDiagram(page, 'renderedPosition', id);
-    if (!spot || spot.x < 40 || spot.y < 40 || spot.x > dragBox.width - 40 || spot.y > dragBox.height - 40) continue;
-    await page.mouse.move(dragBox.x + spot.x, dragBox.y + spot.y);
-    await page.mouse.down();
-    await page.mouse.move(dragBox.x + spot.x + 60, dragBox.y + spot.y + 40, { steps: 8 });
-    await page.mouse.up();
-    heldIds.push(id);
-    if (heldIds.length === 3) break;
+  const dragThree = async fresh => {
+    const dragged = [];
+    const ids = fresh ? ((await withDiagram(page, 'inspectState'))?.nodes ?? []).map(node => node.id) : heldIds;
+    for (const id of ids) {
+      const spot = await withDiagram(page, 'renderedPosition', id);
+      if (!spot || spot.x < 40 || spot.y < 40 || spot.x > dragBox.width - 40 || spot.y > dragBox.height - 40) continue;
+      await page.mouse.move(dragBox.x + spot.x, dragBox.y + spot.y);
+      await page.mouse.down();
+      await page.mouse.move(dragBox.x + spot.x + 60, dragBox.y + spot.y + 40, { steps: 8 });
+      await page.mouse.up();
+      dragged.push(id);
+      if (dragged.length === 3) break;
+    }
+    return dragged;
+  };
+  const expanding = async () => !(await metrics(page))?.stopReason || heldWatcher.pending.size > 0;
+  const expandingAtFirstDrag = await expanding();
+  heldIds.push(...await dragThree(true));
+  const earlyGap = (await metrics(page))?.longestDragGapMs ?? 0;
+  // Zoom out while expansion runs so the loaded graph reaches the cap, then drag the same nodes again at the cap.
+  await page.mouse.move(dragBox.x + dragBox.width / 2, dragBox.y + dragBox.height / 2);
+  for (let gesture = 0; gesture < 60 && (await metrics(page))?.stopReason !== 'CapReached'; gesture++) {
+    if ((await withDiagram(page, 'captureViewport'))?.zoom > 0.1) for (let notch = 0; notch < 4; notch++) await page.mouse.wheel(0, 1000);
+    await pause(200);
   }
   await until('a stop mark after dragging', async () => (await metrics(page))?.stopReason);
-  const pick = positions => Object.fromEntries(heldIds.filter(id => positions[id]).map(id => [id, positions[id]]));
-  const held = pick(await withDiagram(page, 'modelPositions'));
-  const dragGap = checkDragGap((await metrics(page))?.longestDragGapMs);
-  const heldChecks = [];
-  const settle = async () => {
-    await pause(500);
-    await until('a stop mark', async () => (await metrics(page))?.stopReason);
+  const quiet = async () => {
+    let last = -1, since = Date.now();
+    await until('expansion and requests to go quiet', async () => {
+      const count = (await metrics(page))?.loadedNodes ?? 0;
+      if (count !== last || heldWatcher.pending.size > 0) { last = count; since = Date.now(); return false; }
+      return Date.now() - since >= 800;
+    });
   };
+  await quiet();
+  const reachedCap = (await metrics(page))?.stopReason === 'CapReached';
+  const loadedAtCap = (await metrics(page))?.loadedNodes ?? 0;
+  const lateDrag = await dragThree(false);
+  const dragPick = positions => Object.fromEntries(heldIds.filter(id => positions[id]).map(id => [id, positions[id]]));
+  const lateGap = (await metrics(page))?.longestDragGapMs ?? 0;
+  const pick = dragPick;
+  const held = pick(await withDiagram(page, 'modelPositions'));
+  const dragGap = checkDragGap(Math.max(earlyGap, lateGap));
+  const heldChecks = [];
+  const settle = quiet;
   const record = async step => {
     const after = pick(await withDiagram(page, 'modelPositions'));
     const check = checkHeld(held, after);
@@ -253,8 +279,10 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
   await page.locator('[data-graph-diagram]').waitFor();
   await settle();
   await record('reload');
-  report.samples.held = { dragged: heldIds, longestDragGapMs: dragGap.maximum, dragBoundMs, steps: heldChecks };
+  report.samples.held = { dragged: heldIds, redragged: lateDrag, expandingAtFirstDrag, reachedCap, loadedAtCap, cap, longestDragGapMs: dragGap.maximum, dragBoundMs, steps: heldChecks };
   const heldProblems = [...(heldIds.length === 3 ? [] : ['Only ' + heldIds.length + ' nodes could be dragged']),
+    ...(expandingAtFirstDrag ? [] : ['Expansion had already stopped before the first drag']),
+    ...(reachedCap && lateDrag.length === heldIds.length ? [] : ['The loaded graph did not reach the cap (' + loadedAtCap + ' of ' + cap + ' nodes) or the nodes could not be dragged again at the cap']),
     ...dragGap.reasons, ...heldChecks.filter(item => !item.ok).map(item => 'After ' + item.step + ', moved: ' + item.moved.join(', '))];
   if (heldProblems.length) {
     result('FAIL', 'measure held positions', 'three dragged nodes held within 1 unit and drag gaps within ' + dragBoundMs + ' ms', heldProblems.join('; '));
