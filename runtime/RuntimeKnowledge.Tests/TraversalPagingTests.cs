@@ -233,6 +233,96 @@ public sealed class TraversalPagingTests
         Assert.Null(page.NextCursor);
     }
 
+    private static string AlteredPath(TraversalCursorPayload payload, params string[] references) =>
+        TraversalCursor.Encode(payload with
+        {
+            Resume = new TraversalResume(references.Distinct().ToArray(),
+                [new TraversalPending(references.Select(reference => Array.IndexOf(references.Distinct().ToArray(), reference)).ToArray())], null)
+        });
+
+    private static async Task AssertRestartAsync(HttpClient reader, TraversalRequest request, string cursor)
+    {
+        using var response = await reader.PostAsJsonAsync("/api/traverse", request with { Cursor = cursor }, WorkspaceJson.Options);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        var problem = JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync());
+        Assert.Equal("invalidCursor", problem.GetProperty("code").GetString());
+        Assert.Contains("Restart the traversal from the first page", problem.GetProperty("title").GetString());
+        Assert.False(problem.TryGetProperty("paths", out _));
+    }
+
+    [Fact]
+    public async Task AlteredFrontierWithAnEdgeNotTouchingTheWalkFailsAsInvalidCursor()
+    {
+        var s = await Scenario.OpenAsync();
+        await s.ActivateTraversalAsync("branches");
+        var (payload, request) = await BranchesCursorAsync(s);
+        await using var api = new ApiFixture(s, "Entra");
+
+        await AssertRestartAsync(api.ClientWithToken(["ReadKnowledgeGraph"]), request, AlteredPath(payload, PublishedRef("s00-l00")));
+    }
+
+    [Fact]
+    public async Task AlteredFrontierAgainstTheRequestedDirectionFailsAsInvalidCursor()
+    {
+        var s = await Scenario.OpenAsync();
+        await s.ActivateTraversalAsync("branches");
+        var (payload, request) = await BranchesCursorAsync(s);
+        await using var api = new ApiFixture(s, "Entra");
+
+        await AssertRestartAsync(api.ClientWithToken(["ReadKnowledgeGraph"]), request with { Direction = "incoming" },
+            AlteredPath(payload with { Direction = "incoming" }, PublishedRef("h-m0")));
+    }
+
+    [Fact]
+    public async Task AlteredPendingPathAlreadyAtMaxDepthFailsAsInvalidCursor()
+    {
+        var s = await Scenario.OpenAsync();
+        await s.ActivateTraversalAsync("branches");
+        var (payload, request) = await BranchesCursorAsync(s);
+        await using var api = new ApiFixture(s, "Entra");
+
+        await AssertRestartAsync(api.ClientWithToken(["ReadKnowledgeGraph"]), request,
+            AlteredPath(payload, PublishedRef("h-m0"), PublishedRef("m0-s0"), PublishedRef("s00-l00")));
+    }
+
+    [Fact]
+    public async Task AlteredFrontierThatRevisitsANodeFailsAsInvalidCursor()
+    {
+        var s = await Scenario.OpenAsync();
+        await s.ActivateTraversalAsync("branches");
+        var (payload, request) = await BranchesCursorAsync(s);
+        await using var api = new ApiFixture(s, "Entra");
+
+        await AssertRestartAsync(api.ClientWithToken(["ReadKnowledgeGraph"]), request with { Direction = "both" },
+            AlteredPath(payload with { Direction = "both" }, PublishedRef("h-m0"), PublishedRef("h-m0")));
+    }
+
+    [Fact]
+    public async Task AlteredFrontierWithAnUnavailableRuntimeStepFailsUnlessUnavailableIsIncluded()
+    {
+        var s = await Scenario.OpenAsync();
+        await s.ActivateTraversalAsync("busy");
+        var relationship = await new ContributionStore(s.Db).ApplyAsync(s.Actor, new CreateRelationship(s.Hub,
+            Scenario.TraversalKey("leaf149"), RelationshipMeaning.Custom("gone", "Unavailable after refresh.")), CancellationToken.None);
+        await s.ActivateTraversalAsync("trimmed");
+        var page = await s.Graph.TraverseAsync(new TraversalRequest(s.Hub, MaxDepth: 2), CancellationToken.None);
+        var request = new TraversalRequest(s.Hub, MaxDepth: 2);
+        var payload = new TraversalCursorPayload(1, s.Hub.StorageKey, "outgoing", 2, false, page.SnapshotId,
+            await JournalHeadAsync(s), new TraversalResume([], [], null));
+        var step = "r:" + relationship.Id.ToString("D");
+        await using var api = new ApiFixture(s, "Entra");
+        var reader = api.ClientWithToken(["ReadKnowledgeGraph"]);
+
+        await AssertRestartAsync(reader, request, AlteredPath(payload, step));
+
+        using var included = await reader.PostAsJsonAsync("/api/traverse", request with
+        {
+            IncludeUnavailable = true,
+            Cursor = AlteredPath(payload with { IncludeUnavailable = true }, step)
+        }, WorkspaceJson.Options);
+        Assert.Equal(HttpStatusCode.OK, included.StatusCode);
+    }
+
     [Fact]
     public async Task UnresolvableAlteredFrontierFailsAsInvalidCursor()
     {
