@@ -62,10 +62,17 @@ else
 
     @if (frame is not null)
     {
+        @* B9: an arrangement whose paging was cut short or went stale is not all drawn, so saving it now would drop the
+           entities it has not merged yet. Save waits until Reload or Retry has finished opening it. *@
         <ArrangementControls Open="arrangements.Open" CanManage="@(session?.CanManage == true)" CanSave="diagramAvailable"
-            Loading="@(pending is not null)" Capture="CaptureArrangement"
+            Loading="@(pending is not null || ArrangementUnfinished)" Capture="CaptureArrangement" Entry="routeEntry"
             OnSaved="ArrangementSaved" OnRenamed="ArrangementRenamed" OnDeleted="ArrangementDeleted" />
+        @if (pending is null && ArrangementUnfinished)
+        {
+            <p role="status" data-arrangement-unfinished>@(frame.View.OutOfDate ? "Reload" : "Retry") to finish opening the arrangement before saving.</p>
+        }
     }
+    <p role="status" aria-live="polite" data-graph-arrangement-notice>@arrangementNotice</p>
 
     @if (lastSaved is { } saved)
     {
@@ -234,6 +241,16 @@ else
     private GraphContributionSaved? lastSaved;
     private PublishedKey? savedFocus;
     private bool invalidEntry, refreshed, diagramAvailable;
+    // Counts route entries, so a save that started under one entry is not applied under the next (ArrangementControls).
+    private long routeEntry;
+    private bool disposed;
+    // R24: said politely when an arrangement open here was deleted elsewhere and the view was kept.
+    private string? arrangementNotice;
+    // The address Save as or Delete put the view in, while it is still the address (ReplaceAddress).
+    private string? replacedAddress;
+
+    // The open arrangement's exploration whose later pages have not all merged: a stale page or a failed one cut it short.
+    private bool ArrangementUnfinished => frame is not null && frame.View.Generation == arrangementGeneration && !arrangementPaged;
 
     private string Heading => frame is null ? "Knowledge graph" : Name(frame.Focus);
     private string DiagramModulePath => GraphDiagramModule.Path(diagramAttempt);
@@ -360,20 +377,45 @@ else
     // B8: the saved arrangement is the open one, and every entity it holds is held. The view stays as it is.
     private void ArrangementSaved(ArrangementRecord record)
     {
+        if (disposed) return;
         arrangements.Opened(record);
         memory.Hold(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
         if (Id == record.Id) return;
         // R19: the address names the arrangement that is open now, so a refresh or a copied address opens it, not the
         // graph or arrangement the reader started from. The route entry is the new address already, so arriving there
         // keeps this view, its held positions and the open record instead of opening the arrangement again.
-        entry = ("", record.Id, null, null, null);
-        Navigation.NavigateTo($"graph/arrangement/{record.Id:D}", replace: true);
+        ReplaceAddress(("", record.Id, null, null, null), $"graph/arrangement/{record.Id:D}");
     }
 
-    private void ArrangementRenamed(ArrangementRecord record) => arrangements.Opened(record);
+    private void ArrangementRenamed(ArrangementRecord record)
+    {
+        if (!disposed) arrangements.Opened(record);
+    }
 
-    // B10: after a delete the graph stays as it is, and no arrangement is open.
-    private void ArrangementDeleted() => arrangements.Closed();
+    // B10: after a delete the graph stays as it is, and no arrangement is open. The address names the graph on screen
+    // instead of the deleted arrangement, so a refresh shows that graph rather than "no longer exists". As with Save as, the
+    // route entry is the new address already, so arriving there keeps this view.
+    private void ArrangementDeleted()
+    {
+        if (disposed) return;
+        arrangements.Closed();
+        if (frame is not { } current || !WorkspaceLinks.CanGraph(current.Focus)) return;
+        var direction = current.View.Direction;
+        ReplaceAddress((WorkspaceLinks.Encode(current.Focus), null, direction, null, null),
+            $"{WorkspaceLinks.Graph(current.Focus)}?direction={direction}");
+    }
+
+    // Puts the view on screen in the address without opening it again: the route entry is the new address already. Until
+    // the address changes again, any parameters the page is given describe that address, even when they arrive in parts
+    // (a changed query value can be supplied before the router supplies the new route's values), so none of them restarts
+    // the view.
+    private void ReplaceAddress((string, Guid?, string?, string?, string?) route, string address)
+    {
+        if (disposed) return;
+        entry = route;
+        replacedAddress = Navigation.ToAbsoluteUri(address).AbsoluteUri;
+        Navigation.NavigateTo(address, replace: true);
+    }
 
     private Task LoadMoreNode(PublishedKey node) => scheduler.LoadMore(node);
     private Task RetryExpansion() => scheduler.Retry();
@@ -395,8 +437,19 @@ else
     protected override Task OnParametersSetAsync()
     {
         var route = (Key, Id, ResumeDirection, ResumeAction, ResumeId);
+        if (replacedAddress is not null)
+        {
+            if (Navigation.ToAbsoluteUri(Navigation.Uri).AbsoluteUri == replacedAddress)
+            {
+                entry = route;
+                return Task.CompletedTask;
+            }
+            replacedAddress = null;
+        }
         if (entry == route) return Task.CompletedTask;
         entry = route;
+        routeEntry++;
+        arrangementNotice = null;
         CancelRead();
         scheduler.Cancel();
         history.Clear();
@@ -537,7 +590,9 @@ else
         // and expansion still starts after the last one.
         if (!(pending is { Kind: ReadKind.Arrangement } && !arrangementPaged && current.View.Generation == arrangementGeneration))
             CancelRead();
-        DismissError();
+        // A later page's failure still describes this exploration, so its Retry stays to finish opening the arrangement.
+        if (!(failed is { Kind: ReadKind.Arrangement } && !arrangementPaged && current.View.Generation == arrangementGeneration))
+            DismissError();
         refreshed = false;
         frame = current with { Focus = previous.Focus, SelectedId = previous.SelectedId, InspectorOpen = previous.InspectorOpen,
             InspectedFromList = false, ResumeEditor = null, FocusRequest = 0 };
@@ -547,6 +602,7 @@ else
 
     private async Task Read(GraphRead read)
     {
+        GraphRead? fallback = null;
         CancelRead();
         var id = requestId;
         using var cancellation = new CancellationTokenSource();
@@ -587,15 +643,28 @@ else
         {
             // A later read owns the current view.
         }
+        catch (WorkspaceApiException problem) when (id == requestId &&
+            read is { Kind: ReadKind.Arrangement, KeepHeld: true } && problem.Status == System.Net.HttpStatusCode.NotFound &&
+            frame is not null)
+        {
+            // R24: the open arrangement was deleted elsewhere while the reader had it on screen. Restarting it (Reload,
+            // Retry, a save's refresh or a new snapshot) keeps the view: nothing is open any more, and the graph reloads at
+            // the current focus and direction with the held positions as they are.
+            arrangements.Closed();
+            arrangementNotice = "This arrangement was deleted. Your view is kept.";
+            fallback = new(new GraphQuery(frame.Focus, frame.View.Direction), ReadKind.Reload);
+        }
         catch (WorkspaceApiException problem) when (id == requestId)
         {
             error = problem;
             failed = read;
             if (read.Kind == ReadKind.Arrangement && problem.Status == System.Net.HttpStatusCode.NotFound)
             {
-                // The arrangement is gone, so nothing of it stays on screen (B12).
+                // The arrangement's link names one that is gone, so nothing of it stays on screen (B12), and there is no
+                // earlier focus of it to go back to.
                 scheduler.Cancel();
                 frame = null;
+                history.Clear();
             }
         }
         catch (WorkspaceApiException)
@@ -610,6 +679,7 @@ else
                 request = null;
             }
         }
+        if (fallback is not null) await Read(fallback);
     }
 
     // Opens an arrangement (B14): page one replaces the held positions, starts an exploration at the saved focus and
@@ -653,6 +723,7 @@ else
         if (!restart)
             memory.Replace(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
         arrangements.Opened(record);
+        arrangementNotice = null;
         scheduler.Cancel();
         var direction = WorkspaceLinks.IsGraphDirection(record.Direction) ? record.Direction : "both";
         var view = new GraphExploration(record.Focus, direction, ++generation);
@@ -735,6 +806,7 @@ else
 
     public async ValueTask DisposeAsync()
     {
+        disposed = true;
         CancelRead();
         scheduler.Changed -= OnExpansionChanged;
         scheduler.Cancel();

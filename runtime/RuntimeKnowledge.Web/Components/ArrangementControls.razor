@@ -2,24 +2,25 @@
 @inject WorkspaceClient Api
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
+@implements IDisposable
 
 @* B8-B10, B12: save, save as, rename, delete and copy link for the explorer's graph. The dialogs stay inside the
    explorer frame, so the page script sees an open one and leaves Escape to it rather than restoring a maximised graph.
    No button is disabled while a request runs: a disabled button cannot take focus back from a closing dialog (Q5), so
-   each handler refuses to start a second request instead. *@
+   each handler refuses to start a second request instead, and the buttons that refuse say so with aria-disabled. *@
 <div class="actions" role="group" aria-label="Arrangement" data-arrangement-controls>
     @if (CanSave)
     {
         @if (Open is { CanChange: true })
         {
-            <button type="button" data-arrangement-save disabled="@Loading" @onclick="Save">Save</button>
+            <button type="button" data-arrangement-save disabled="@Loading" aria-disabled="@Busy" @onclick="Save">Save</button>
         }
-        <button type="button" data-arrangement-save-as @ref="saveAsButton" disabled="@Loading" @onclick="() => Ask(Prompt.SaveAs)">Save as</button>
+        <button type="button" data-arrangement-save-as @ref="saveAsButton" disabled="@Loading" aria-disabled="@Busy" @onclick="() => Ask(Prompt.SaveAs)">Save as</button>
     }
     @if (Open is { CanChange: true })
     {
-        <button type="button" data-arrangement-rename @ref="renameButton" @onclick="() => Ask(Prompt.Rename)">Rename</button>
-        <button type="button" data-arrangement-delete @ref="deleteButton" @onclick="() => Ask(Prompt.Delete)">Delete</button>
+        <button type="button" data-arrangement-rename @ref="renameButton" aria-disabled="@Busy" @onclick="() => Ask(Prompt.Rename)">Rename</button>
+        <button type="button" data-arrangement-delete @ref="deleteButton" aria-disabled="@Busy" @onclick="() => Ask(Prompt.Delete)">Delete</button>
     }
     @if (Open is not null)
     {
@@ -41,7 +42,7 @@
             <div class="actions">
                 @if (clash)
                 {
-                    <button type="button" data-arrangement-pick-another @ref="pickAnotherButton" @onclick="PickAnother">Pick another name</button>
+                    <button type="button" data-arrangement-pick-another @ref="pickAnotherButton" aria-disabled="@Busy" @onclick="PickAnother">Pick another name</button>
                     @if (prompt == Prompt.SaveAs)
                     {
                         <button type="button" data-arrangement-replace @onclick="Replace">Replace</button>
@@ -86,6 +87,9 @@
     [Parameter] public EventCallback<ArrangementRecord> OnSaved { get; set; }
     [Parameter] public EventCallback<ArrangementRecord> OnRenamed { get; set; }
     [Parameter] public EventCallback OnDeleted { get; set; }
+    /// <summary>The explorer's route entry. A result that arrives after it changed, or after the controls have gone, only
+    /// says what happened: it does not open, rename or close anything, nor change the address.</summary>
+    [Parameter] public long Entry { get; set; }
 
     private enum Prompt { None, SaveAs, Rename, Delete }
 
@@ -99,6 +103,15 @@
     // The Save as draft the server refused for its name, sent again unchanged by Replace (B8).
     private ArrangementDraft? clashing;
     private ElementReference nameDialog, deleteDialog, nameInput, pickAnotherButton, saveAsButton, renameButton, deleteButton;
+    private bool disposed;
+
+    // Q5: a button that refuses clicks while a request runs stays focusable and says it is unavailable.
+    private string? Busy => busy ? "true" : null;
+
+    // Whether a request that started under the given route entry may still change the explorer.
+    private bool Current(long started) => !disposed && Entry == started;
+
+    public void Dispose() => disposed = true;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -158,6 +171,7 @@
         if (busy || Open is not { CanChange: true } open) return;
         busy = true;
         status = null;
+        var started = Entry;
         try
         {
             var parts = await Capture();
@@ -169,6 +183,7 @@
             var saved = await Api.SaveArrangement(open.Id,
                 new ArrangementChanges(open.Version, parts.Focus, parts.Direction, parts.View, parts.Positions));
             status = $"Saved “{open.Name}”.";
+            if (!Current(started)) return;
             await OnSaved.InvokeAsync(open with
             {
                 Version = saved.Version, Focus = parts.Focus, Direction = parts.Direction, Viewport = parts.View, Positions = parts.Positions
@@ -206,6 +221,7 @@
     {
         busy = true;
         dialogStatus = null;
+        var started = Entry;
         try
         {
             var parts = await Capture();
@@ -214,7 +230,7 @@
                 Tell(Unavailable);
                 return;
             }
-            await Create(new ArrangementDraft(chosen, Personal, parts.Focus, parts.Direction, parts.View, parts.Positions));
+            await Create(new ArrangementDraft(chosen, Personal, parts.Focus, parts.Direction, parts.View, parts.Positions), started);
         }
         finally
         {
@@ -226,9 +242,10 @@
     {
         if (busy || clashing is not { } draft) return;
         busy = true;
+        var started = Entry;
         try
         {
-            await Create(draft with { ReplaceExisting = true });
+            await Create(draft with { ReplaceExisting = true }, started);
         }
         finally
         {
@@ -238,13 +255,14 @@
 
     private void PickAnother()
     {
+        if (busy) return;
         clash = false;
         clashing = null;
         dialogStatus = null;
         focusName = true;
     }
 
-    private async Task Create(ArrangementDraft draft)
+    private async Task Create(ArrangementDraft draft, long started)
     {
         ArrangementSaved saved;
         try
@@ -269,12 +287,19 @@
             Tell($"Could not save “{draft.Name}”. {problem.Message}");
             return;
         }
+        if (disposed) return;
         await ClosePrompt();
+        // A save that finishes after the reader moved on is not opened over what they moved to.
+        if (!Current(started))
+        {
+            status = $"Saved “{draft.Name}”.";
+            return;
+        }
         try
         {
             var record = await Api.GetArrangement(saved.Id);
             status = $"Saved “{record.Name}”.";
-            await OnSaved.InvokeAsync(record);
+            if (Current(started)) await OnSaved.InvokeAsync(record);
         }
         catch (WorkspaceApiException problem)
         {
@@ -288,12 +313,14 @@
         if (Open is not { CanChange: true } open) return;
         busy = true;
         dialogStatus = null;
+        var started = Entry;
         try
         {
             var saved = await Api.RenameArrangement(open.Id, new RenameArrangementRequest(open.Version, chosen));
+            if (disposed) return;
             await ClosePrompt();
             status = $"Renamed to “{chosen}”.";
-            await OnRenamed.InvokeAsync(open with { Name = chosen, Version = saved.Version });
+            if (Current(started)) await OnRenamed.InvokeAsync(open with { Name = chosen, Version = saved.Version });
         }
         catch (WorkspaceApiException problem) when (problem.Code == "arrangementNameTaken" && prompt != Prompt.None)
         {
@@ -318,6 +345,7 @@
         if (busy || Open is not { CanChange: true } open) return;
         busy = true;
         dialogStatus = null;
+        var started = Entry;
         try
         {
             try
@@ -329,8 +357,9 @@
             {
                 status = $"“{open.Name}” no longer exists.";
             }
+            if (disposed) return;
             await ClosePrompt();
-            await OnDeleted.InvokeAsync();
+            if (Current(started)) await OnDeleted.InvokeAsync();
         }
         catch (WorkspaceApiException problem)
         {
