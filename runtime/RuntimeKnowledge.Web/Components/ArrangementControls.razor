@@ -4,20 +4,22 @@
 @inject NavigationManager Navigation
 
 @* B8-B10, B12: save, save as, rename, delete and copy link for the explorer's graph. The dialogs stay inside the
-   explorer frame, so the page script sees an open one and leaves Escape to it rather than restoring a maximised graph. *@
+   explorer frame, so the page script sees an open one and leaves Escape to it rather than restoring a maximised graph.
+   No button is disabled while a request runs: a disabled button cannot take focus back from a closing dialog (Q5), so
+   each handler refuses to start a second request instead. *@
 <div class="actions" role="group" aria-label="Arrangement" data-arrangement-controls>
     @if (CanSave)
     {
         @if (Open is { CanChange: true })
         {
-            <button type="button" data-arrangement-save disabled="@(busy || Loading)" @onclick="Save">Save</button>
+            <button type="button" data-arrangement-save disabled="@Loading" @onclick="Save">Save</button>
         }
-        <button type="button" data-arrangement-save-as @ref="saveAsButton" disabled="@(busy || Loading)" @onclick="() => Ask(Prompt.SaveAs)">Save as</button>
+        <button type="button" data-arrangement-save-as @ref="saveAsButton" disabled="@Loading" @onclick="() => Ask(Prompt.SaveAs)">Save as</button>
     }
     @if (Open is { CanChange: true })
     {
-        <button type="button" data-arrangement-rename disabled="@busy" @onclick="() => Ask(Prompt.Rename)">Rename</button>
-        <button type="button" data-arrangement-delete disabled="@busy" @onclick="() => Ask(Prompt.Delete)">Delete</button>
+        <button type="button" data-arrangement-rename @ref="renameButton" @onclick="() => Ask(Prompt.Rename)">Rename</button>
+        <button type="button" data-arrangement-delete @ref="deleteButton" @onclick="() => Ask(Prompt.Delete)">Delete</button>
     }
     @if (Open is not null)
     {
@@ -26,7 +28,8 @@
 </div>
 <p role="status" aria-live="polite" data-arrangement-status>@status</p>
 
-<dialog @ref="nameDialog" class="graph-arrangement-dialog" data-arrangement-name-dialog aria-labelledby="arrangement-name-title" @onclose="PromptClosed">
+<dialog @ref="nameDialog" class="graph-arrangement-dialog" data-arrangement-name-dialog aria-labelledby="arrangement-name-title"
+    data-arrangement-busy="@(busy ? "true" : null)" @onclose="PromptClosed">
     @if (prompt is Prompt.SaveAs or Prompt.Rename)
     {
         <form @onsubmit="SubmitName">
@@ -38,32 +41,33 @@
             <div class="actions">
                 @if (clash)
                 {
-                    <button type="button" data-arrangement-pick-another disabled="@busy" @onclick="PickAnother">Pick another name</button>
+                    <button type="button" data-arrangement-pick-another @ref="pickAnotherButton" @onclick="PickAnother">Pick another name</button>
                     @if (prompt == Prompt.SaveAs)
                     {
-                        <button type="button" data-arrangement-replace disabled="@busy" @onclick="Replace">Replace</button>
+                        <button type="button" data-arrangement-replace @onclick="Replace">Replace</button>
                     }
                 }
                 else
                 {
-                    <button type="submit" disabled="@busy">@(prompt == Prompt.Rename ? "Rename arrangement" : "Save arrangement")</button>
+                    <button type="submit">@(prompt == Prompt.Rename ? "Rename arrangement" : "Save arrangement")</button>
                 }
-                <button type="button" @onclick="ClosePrompt">Cancel</button>
+                <button type="button" data-arrangement-cancel @onclick="ClosePrompt">Cancel</button>
             </div>
         </form>
     }
 </dialog>
 
 <dialog @ref="deleteDialog" class="graph-arrangement-dialog" data-arrangement-delete-dialog aria-labelledby="arrangement-delete-title"
-    aria-describedby="arrangement-delete-warning" @onclose="PromptClosed">
+    aria-describedby="arrangement-delete-warning"
+    data-arrangement-busy="@(busy ? "true" : null)" @onclose="PromptClosed">
     @if (prompt == Prompt.Delete && Open is { } doomed)
     {
         <h2 id="arrangement-delete-title">Delete “@doomed.Name”?</h2>
         <p id="arrangement-delete-warning">Deleting cannot be undone, and its link will stop working. The graph stays as it is.</p>
         <p role="status" aria-live="polite" data-arrangement-dialog-status>@dialogStatus</p>
         <div class="actions">
-            <button type="button" data-arrangement-confirm-delete disabled="@busy" @onclick="ConfirmDelete">Delete arrangement</button>
-            <button type="button" autofocus @onclick="ClosePrompt">Cancel</button>
+            <button type="button" data-arrangement-confirm-delete @onclick="ConfirmDelete">Delete arrangement</button>
+            <button type="button" data-arrangement-cancel autofocus @onclick="ClosePrompt">Cancel</button>
         </div>
     }
 </dialog>
@@ -88,13 +92,13 @@
     private const string Unavailable = "The diagram is unavailable, so the arrangement could not be saved.";
     private const string Personal = "personal";
 
-    private Prompt prompt;
+    private Prompt prompt, opener;
     private string name = "";
     private string? status, dialogStatus;
-    private bool busy, clash, showPrompt, focusName, focusSaveAs;
+    private bool busy, clash, showPrompt, focusName, focusPickAnother, restoreFocus;
     // The Save as draft the server refused for its name, sent again unchanged by Replace (B8).
     private ArrangementDraft? clashing;
-    private ElementReference nameDialog, deleteDialog, nameInput, saveAsButton;
+    private ElementReference nameDialog, deleteDialog, nameInput, pickAnotherButton, saveAsButton, renameButton, deleteButton;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -108,17 +112,38 @@
             focusName = false;
             await Focus(nameInput);
         }
-        if (focusSaveAs)
+        if (focusPickAnother)
         {
-            // The Delete button that opened the dialog is gone, so focus moves to Save as rather than being lost.
-            focusSaveAs = false;
-            if (CanSave) await Focus(saveAsButton);
+            // The submit button that had focus gave way to the clash's choices.
+            focusPickAnother = false;
+            if (clash) await Focus(pickAnotherButton);
         }
+        // Q5: once a dialog has closed and its request has finished, focus goes back to the button that opened it, or to
+        // Save as when that button has gone (after a delete), never to the page body.
+        if (restoreFocus && !busy && prompt == Prompt.None)
+        {
+            restoreFocus = false;
+            if (FocusTarget() is { } target) await Focus(target);
+        }
+    }
+
+    private ElementReference? FocusTarget()
+    {
+        var changeable = Open is { CanChange: true };
+        return opener switch
+        {
+            Prompt.Rename when changeable => renameButton,
+            Prompt.Delete when changeable => deleteButton,
+            _ when CanSave => saveAsButton,
+            _ => null
+        };
     }
 
     private void Ask(Prompt next)
     {
-        if (busy) return;
+        if (busy || prompt != Prompt.None) return;
+        opener = next;
+        restoreFocus = false;
         prompt = next;
         name = next == Prompt.Rename ? Open?.Name ?? "" : "";
         clash = false;
@@ -186,7 +211,7 @@
             var parts = await Capture();
             if (parts is null)
             {
-                dialogStatus = Unavailable;
+                Tell(Unavailable);
                 return;
             }
             await Create(new ArrangementDraft(chosen, Personal, parts.Focus, parts.Direction, parts.View, parts.Positions));
@@ -228,14 +253,20 @@
         }
         catch (WorkspaceApiException problem) when (problem.Code == "arrangementNameTaken" && !draft.ReplaceExisting)
         {
+            if (prompt == Prompt.None)
+            {
+                status = $"“{draft.Name}” was not saved: you already have an arrangement with that name. Choose Save as to pick another name.";
+                return;
+            }
             clash = true;
             clashing = draft;
+            focusPickAnother = true;
             dialogStatus = $"You already have an arrangement called “{draft.Name}”. Pick another name, or replace that arrangement with this one.";
             return;
         }
         catch (WorkspaceApiException problem)
         {
-            dialogStatus = $"Could not save the arrangement. {problem.Message}";
+            Tell($"Could not save “{draft.Name}”. {problem.Message}");
             return;
         }
         await ClosePrompt();
@@ -264,15 +295,16 @@
             status = $"Renamed to “{chosen}”.";
             await OnRenamed.InvokeAsync(open with { Name = chosen, Version = saved.Version });
         }
-        catch (WorkspaceApiException problem) when (problem.Code == "arrangementNameTaken")
+        catch (WorkspaceApiException problem) when (problem.Code == "arrangementNameTaken" && prompt != Prompt.None)
         {
             // A rename has nothing to replace with, so the only way on is another name.
             clash = true;
+            focusPickAnother = true;
             dialogStatus = $"You already have an arrangement called “{chosen}”. Pick another name.";
         }
         catch (WorkspaceApiException problem)
         {
-            dialogStatus = $"Could not rename “{open.Name}”. {problem.Message}";
+            Tell($"Could not rename “{open.Name}”. {problem.Message}");
         }
         finally
         {
@@ -298,12 +330,11 @@
                 status = $"“{open.Name}” no longer exists.";
             }
             await ClosePrompt();
-            focusSaveAs = true;
             await OnDeleted.InvokeAsync();
         }
         catch (WorkspaceApiException problem)
         {
-            dialogStatus = $"Could not delete “{open.Name}”. {problem.Message}";
+            Tell($"Could not delete “{open.Name}”. {problem.Message}");
         }
         finally
         {
@@ -335,15 +366,26 @@
         await CallPage("graphExplorer.closeDialog", shown);
     }
 
-    // The dialog closed, by Escape, Cancel or a finished action.
+    // B8: "the explorer says whether the save worked". A result that arrives after its dialog has closed is told in the
+    // main status, where it is still seen and announced.
+    private void Tell(string message)
+    {
+        if (prompt == Prompt.None) status = message;
+        else dialogStatus = message;
+    }
+
+    // The dialog closed, by Escape, Cancel or a finished action. The page script refuses Escape while a request runs (the
+    // dialog's data-arrangement-busy), but a browser may still close it, so a late result goes to the main status (Tell).
     private void PromptClosed()
     {
+        if (prompt != Prompt.None) restoreFocus = true;
         prompt = Prompt.None;
         clash = false;
         clashing = null;
         dialogStatus = null;
         showPrompt = false;
         focusName = false;
+        focusPickAnother = false;
     }
 
     private async Task CallPage(string identifier, ElementReference element)

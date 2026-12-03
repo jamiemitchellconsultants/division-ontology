@@ -51,8 +51,18 @@
     scrollTo: function (y) { window.scrollTo(0, y); },
     escapeContext: escapeContext,
     // The arrangement dialogs (B8-B10) are native modal dialogs: Escape closes one, and while one is open the Maximise
-    // Escape above leaves it alone.
-    showDialog: function (dialog) { if (dialog && !dialog.open) dialog.showModal(); },
+    // Escape above leaves it alone. While its request runs (data-arrangement-busy), Escape is refused, so the result is
+    // still shown in the dialog that asked for it (R19).
+    showDialog: function (dialog) {
+      if (!dialog) return;
+      if (!dialog.__arrangementCancel) {
+        dialog.__arrangementCancel = function (event) {
+          if (dialog.hasAttribute('data-arrangement-busy')) event.preventDefault();
+        };
+        dialog.addEventListener('cancel', dialog.__arrangementCancel);
+      }
+      if (!dialog.open) dialog.showModal();
+    },
     closeDialog: function (dialog) { if (dialog && dialog.open) dialog.close(); },
     // Copy link (B12). A browser without clipboard access rejects, and .NET then shows the link instead.
     copyText: function (text) { return navigator.clipboard.writeText(text); },

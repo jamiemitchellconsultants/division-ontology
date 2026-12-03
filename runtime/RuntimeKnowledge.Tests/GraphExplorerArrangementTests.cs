@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Bunit;
+using Bunit.TestDoubles;
 using Microsoft.Extensions.DependencyInjection;
 using RuntimeKnowledge.Contracts;
 using RuntimeKnowledge.Web.Components;
@@ -467,6 +468,7 @@ public sealed class GraphExplorerArrangementTests
         graph.WaitForAssertion(() => Assert.Equal(2, api.Saves.Count));
         Assert.Equal(2, api.Saves.Last().Changes.ExpectedVersion);
         Assert.Empty(api.Drafts);
+        Assert.Empty(Navigation(context).History);
     }
 
     [Fact]
@@ -509,7 +511,7 @@ public sealed class GraphExplorerArrangementTests
 
         graph.Find("button[data-arrangement-pick-another]").Click();
 
-        Assert.Empty(graph.FindAll("button[data-arrangement-replace]"));
+        graph.WaitForAssertion(() => Assert.Empty(graph.FindAll("button[data-arrangement-replace]")));
         graph.Find("dialog[data-arrangement-name-dialog] input").Change("Ordering view, by warehouse");
         graph.Find("dialog[data-arrangement-name-dialog] form").Submit();
         graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view, by warehouse”.", ArrangementStatus(graph)));
@@ -639,6 +641,199 @@ public sealed class GraphExplorerArrangementTests
         Assert.Equal(new HeldPoint(10, 0), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[A]);
     }
 
+    // ---- Task 13 fix round 1: focus after the dialogs (Q5), late results (R19, B8) and the address (R19) ----
+
+    [Fact]
+    public void FocusGoesBackToTheOpenerAfterSaveAsRenameAndCancelAndToSaveAsAfterADelete()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse);
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        SaveAs(graph, "Second view");
+        graph.WaitForAssertion(() => Assert.Equal("Saved “Second view”.", ArrangementStatus(graph)));
+        AssertFocusedLast(context, graph, "button[data-arrangement-save-as]");
+
+        Button(graph, "Rename").Click();
+        graph.WaitForElement("dialog[data-arrangement-name-dialog] input").Change("Third view");
+        graph.Find("dialog[data-arrangement-name-dialog] form").Submit();
+        graph.WaitForAssertion(() => Assert.Equal("Renamed to “Third view”.", ArrangementStatus(graph)));
+        AssertFocusedLast(context, graph, "button[data-arrangement-rename]");
+
+        Button(graph, "Delete").Click();
+        graph.WaitForElement("dialog[data-arrangement-delete-dialog] button[data-arrangement-cancel]").Click();
+        AssertFocusedLast(context, graph, "button[data-arrangement-delete]");
+        graph.WaitForAssertion(() => Assert.Empty(graph.FindAll("button[data-arrangement-confirm-delete]")));
+
+        Button(graph, "Delete").Click();
+        graph.WaitForElement("button[data-arrangement-confirm-delete]").Click();
+        graph.WaitForAssertion(() => Assert.Equal("Deleted “Third view”.", ArrangementStatus(graph)));
+        // The Delete button has gone with the arrangement, so focus lands on Save as rather than the page.
+        AssertFocusedLast(context, graph, "button[data-arrangement-save-as]");
+    }
+
+    [Fact]
+    public void FocusGoesBackToSaveAsAfterReplace()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        {
+            Create = draft => draft.ReplaceExisting ? Created() : Problem(HttpStatusCode.Conflict, "arrangementNameTaken")
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        SaveAs(graph, "Ordering view");
+        // The submit button that had focus gives way to the clash's choices, so focus moves to the first of them.
+        graph.WaitForElement("button[data-arrangement-pick-another]");
+        AssertFocusedLast(context, graph, "button[data-arrangement-pick-another]");
+        graph.Find("button[data-arrangement-replace]").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
+        AssertFocusedLast(context, graph, "button[data-arrangement-save-as]");
+    }
+
+    [Fact]
+    public void EscapeClosingADialogResetsItsState()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        {
+            Create = _ => Problem(HttpStatusCode.Conflict, "arrangementNameTaken")
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        SaveAs(graph, "Ordering view");
+        graph.WaitForElement("button[data-arrangement-replace]");
+
+        // The browser closes a modal dialog on Escape and reports it with a close event.
+        graph.Find("dialog[data-arrangement-name-dialog]").TriggerEvent("onclose", EventArgs.Empty);
+
+        graph.WaitForAssertion(() => Assert.Empty(graph.Find("dialog[data-arrangement-name-dialog]").Children));
+        AssertFocusedLast(context, graph, "button[data-arrangement-save-as]");
+        Button(graph, "Save as").Click();
+        var input = graph.WaitForElement("dialog[data-arrangement-name-dialog] input");
+        Assert.True(string.IsNullOrEmpty(input.GetAttribute("value")));
+        Assert.Empty(graph.FindAll("button[data-arrangement-replace]"));
+        Assert.Equal("", graph.Find("[data-arrangement-dialog-status]").TextContent.Trim());
+        Assert.Single(api.Drafts);
+    }
+
+    [Fact]
+    public void ASaveThatFailsAfterItsDialogClosedIsStillReported()
+    {
+        var answer = new ManualResetEventSlim();
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        {
+            Create = _ => { answer.Wait(TimeSpan.FromSeconds(10)); return Problem(HttpStatusCode.Conflict, "arrangementNameTaken"); }
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        SaveAs(graph, "Ordering view");
+        Assert.True(SpinWait.SpinUntil(() => api.Drafts.Count == 1, TimeSpan.FromSeconds(5)));
+        // While the request runs, Escape is refused and no opener is disabled, so focus always has somewhere to return.
+        graph.WaitForAssertion(() => Assert.Equal("true", graph.Find("dialog[data-arrangement-name-dialog]").GetAttribute("data-arrangement-busy")));
+        Assert.All(graph.FindAll("[data-arrangement-controls] button"), button => Assert.False(button.HasAttribute("disabled")));
+        graph.Find("dialog[data-arrangement-name-dialog]").TriggerEvent("onclose", EventArgs.Empty);
+        answer.Set();
+
+        graph.WaitForAssertion(() => Assert.Equal(
+            "“Ordering view” was not saved: you already have an arrangement with that name. Choose Save as to pick another name.",
+            ArrangementStatus(graph)));
+        Assert.Empty(graph.FindAll("button[data-arrangement-replace]"));
+    }
+
+    [Fact]
+    public async Task SaveAsOnAGraphPutsTheSavedArrangementInTheAddressAndKeepsTheView()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), TraverseHub);
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        FakeDrawing(canvas, (Hub, 1, 1), (A, 2, 2), (B, 3, 3));
+        var graph = context.Render<GraphExplorer>(args => args.Add(component => component.Key, WorkspaceLinks.Encode(Hub)));
+        graph.WaitForAssertion(() => Assert.Equal(3, graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.Count));
+        graph.WaitForAssertion(() => Assert.NotEmpty(canvas.Invocations["render"]));
+        await Move(graph, A, 500, 60);
+
+        SaveAs(graph, "My view");
+        graph.WaitForAssertion(() => Assert.Equal("Saved “My view”.", ArrangementStatus(graph)));
+
+        AssertAddressReplacedWithoutReopening(context, graph, api, opens: 0);
+    }
+
+    [Fact]
+    public void SaveAsOnAnArrangementPutsTheNewArrangementInTheAddressAndKeepsTheView()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse);
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        SaveAs(graph, "My view");
+        graph.WaitForAssertion(() => Assert.Equal("Saved “My view”.", ArrangementStatus(graph)));
+
+        AssertAddressReplacedWithoutReopening(context, graph, api, opens: 2);
+    }
+
+    // The address names the saved arrangement and replaces the old history entry. When the router then arrives at it,
+    // the explorer keeps its view, its held positions and the open arrangement instead of opening it again.
+    private static void AssertAddressReplacedWithoutReopening(BunitContext context, IRenderedComponent<GraphExplorer> graph,
+        ArrangementHandler api, int opens)
+    {
+        var navigation = Navigation(context);
+        Assert.Equal(Link(context, SavedId), navigation.Uri);
+        Assert.True(Assert.Single(navigation.History).Options.ReplaceHistoryEntry);
+        var diagram = graph.FindComponent<GraphDiagram>().Instance;
+        var exploration = diagram.Exploration;
+        var held = diagram.Memory!.Held.ToDictionary();
+        var revision = diagram.Memory.Revision;
+        var traversals = api.Requests.Count;
+
+        graph.Render(args => args.Add(component => component.Id, SavedId));
+
+        Assert.Equal(opens, api.Opens.Count);
+        Assert.Equal(traversals, api.Requests.Count);
+        Assert.Same(exploration, graph.FindComponent<GraphDiagram>().Instance.Exploration);
+        Assert.Equal(revision, diagram.Memory.Revision);
+        Assert.Equal(held, diagram.Memory.Held.ToDictionary());
+        Button(graph, "Copy link").Click();
+        graph.WaitForAssertion(() => Assert.Equal(Link(context, SavedId),
+            context.JSInterop.Invocations["graphExplorer.copyText"].Last().Arguments[0]));
+        Assert.NotEmpty(graph.FindAll("button[data-arrangement-save]"));
+    }
+
+    // The last element given focus through ElementReference.FocusAsync is the controls' button the selector names, and it
+    // can take focus (it is not disabled). bUnit leaves the reference id off elements kept from an earlier render, so the
+    // reference is read from the component. Focus is given after a render and nothing renders after it, so this polls.
+    private static void AssertFocusedLast(BunitContext context, IRenderedComponent<GraphExplorer> graph, string selector)
+    {
+        var field = selector switch
+        {
+            "button[data-arrangement-save-as]" => "saveAsButton",
+            "button[data-arrangement-rename]" => "renameButton",
+            "button[data-arrangement-delete]" => "deleteButton",
+            "button[data-arrangement-pick-another]" => "pickAnotherButton",
+            _ => throw new ArgumentException(selector)
+        };
+        var controls = graph.FindComponent<ArrangementControls>().Instance;
+        var expected = ((Microsoft.AspNetCore.Components.ElementReference)typeof(ArrangementControls)
+            .GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(controls)!).Id;
+        string? Focused() => context.JSInterop.Invocations.Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
+            .Select(call => call.Arguments[0]).LastOrDefault() is Microsoft.AspNetCore.Components.ElementReference element ? element.Id : null;
+        Assert.False(string.IsNullOrEmpty(expected));
+        SpinWait.SpinUntil(() => Focused() == expected, TimeSpan.FromSeconds(5));
+        Assert.Equal(expected, Focused());
+        Assert.False(graph.Find(selector).HasAttribute("disabled"));
+    }
+
     private static void SaveAs(IRenderedComponent<GraphExplorer> graph, string name)
     {
         Button(graph, "Save as").Click();
@@ -654,6 +849,9 @@ public sealed class GraphExplorerArrangementTests
 
     private static string ArrangementStatus(IRenderedComponent<GraphExplorer> graph) =>
         graph.Find("[data-arrangement-status]").TextContent.Trim();
+
+    private static BunitNavigationManager Navigation(BunitContext context) =>
+        Assert.IsType<BunitNavigationManager>(context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>());
 
     private static string Link(BunitContext context, Guid id) =>
         $"{context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().BaseUri}graph/arrangement/{id:D}";
@@ -742,7 +940,7 @@ public sealed class GraphExplorerArrangementTests
             {
                 var draft = (await request.Content!.ReadFromJsonAsync<ArrangementDraft>(WorkspaceJson.Options, token))!;
                 Drafts.Enqueue(draft);
-                return Create(draft);
+                return await Task.Run(() => Create(draft), token);
             }
             if (path.StartsWith("/api/arrangements/", StringComparison.Ordinal) && !path.EndsWith("/open", StringComparison.Ordinal))
             {

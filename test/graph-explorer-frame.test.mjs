@@ -162,6 +162,9 @@ test('Arrangement dialogs open modally and close once, and a closed dialog is le
   const calls = [];
   const dialog = {
     open: false,
+    listeners: [],
+    hasAttribute: () => false,
+    addEventListener(type, listener) { this.listeners.push({ type, listener }); },
     showModal() { calls.push('showModal'); this.open = true; },
     close() { calls.push('close'); this.open = false; }
   };
@@ -185,4 +188,34 @@ test('Copy link writes the text to the clipboard, and a refused clipboard reject
   assert.deepEqual(written, ['https://workspace.test/graph/arrangement/1']);
   const refused = page({ navigator: { clipboard: { writeText: () => Promise.reject(new Error('NotAllowedError')) } } });
   await assert.rejects(() => refused.window.graphExplorer.copyText('x'), /NotAllowedError/);
+});
+
+test('Escape is refused while an arrangement dialog waits for its request, and allowed otherwise', () => {
+  const { window } = page();
+  const attributes = new Set();
+  const listeners = [];
+  const dialog = {
+    open: false,
+    hasAttribute: name => attributes.has(name),
+    addEventListener: (type, listener) => listeners.push({ type, listener }),
+    showModal() { this.open = true; },
+    close() { this.open = false; }
+  };
+  const cancel = () => {
+    const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    for (const item of listeners.filter(entry => entry.type === 'cancel')) item.listener(event);
+    return event.defaultPrevented;
+  };
+
+  window.graphExplorer.showDialog(dialog);
+  window.graphExplorer.closeDialog(dialog);
+  window.graphExplorer.showDialog(dialog);
+
+  // Showing the same dialog again does not add a second listener.
+  assert.equal(listeners.length, 1);
+  assert.equal(cancel(), false);
+  attributes.add('data-arrangement-busy');
+  assert.equal(cancel(), true);
+  attributes.delete('data-arrangement-busy');
+  assert.equal(cancel(), false);
 });

@@ -6,6 +6,7 @@
 @inject WorkspaceClient Api
 @inject GraphExpansionOptions ExpansionOptions
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 
 <PageTitle>Knowledge graph</PageTitle>
 <div class="graph-explorer" data-graph-maximised="@(maximised ? "true" : "false")">
@@ -361,6 +362,12 @@ else
     {
         arrangements.Opened(record);
         memory.Hold(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
+        if (Id == record.Id) return;
+        // R19: the address names the arrangement that is open now, so a refresh or a copied address opens it, not the
+        // graph or arrangement the reader started from. The route entry is the new address already, so arriving there
+        // keeps this view, its held positions and the open record instead of opening the arrangement again.
+        entry = ("", record.Id, null, null, null);
+        Navigation.NavigateTo($"graph/arrangement/{record.Id:D}", replace: true);
     }
 
     private void ArrangementRenamed(ArrangementRecord record) => arrangements.Opened(record);
