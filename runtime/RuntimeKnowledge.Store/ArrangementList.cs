@@ -53,7 +53,8 @@ public sealed partial class ArrangementStore
     /// <summary>
     /// Opens an entity on its best view (B13, R38): the viewer's newest personal arrangement for it, else its default,
     /// as the first page <see cref="OpenAsync"/> returns, with <c>Views</c> listing up to 100 of the entity's
-    /// arrangements in the list's order. With neither, <c>Chosen</c> is null and the page holds only the views.
+    /// arrangements in the list's order. With neither, or when the entity is unavailable, <c>Chosen</c> is null and the
+    /// page holds only the views.
     /// </summary>
     public async Task<ArrangementOpenPage> OpenForEntityAsync(Actor viewer, bool canManage, PublishedKey focus,
         CancellationToken token)
@@ -69,15 +70,16 @@ public sealed partial class ArrangementStore
         var views = visible.Take(MaxViews).ToArray();
 
         // The viewer's own arrangements list newest first, and a personal one is never a default, so the first personal
-        // one of theirs is their newest. A shared one, even their own, is chosen only as the default (R39).
-        var chosen = visible.FirstOrDefault(item => item.Mine && item.Scope == "personal") ??
-                     visible.FirstOrDefault(item => item.IsDefault);
+        // one of theirs is their newest. A shared one, even their own, is chosen only as the default (R39). A view whose
+        // focus is unavailable is never chosen, so such a default has no effect (B24, R50).
+        var chosen = visible.FirstOrDefault(item => item.FocusAvailable && item.Mine && item.Scope == "personal") ??
+                     visible.FirstOrDefault(item => item.FocusAvailable && item.IsDefault);
         if (chosen is null) return new ArrangementOpenPage(snapshot, null, [], [], [], null, views);
 
         var row = await ReadAsync(tx, state, chosen.Id, forUpdate: false, token) ??
             throw new InvalidOperationException("A listed arrangement is missing from the same read.");
-        var page = await PageAsync(tx, state, chosen.Id, row, ArrangementGraph.Order(row.Positions, row.Focus), 0, viewer,
-            canManage, token);
+        var page = await PageAsync(tx, state, chosen.Id, row, ArrangementGraph.Order(row.Positions, row.Focus), 0, 0,
+            viewer, canManage, token);
         return page with { Views = views, Chosen = chosen.Id };
     }
 

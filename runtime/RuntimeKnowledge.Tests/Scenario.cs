@@ -149,7 +149,7 @@ internal sealed class MemoryBundles : IBundleObjects
                 [new Evidence("docs/source.md", 1, 2, new string('e', 40), "implementation")]);
             edges.Add(new PublishedEdge(key, Scenario.TraversalKey(from), Scenario.TraversalKey(to), "uses", typeKey, provenance));
         }
-        Entity("hub");
+        if (kind != "arrangement-hubless") Entity("hub");
         switch (kind)
         {
             case "busy":
@@ -180,15 +180,23 @@ internal sealed class MemoryBundles : IBundleObjects
                 }
                 break;
             // #305 arrangements: a hub with 449 spokes and two cross edges. "same" differs only in its division
-            // commit, so it is a new snapshot id; "grown" adds a neighbour of s0; "shrunk" loses s5.
-            case "arrangement" or "arrangement-same" or "arrangement-grown" or "arrangement-shrunk":
+            // commit, so it is a new snapshot id; "grown" adds a neighbour of s0; "shrunk" loses s5; "relabelled"
+            // renames s3; "hubless" loses the hub and its relationships.
+            case "arrangement" or "arrangement-same" or "arrangement-grown" or "arrangement-shrunk" or
+                "arrangement-relabelled" or "arrangement-hubless":
+                var hub = kind != "arrangement-hubless";
                 for (var i = 0; i < 449; i++)
                 {
                     if (kind == "arrangement-shrunk" && i == 5) continue;
-                    Entity($"s{i}"); Edge($"hub-s{i}", "hub", $"s{i}");
+                    if (kind == "arrangement-relabelled" && i == 3)
+                        entities.Add(new PublishedEntity(Scenario.TraversalKey("s3"), "s3 renamed", null, [],
+                            Prov(Scenario.TraversalKey("s3"), commit)));
+                    else
+                        Entity($"s{i}");
+                    if (hub) Edge($"hub-s{i}", "hub", $"s{i}");
                 }
                 Edge("s0-s1", "s0", "s1");
-                Edge("s2-hub", "s2", "hub");
+                if (hub) Edge("s2-hub", "s2", "hub");
                 if (kind == "arrangement-grown") { Entity("fresh"); Edge("s0-fresh", "s0", "fresh"); }
                 break;
             default: throw new ArgumentOutOfRangeException(nameof(kind), kind, null);

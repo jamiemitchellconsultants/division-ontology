@@ -111,6 +111,122 @@ public sealed class ArrangementPerformanceTests(ITestOutputHelper output)
             $"Page one median {openMedian:F1} ms is {ratio:F2} times the one-hop traversal median {traverseMedian:F1} ms, over 1.10");
     }
 
+    // R23: an arrangement of 200 or fewer held entities opens in one page, so page one is also the last page and recomputes
+    // the relationship fingerprint (B30). It is held to the same Q1 proxy.
+    [Fact]
+    public async Task A_one_page_arrangement_with_its_fingerprint_is_no_more_than_10_percent_slower_than_a_one_hop_traversal()
+    {
+        await using var scenario = await Scenario.OpenAsync();
+        await scenario.ActivateTraversalAsync("arrangement");
+        var store = new ArrangementStore(scenario.Db);
+        var positions = Enumerable.Range(0, ArrangementPageSize).Select(index =>
+            new HeldPosition(index == 0 ? scenario.Hub : Scenario.TraversalKey($"s{index - 1}"), index * 10, 0)).ToArray();
+        var saved = await store.CreateAsync(scenario.Actor, false, new ArrangementDraft("One page", "personal", scenario.Hub,
+            "outgoing", new ArrangementViewport(0, 0, 1), positions), None);
+
+        var traversal = new TraversalRequest(scenario.Hub, "outgoing", MaxDepth: 1);
+        var page = await store.OpenAsync(scenario.Actor, false, saved.Id, null, None) ?? throw new InvalidOperationException();
+        Assert.Null(page.NextCursor);
+        Assert.Equal(new ArrangementChange(false, 0), page.Change);
+        var automatic = await scenario.Graph.TraverseAsync(traversal, None);                // warm-up
+
+        List<double> openMs = [], traverseMs = [];
+        for (var sample = 0; sample < Samples; sample++)
+        {
+            openMs.Add(await TimeAsync(() => store.OpenAsync(scenario.Actor, false, saved.Id, null, None)));
+            traverseMs.Add(await TimeAsync(() => scenario.Graph.TraverseAsync(traversal, None)));
+        }
+        Assert.Equal(1 + 1 + Samples, store.Fingerprints);   // the save's, the warm-up's and each sample's
+
+        var openMedian = Median(openMs);
+        var traverseMedian = Median(traverseMs);
+        var ratio = openMedian / traverseMedian;
+        output.WriteLine(JsonSerializer.Serialize(new
+        {
+            environment = "local",
+            fixture = $"arrangement (hub and 449 spokes), the hub and {ArrangementPageSize - 1} spokes held",
+            samples = Samples,
+            onlyPage = new
+            {
+                medianMs = openMedian, samplesMs = openMs, entities = page.Entities.Count,
+                relationships = page.Relationships.Count,
+                bytes = JsonSerializer.SerializeToUtf8Bytes(page, WorkspaceJson.Options).Length
+            },
+            oneHopTraversal = new
+            {
+                medianMs = traverseMedian, samplesMs = traverseMs, entities = automatic.Entities?.Count,
+                paths = automatic.Paths.Count
+            },
+            ratio
+        }, WorkspaceJson.Options));
+
+        Assert.True(ratio <= 1.10,
+            $"The only page's median {openMedian:F1} ms is {ratio:F2} times the one-hop traversal median {traverseMedian:F1} ms, over 1.10");
+    }
+
+    // A parked note: how long the fingerprint takes at the 5000 held-entity cap, on the "wide" fixture (6041 entities, a
+    // hub with 40 mids of 150 leaves each). Reported only; there is no target. It uses outgoing: with both, one 200-key
+    // chunk of the save's fingerprint query ran past the database command timeout here (Task 21 report).
+    [Fact]
+    public async Task Reports_the_fingerprint_and_the_last_page_at_the_5000_entity_cap()
+    {
+        await using var scenario = await Scenario.OpenAsync();
+        await scenario.ActivateTraversalAsync("wide");
+        var store = new ArrangementStore(scenario.Db);
+        var keys = new[] { scenario.Hub }
+            .Concat(Enumerable.Range(0, 40).SelectMany(m => new[] { Scenario.TraversalKey($"mid{m:00}") }
+                .Concat(Enumerable.Range(0, 150).Select(l => Scenario.TraversalKey($"mid{m:00}-leaf{l:000}")))))
+            .Take(5000).ToArray();
+        var positions = keys.Select((key, index) => new HeldPosition(key, index % 100 * 10, index / 100 * 10)).ToArray();
+
+        var watch = new Stopwatch();
+        double preparedMs = 0;
+        store.BeforeLock = () => { preparedMs = watch.Elapsed.TotalMilliseconds; return Task.CompletedTask; };
+        List<double> createMs = [], preLockMs = [];
+        Guid id = default;
+        for (var n = 0; n <= Samples; n++)
+        {
+            watch.Restart();
+            var saved = await store.CreateAsync(scenario.Actor, false, new ArrangementDraft($"Cap {n}", "personal",
+                scenario.Hub, "outgoing", new ArrangementViewport(0, 0, 1), positions), None);
+            watch.Stop();
+            if (n == 0) { id = saved.Id; continue; }                                       // warm-up
+            createMs.Add(watch.Elapsed.TotalMilliseconds);
+            preLockMs.Add(preparedMs);
+        }
+        store.BeforeLock = null;
+
+        var cursors = new List<string?> { null };
+        ArrangementOpenPage page;
+        do
+        {
+            page = await store.OpenAsync(scenario.Actor, false, id, cursors[^1], None) ?? throw new InvalidOperationException();
+            if (page.NextCursor is not null) cursors.Add(page.NextCursor);
+        } while (page.NextCursor is not null);
+        Assert.Equal(new ArrangementChange(false, 0), page.Change);
+        var lastCursor = cursors[^1];
+
+        List<double> lastPageMs = [];
+        for (var sample = 0; sample < Samples; sample++)
+            lastPageMs.Add(await TimeAsync(() => store.OpenAsync(scenario.Actor, false, id, lastCursor, None)));
+
+        output.WriteLine(JsonSerializer.Serialize(new
+        {
+            environment = "local",
+            fixture = "wide (hub, 40 mids of 150 leaves), 5000 held, direction outgoing",
+            samples = Samples,
+            pages = cursors.Count,
+            save = new
+            {
+                wholeCreateMedianMs = Median(createMs), wholeCreateSamplesMs = createMs,
+                preLockFingerprintMedianMs = Median(preLockMs), preLockFingerprintSamplesMs = preLockMs
+            },
+            lastPage = new { medianMs = Median(lastPageMs), samplesMs = lastPageMs }
+        }, WorkspaceJson.Options));
+    }
+
+    private const int ArrangementPageSize = 200;
+
     private static async Task<double> TimeAsync<T>(Func<Task<T>> action)
     {
         var watch = Stopwatch.StartNew();

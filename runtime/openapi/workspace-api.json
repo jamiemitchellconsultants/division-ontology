@@ -395,7 +395,7 @@
           "Arrangements"
         ],
         "summary": "Open an entity on its best saved arrangement",
-        "description": "Read-only despite POST. Opens an entity on its best saved arrangement: the caller's newest personal arrangement for it, else the entity's default, and returns that arrangement's first page as openArrangement does, with chosen naming it. views lists up to 100 of the entity's arrangements the caller can see, in listArrangements order. When the entity has neither, chosen and arrangement are null and the page holds no entities, so lay the entity out automatically. Continue a chosen arrangement's later pages with openArrangement and nextCursor. A malformed focus fails 422 invalidArrangement, and a first page over the 5 MiB response budget fails 422 responseBudgetExceeded.",
+        "description": "Read-only despite POST. Opens an entity on its best saved arrangement: the caller's newest personal arrangement for it, else the entity's default, and returns that arrangement's first page as openArrangement does, with chosen naming it, and change when that page is the last. An arrangement whose focus is unavailable is never chosen. views lists up to 100 of the entity's arrangements the caller can see, in listArrangements order. When the entity has neither, chosen and arrangement are null and the page holds no entities, so lay the entity out automatically. Continue a chosen arrangement's later pages with openArrangement and nextCursor. A malformed focus fails 422 invalidArrangement, and a first page over the 5 MiB response budget fails 422 responseBudgetExceeded.",
         "operationId": "openArrangementForEntity",
         "requestBody": {
           "content": {
@@ -1034,7 +1034,7 @@
           "Arrangements"
         ],
         "summary": "Open a graph arrangement one page at a time",
-        "description": "Read-only despite POST. Opens an arrangement as a paged saved subgraph on the active snapshot: up to 200 held entities per page, nearest the focus first, with the relationships among the entities of this and earlier pages, and the held keys that are no longer available. The first page also carries the arrangement. Pass nextCursor back as cursor for the next page and stop when it is null; never invent a cursor. A malformed cursor fails 422 invalidCursor, and a cursor issued before a new snapshot or a later save fails 409 staleCursor: open the arrangement again from its first page. A page whose serialized response would exceed the 5 MiB response budget fails 422 responseBudgetExceeded and returns nothing, so its cursor does not advance.",
+        "description": "Read-only despite POST. Opens an arrangement as a paged saved subgraph on the active snapshot: up to 200 held entities per page, nearest the focus first, with the relationships among the entities of this and earlier pages, and the held keys that are no longer available. The first page also carries the arrangement. The last page carries change: unavailableCount is how many held keys are no longer available across every page, and changed is true when any is, or when the relationships the held entities have in the arrangement's direction differ from those at the save; label changes and annotations do not count. When the focus is no longer available, the first page is the last: focusUnavailable is true, it holds no entities, relationships or nextCursor, and change is {changed: true, unavailableCount: 1}, so show no graph. Pass nextCursor back as cursor for the next page and stop when it is null; never invent a cursor. A malformed cursor fails 422 invalidCursor, and a cursor issued before a new snapshot or a later save fails 409 staleCursor: open the arrangement again from its first page. A page whose serialized response would exceed the 5 MiB response budget fails 422 responseBudgetExceeded and returns nothing, so its cursor does not advance.",
         "operationId": "openArrangement",
         "parameters": [
           {
@@ -4440,6 +4440,26 @@
           }
         }
       },
+      "ArrangementChange": {
+        "required": [
+          "changed",
+          "unavailableCount"
+        ],
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "unavailableCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "ArrangementChanges": {
         "required": [
           "expectedVersion",
@@ -4576,6 +4596,20 @@
               "string"
             ],
             "format": "uuid"
+          },
+          "change": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ArrangementChange"
+              }
+            ]
+          },
+          "focusUnavailable": {
+            "type": "boolean",
+            "default": false
           }
         }
       },

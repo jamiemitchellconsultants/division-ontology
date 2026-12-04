@@ -33,7 +33,8 @@ internal static class ArrangementGraph
     /// slices, built as traversal builds its steps, with the direction <c>outgoing</c> relative to each step's
     /// <c>From</c>. A relationship between held keys on pages <c>i</c> and <c>j</c> is returned only on page
     /// <c>max(i, j)</c>, so each appears exactly once across the pages. Runtime relationships with an unavailable
-    /// endpoint are left out, as traversal leaves them out by default.
+    /// endpoint are left out, as traversal leaves them out by default. When page one's first key, the focus, is
+    /// unavailable, the slice holds only that key, unavailable, and reads no relationships (B24).
     /// </summary>
     public static async Task<ArrangementSlice> SliceAsync(NpgsqlTransaction tx, ProjectionState state,
         IReadOnlyList<PublishedKey> ordered, int page, CancellationToken token)
@@ -43,6 +44,8 @@ internal static class ArrangementGraph
         var slice = ordered.Skip(start).Take(PageSize).ToArray();
         // The slice resolves in one batch, as traversal resolves each key (ResolveEndpointAsync's two reads).
         var endpoints = await GraphQueries.EndpointsAsync(tx, state, slice, token);
+        if (page == 0 && endpoints[slice[0].StorageKey] is not { Available: true })
+            return new ArrangementSlice([], [], [slice[0]], FocusUnavailable: true);
 
         var entities = new List<TraversalEntity>();
         var unavailable = new List<PublishedKey>();
@@ -154,6 +157,6 @@ internal static class ArrangementGraph
         return found;
     }
 }
-/// <summary>One open page's entities, relationships and unavailable keys.</summary>
+/// <summary>One open page's entities, relationships and unavailable keys, and whether the focus is unavailable.</summary>
 internal sealed record ArrangementSlice(IReadOnlyList<TraversalEntity> Entities, IReadOnlyList<TraversalStep> Relationships,
-    IReadOnlyList<PublishedKey> Unavailable);
+    IReadOnlyList<PublishedKey> Unavailable, bool FocusUnavailable = false);

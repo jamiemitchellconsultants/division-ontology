@@ -325,22 +325,38 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
                 throw new WorkspaceException("staleCursor",
                     "The published snapshot or the arrangement has changed since this cursor was issued. Open the arrangement again.");
             if (resume.Page < 1 || resume.Page >= PageCount(ordered)) throw OpenCursor.Invalid();
+            // The earlier pages hold resume.Page * PageSize keys, so no more than that can be unavailable.
+            if (resume.Gone > resume.Page * ArrangementGraph.PageSize) throw OpenCursor.Invalid();
             page = resume.Page;
         }
-        return await PageAsync(tx, state, id, row, ordered, page, viewer, canManage, token);
+        return await PageAsync(tx, state, id, row, ordered, page, resume?.Gone ?? 0, viewer, canManage, token);
     }
 
-    /// <summary>Page <paramref name="page"/> of a live arrangement opened in <paramref name="ordered"/> order. Only the
-    /// first page carries the arrangement; <c>NextCursor</c> asks for the next page, if there is one.</summary>
-    private static async Task<ArrangementOpenPage> PageAsync(NpgsqlTransaction tx, ProjectionState state, Guid id,
-        StoredArrangement row, IReadOnlyList<PublishedKey> ordered, int page, Actor viewer, bool canManage,
+    /// <summary>Page <paramref name="page"/> of a live arrangement opened in <paramref name="ordered"/> order, after
+    /// earlier pages with <paramref name="gone"/> unavailable keys. Only the first page carries the arrangement;
+    /// <c>NextCursor</c> asks for the next page, if there is one, and carries the running count. The last page reports
+    /// the change since the save (B30): with every held key available it recomputes the relationship fingerprint in the
+    /// arrangement's direction and compares it with the saved one. An unavailable focus ends the open on page one (B24).</summary>
+    private async Task<ArrangementOpenPage> PageAsync(NpgsqlTransaction tx, ProjectionState state, Guid id,
+        StoredArrangement row, IReadOnlyList<PublishedKey> ordered, int page, int gone, Actor viewer, bool canManage,
         CancellationToken token)
     {
         var snapshot = state.RequireSnapshot();
         var slice = await ArrangementGraph.SliceAsync(tx, state, ordered, page, token);
         var record = page == 0 ? await RecordAsync(tx, state, id, row, viewer, canManage, token) : null;
-        var next = page + 1 < PageCount(ordered) ? OpenCursor.Encode(new OpenCursor(1, id, row.Version, page + 1, snapshot)) : null;
-        return new ArrangementOpenPage(snapshot, record, slice.Entities, slice.Relationships, slice.Unavailable, next);
+        if (slice.FocusUnavailable)
+            return new ArrangementOpenPage(snapshot, record, [], [], slice.Unavailable, null,
+                Change: new ArrangementChange(true, slice.Unavailable.Count), FocusUnavailable: true);
+
+        gone += slice.Unavailable.Count;
+        if (page + 1 < PageCount(ordered))
+            return new ArrangementOpenPage(snapshot, record, slice.Entities, slice.Relationships, slice.Unavailable,
+                OpenCursor.Encode(new OpenCursor(1, id, row.Version, page + 1, snapshot, gone)));
+
+        // Every save records a fingerprint (the column is NOT NULL), so there is always one to compare with.
+        var changed = gone > 0 || await FingerprintAsync(tx, state, row.Positions, row.Direction, token) != row.Fingerprint;
+        return new ArrangementOpenPage(snapshot, record, slice.Entities, slice.Relationships, slice.Unavailable, null,
+            Change: new ArrangementChange(changed, gone));
     }
 
     private static int PageCount(IReadOnlyList<PublishedKey> ordered) =>
@@ -716,12 +732,13 @@ internal sealed record ArrangementDeletedEvent(Guid ArrangementId, int Version);
 /// current version, which neither event changes, and the focus entity it is or was the default for (R29).</summary>
 internal sealed record ArrangementDefaultEvent(Guid ArrangementId, int Version, PublishedKey Focus);
 
-/// <summary>An open cursor, carried as base64url JSON <c>{ v: 1, id, version, page, snapshot }</c>: the arrangement and
-/// the version it was opened at, the index of the page it asks for, and the active snapshot it was issued under.</summary>
-internal sealed record OpenCursor(int V, Guid Id, int Version, int Page, string Snapshot)
+/// <summary>An open cursor, carried as base64url JSON <c>{ v: 1, id, version, page, snapshot, gone }</c>: the arrangement
+/// and the version it was opened at, the index of the page it asks for, the active snapshot it was issued under, and how
+/// many held keys the earlier pages found unavailable.</summary>
+internal sealed record OpenCursor(int V, Guid Id, int Version, int Page, string Snapshot, int Gone)
 {
     private const int MaxChars = 512;
-    private static readonly string[] Fields = ["v", "id", "version", "page", "snapshot"];
+    private static readonly string[] Fields = ["v", "id", "version", "page", "snapshot", "gone"];
 
     public static string Encode(OpenCursor cursor) =>
         Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(cursor, WorkspaceJson.Options));
@@ -741,13 +758,15 @@ internal sealed record OpenCursor(int V, Guid Id, int Version, int Page, string 
             var version = root.GetProperty("version");
             var page = root.GetProperty("page");
             var snapshot = root.GetProperty("snapshot");
+            var gone = root.GetProperty("gone");
             if (v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var schema) || schema != 1 ||
                 id.ValueKind != JsonValueKind.String || !id.TryGetGuid(out var arrangement) ||
                 version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var at) ||
                 page.ValueKind != JsonValueKind.Number || !page.TryGetInt32(out var index) ||
-                snapshot.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(snapshot.GetString()))
+                snapshot.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(snapshot.GetString()) ||
+                gone.ValueKind != JsonValueKind.Number || !gone.TryGetInt32(out var unavailable) || unavailable < 0)
                 throw Invalid();
-            return new OpenCursor(schema, arrangement, at, index, snapshot.GetString()!);
+            return new OpenCursor(schema, arrangement, at, index, snapshot.GetString()!, unavailable);
         }
         // A lone escaped surrogate (for example "\ud800") parses, but reading it as text throws InvalidOperationException.
         catch (Exception error) when (error is FormatException or JsonException or InvalidOperationException)

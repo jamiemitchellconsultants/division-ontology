@@ -26,11 +26,23 @@ public sealed record ArrangementSaved(Guid Id, int Version, long Position);
 /// available. Only the first page carries the arrangement. Later increments add nullable properties at the end.</summary>
 /// <remarks>Opening an entity (B13, B28) also sets <paramref name="Views"/>, the caller's views of that entity in picker
 /// order, and <paramref name="Chosen"/>, the arrangement this page is the first page of. With no chosen arrangement the
-/// page is empty: no arrangement, entities, relationships, unavailable keys or cursor.</remarks>
+/// page is empty: no arrangement, entities, relationships, unavailable keys or cursor. A view whose focus is unavailable
+/// is never chosen (B24).
+/// <para>Only the last page carries <paramref name="Change"/> (B30). When the arrangement's focus is no longer
+/// available (B24), page one is the last: <paramref name="FocusUnavailable"/> is true, it holds the arrangement and the
+/// focus as its one unavailable key, no entities, relationships or cursor, and its change is <c>(true, 1)</c>.</para></remarks>
 public sealed record ArrangementOpenPage(string SnapshotId, ArrangementRecord? Arrangement,
     IReadOnlyList<TraversalEntity> Entities, IReadOnlyList<TraversalStep> Relationships,
     IReadOnlyList<PublishedKey> Unavailable, string? NextCursor,
-    IReadOnlyList<ArrangementSummary>? Views = null, Guid? Chosen = null);
+    IReadOnlyList<ArrangementSummary>? Views = null, Guid? Chosen = null,
+    ArrangementChange? Change = null, bool FocusUnavailable = false);
+
+/// <summary>Whether an opened arrangement's own entities have changed since it was saved (B30, ADR 0050), on its last
+/// page. <paramref name="UnavailableCount"/> is how many held keys are no longer available, across every page. With
+/// none, <paramref name="Changed"/> says whether the relationships the held entities have in the arrangement's direction
+/// differ from those at the save, published or contributed; with any, it is true. Label and description changes and
+/// annotations do not count.</summary>
+public sealed record ArrangementChange(bool Changed, int UnavailableCount);
 
 /// <summary>An arrangement as a list or the view picker shows it (B11, B28). <paramref name="FocusLabel"/> is the focus
 /// entity's label, or its identifier when it no longer resolves, and <paramref name="FocusAvailable"/> says whether the
