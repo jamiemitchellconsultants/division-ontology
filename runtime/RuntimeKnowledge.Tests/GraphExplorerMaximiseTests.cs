@@ -220,6 +220,58 @@ public sealed class GraphExplorerMaximiseTests
     }
 
     [Fact]
+    public async Task WhileMaximisedAnArmedMoveTakesEscapeBeforeAnOpenPicker()                 // R8, B28
+    {
+        using var context = GraphTestContext.Create(Api());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        graph.WaitForElement("button[data-graph-inspect-node]").Click();
+        Button(graph, "Maximise").Click();
+        OpenPicker(graph);
+        Button(graph, "Move").Click();
+        graph.WaitForAssertion(() => Assert.Equal("true", graph.Find("[data-graph-diagram]").GetAttribute("data-graph-move-armed")));
+        var focuses = Focuses(context);
+
+        // One key, one action: the Escape the diagram takes to disarm the Move leaves the picker open, and focus where it is.
+        graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        await PressEscape(context, moveArmed: true, pickerOpen: true);
+
+        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["disarm"]));
+        Assert.True(Picker(graph).HasAttribute("open"));
+        Assert.Equal(focuses, Focuses(context));
+        Assert.Equal("true", Frame(graph));
+
+        // The next Escape closes the picker, and only that.
+        await PressEscape(context, pickerOpen: true);
+        graph.WaitForAssertion(() => Assert.False(Picker(graph).HasAttribute("open")));
+        AssertPickerSummaryFocused(context, graph);
+        Assert.Equal("true", Frame(graph));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task WhileMaximisedAnOpenDialogOrAFocusedFormTakesEscapeBeforeAnOpenPicker(bool dialogOpen, bool formFocused) // R8
+    {
+        using var context = GraphTestContext.Create(Api());
+        var graph = Maximised(context);
+        OpenPicker(graph);
+        var focuses = Focuses(context);
+
+        await PressEscape(context, dialogOpen: dialogOpen, formFocused: formFocused, pickerOpen: true);
+
+        Assert.True(Picker(graph).HasAttribute("open"));
+        Assert.Equal(focuses, Focuses(context));
+        Assert.Equal("true", Frame(graph));
+
+        // Once the dialog has closed or the form let go of focus, Escape closes the picker.
+        await PressEscape(context, pickerOpen: true);
+        graph.WaitForAssertion(() => Assert.False(Picker(graph).HasAttribute("open")));
+        AssertPickerSummaryFocused(context, graph);
+        Assert.Equal("true", Frame(graph));
+    }
+
+    [Fact]
     public async Task EscapeRestoresAfterTheDirectionWasChanged()
     {
         using var context = GraphTestContext.Create(Api());

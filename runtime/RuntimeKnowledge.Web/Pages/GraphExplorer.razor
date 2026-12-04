@@ -322,18 +322,19 @@ else
     // What the page script saw when Escape went down anywhere in the document while maximised.
     public sealed record EscapeContext(bool MoveArmed, bool DialogOpen, bool FormFocused, bool PickerOpen = false);
 
-    // One key, one action: an armed Move takes Escape (R8), and so do an open dialog and a form holding focus. An open view
-    // picker takes it too and closes, even with focus outside it; the picker closes itself when it holds focus, so whichever
-    // comes first closes it and the other finds it closed. Only the next Escape restores.
+    // One key, one action: an armed Move takes Escape (R8), and so do an open dialog and a form holding focus, before
+    // anything else. Then an open view picker takes it and closes, even with focus outside it; the picker closes itself
+    // when it holds focus, so whichever comes first closes it and the other finds it closed. Only the next Escape restores.
     [JSInvokable]
     public Task EscapePressed(EscapeContext context) => InvokeAsync(() =>
     {
+        if (context.MoveArmed || context.DialogOpen || context.FormFocused) return;
         if (context.PickerOpen)
         {
             viewPicker?.Dismiss();
             return;
         }
-        if (!maximised || context.MoveArmed || context.DialogOpen || context.FormFocused) return;
+        if (!maximised) return;
         Restore();
         StateHasChanged();
     });
