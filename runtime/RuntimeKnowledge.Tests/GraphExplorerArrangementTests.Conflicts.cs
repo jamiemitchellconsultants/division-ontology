@@ -236,6 +236,58 @@ public sealed partial class GraphExplorerArrangementTests
     }
 
     [Fact]
+    public void ReplacingANewerDefaultWithAnotherFocusWarnsBeforeSendingAnything()                // B20, B18
+    {
+        // Since the reader opened it, it was saved with A as its focus and marked as A's default; the reader's focus is Hub.
+        var api = Conflicting(conflicts: 2,
+            fetch: () => Task.FromResult(Json(Newer with { Scope = "shared", IsDefault = true, Focus = A })));
+        using var context = GraphTestContext.Create(api);
+        var graph = SavedIntoAConflict(context, api);
+        graph.Find($"{ConflictDialog} button[data-arrangement-conflict-replace]").Click();
+        graph.WaitForAssertion(() => Assert.Equal(["Replace", "Cancel"], ConflictChoices(graph)));
+
+        graph.Find($"{ConflictDialog} button[data-arrangement-confirm-replace]").Click();
+
+        graph.WaitForAssertion(() => Assert.StartsWith("This will stop being the default for A",
+            graph.Find("[data-arrangement-refocus-warning]").TextContent.Trim()));
+        Assert.Single(api.Saves);
+        Assert.Empty(ConflictChoices(graph));
+
+        graph.Find("button[data-arrangement-confirm-save]").Click();
+
+        // Saved again after Replace read it: the conflict is shown again and says so.
+        graph.WaitForAssertion(() => Assert.Equal(ChangedSinceOpened, ConflictHeading(graph)));
+        Assert.Contains("saved again while you were replacing it", graph.Find($"{ConflictDialog} [data-arrangement-dialog-status]").TextContent);
+        Assert.Equal(2, api.Saves.Count);
+        Assert.Equal(3, api.Saves.Last().Changes.ExpectedVersion);
+    }
+
+    [Fact]
+    public void AReplaceWhoseDialogClosesWhileItReadsSendsNothing()                                // B20, B18
+    {
+        using var read = new ManualResetEventSlim();
+        var api = Conflicting(fetch: () => Task.Run(() =>
+        {
+            read.Wait(TimeSpan.FromSeconds(10));
+            return Json(Newer);
+        }));
+        using var context = GraphTestContext.Create(api);
+        var graph = SavedIntoAConflict(context, api);
+        graph.Find($"{ConflictDialog} button[data-arrangement-conflict-replace]").Click();
+        graph.WaitForAssertion(() => Assert.Equal(["Replace", "Cancel"], ConflictChoices(graph)));
+        graph.Find($"{ConflictDialog} button[data-arrangement-confirm-replace]").Click();
+        Assert.True(SpinWait.SpinUntil(() => api.Fetches.Count == 1, TimeSpan.FromSeconds(5)));
+
+        graph.Find($"{ConflictDialog} button[data-arrangement-cancel]").Click();
+        read.Set();
+
+        graph.WaitForAssertion(() => Assert.Equal("“Ordering view” was not replaced.", ArrangementStatus(graph)));
+        Assert.Single(api.Saves);
+        Assert.Equal(1, OpenRecord(graph)?.Version);
+        Assert.Equal("Unsaved changes", UnsavedMarker(graph));
+    }
+
+    [Fact]
     public void ReplacingAnArrangementDeletedSinceSaysSoAndOffersSaveAs()                         // B20
     {
         var api = Conflicting(fetch: () => Task.FromResult(Problem(HttpStatusCode.NotFound, "arrangementNotFound")));
@@ -283,10 +335,11 @@ public sealed partial class GraphExplorerArrangementTests
     [Fact]
     public void ARenameRefusedForANewerVersionSaysSoAndKeepsTheOpenedVersion()                    // B20, B10, Q5
     {
-        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        var revised = Newer with { Name = "Ordering, revised" };
+        var api = new ArrangementHandler(ThenNewer(Record, revised), _ => Json(PageTwo()), Traverse)
         {
             Rename = _ => Problem(HttpStatusCode.Conflict, "versionConflict"),
-            Fetch = () => Task.FromResult(Json(Newer with { Name = "Ordering, revised" }))
+            Fetch = () => Task.FromResult(Json(revised))
         };
         using var context = GraphTestContext.Create(api);
         FakeDrawing(GraphTestContext.SetupDiagram(context), SavedPositions);
@@ -298,13 +351,64 @@ public sealed partial class GraphExplorerArrangementTests
         graph.Find("dialog[data-arrangement-name-dialog] form").Submit();
 
         graph.WaitForAssertion(() => Assert.Equal(
-            "“Ordering, revised” has changed since you opened it, so it was not renamed. Choose it in the view picker to open the newer version, then try again.",
+            "“Ordering, revised” has changed since you opened it, so it was not renamed. Open the newer version, then try again.",
             ArrangementStatus(graph)));
         Assert.Empty(graph.FindAll("dialog[data-arrangement-name-dialog] input"));
         Assert.Equal([$"/api/arrangements/{ArrangementId:D}"], api.Fetches);
         // The read names it as it is now, but the version stays the one opened, so a save over the newer one is refused.
         Assert.Equal(("Ordering, revised", 1), OpenRecord(graph) is { } open ? (open.Name, open.Version) : default);
         AssertFocusedLast(context, graph, "button[data-arrangement-rename]");
+        var opens = api.OpenPaths.Count;
+
+        // R64: the message offers Open newer, which with nothing unsaved opens the newer version by id straight away.
+        graph.Find("button[data-arrangement-open-newer]").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(3, OpenRecord(graph)?.Version));
+        Assert.Equal($"/api/arrangements/{ArrangementId:D}/open", api.OpenPaths.Skip(opens).First());
+        Assert.Empty(LeaveChoices(graph));
+        graph.WaitForAssertion(() => Assert.Empty(graph.FindAll("button[data-arrangement-open-newer]")));
+        // Focus goes back to the button the reader was using, so they can try again.
+        AssertFocusedLast(context, graph, "button[data-arrangement-rename]");
+    }
+
+    [Fact]
+    public void OpenNewerAfterARefusedRenameAsksAboutUnsavedChangesFirst()                       // B20, B15, R64, Q5
+    {
+        var api = new ArrangementHandler(ThenNewer(Record, Newer), _ => Json(PageTwo()), Traverse)
+        {
+            List = ListOf(Summary(Record), Summary(S1)),
+            Rename = _ => Problem(HttpStatusCode.Conflict, "versionConflict"),
+            Fetch = () => Task.FromResult(Json(Newer))
+        };
+        using var context = GraphTestContext.Create(api);
+        var graph = MovedOnP1(context, api);
+        Button(graph, "Rename").Click();
+        graph.WaitForElement("dialog[data-arrangement-name-dialog] input").Change("Hand-offs");
+        graph.Find("dialog[data-arrangement-name-dialog] form").Submit();
+        graph.WaitForAssertion(() => Assert.EndsWith("Open the newer version, then try again.", ArrangementStatus(graph)));
+        var opens = api.OpenPaths.Count;
+        var openNewer = Field<ArrangementControls>(graph.FindComponent<ArrangementControls>().Instance, "openNewerButton");
+        var focused = Focuses(context, openNewer);
+
+        graph.Find("button[data-arrangement-open-newer]").Click();
+
+        // Here the reader has not chosen to drop their layout, so the unsaved dialog asks first, and Cancel keeps it all.
+        graph.WaitForAssertion(() => Assert.Equal(["Save", "Save as", "Discard", "Cancel"], LeaveChoices(graph)));
+        LeaveChoice(graph, "Cancel").Click();
+        graph.WaitForAssertion(() => Assert.Empty(LeaveChoices(graph)));
+        graph.WaitForAssertion(() => Assert.Equal(focused + 1, Focuses(context, openNewer)));
+        Assert.Equal(opens, api.OpenPaths.Count);
+        Assert.Equal(1, OpenRecord(graph)?.Version);
+        Assert.Equal(new HeldPoint(15, 0), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[A]);
+        Assert.Equal("Unsaved changes", UnsavedMarker(graph));
+        Assert.NotEmpty(graph.FindAll("button[data-arrangement-open-newer]"));
+
+        graph.Find("button[data-arrangement-open-newer]").Click();
+        LeaveChoice(graph, "Discard").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(3, OpenRecord(graph)?.Version));
+        Assert.Equal(new HeldPoint(40, 40), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[A]);
+        Assert.Equal($"/api/arrangements/{ArrangementId:D}/open", api.OpenPaths.Skip(opens).First());
     }
 
     [Fact]
@@ -323,8 +427,9 @@ public sealed partial class GraphExplorerArrangementTests
         Button(graph, "Delete").Click();
         graph.WaitForElement("button[data-arrangement-confirm-delete]").Click();
 
-        graph.WaitForAssertion(() => Assert.StartsWith("“Ordering view” has changed since you opened it, so it was not deleted.",
+        graph.WaitForAssertion(() => Assert.Equal("“Ordering view” has changed since you opened it, so it was not deleted. Open the newer version, then try again.",
             ArrangementStatus(graph)));
+        Assert.NotNull(Button(graph, "Open newer"));
         Assert.Empty(graph.FindAll("button[data-arrangement-confirm-delete]"));
         Assert.Equal((ArrangementId, 1), OpenRecord(graph) is { } open ? (open.Id, open.Version) : default);
         AssertFocusedLast(context, graph, "button[data-arrangement-delete]");
@@ -346,9 +451,17 @@ public sealed partial class GraphExplorerArrangementTests
 
         Button(graph, "Mark as default").Click();
 
-        graph.WaitForAssertion(() => Assert.StartsWith("“Ordering view” has changed since you opened it, so it was not marked as the default.",
+        graph.WaitForAssertion(() => Assert.Equal("“Ordering view” has changed since you opened it, so it was not marked as the default. Open the newer version, then try again.",
             ArrangementStatus(graph)));
         Assert.Equal((1, false), OpenRecord(graph) is { } open ? (open.Version, open.IsDefault) : default);
         Assert.NotNull(Button(graph, "Mark as default"));
+        Assert.NotNull(Button(graph, "Open newer"));
+    }
+
+    // Opens `first` (with a later page) on the first open, and `newer` on every open after it.
+    private static Func<OpenArrangementRequest, HttpResponseMessage> ThenNewer(ArrangementRecord first, ArrangementRecord newer)
+    {
+        var opened = 0;
+        return _ => Json(Interlocked.Increment(ref opened) == 1 ? PageOne(record: first) : PageOne(null, newer));
     }
 }

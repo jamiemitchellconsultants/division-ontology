@@ -31,8 +31,8 @@
     @if (Markable is { } markable)
     {
         @* One button that changes its action, so focus stays on it when marking or clearing switches it over (Q5). *@
-        <button type="button" data-arrangement-default="@(markable.IsDefault ? "clear" : "mark")" disabled="@Loading" aria-disabled="@Busy"
-            @onclick="ToggleDefault">@(markable.IsDefault ? "Clear default" : "Mark as default")</button>
+        <button type="button" data-arrangement-default="@(markable.IsDefault ? "clear" : "mark")" @ref="defaultButton" disabled="@Loading"
+            aria-disabled="@Busy" @onclick="ToggleDefault">@(markable.IsDefault ? "Clear default" : "Mark as default")</button>
     }
     @if (Open is not null)
     {
@@ -40,6 +40,11 @@
     }
 </div>
 <p role="status" aria-live="polite" data-arrangement-status>@status</p>
+@if (StaleOffer is not null)
+{
+    @* R64: a rename, delete or default marking refused for a newer version offers the way on. *@
+    <button type="button" data-arrangement-open-newer @ref="openNewerButton" aria-disabled="@Busy" @onclick="OpenStaleNewer">Open newer</button>
+}
 
 <dialog @ref="nameDialog" class="graph-arrangement-dialog" data-arrangement-name-dialog aria-labelledby="arrangement-name-title"
     data-arrangement-busy="@(busy ? "true" : null)" @onclose="() => Closed(nameDialog)">
@@ -128,8 +133,8 @@
     /// <summary>The open arrangement changed without a save: a new name, or whether it is the default.</summary>
     [Parameter] public EventCallback<ArrangementRecord> OnChanged { get; set; }
     [Parameter] public EventCallback OnDeleted { get; set; }
-    /// <summary>Opens the arrangement with this id again, as it is saved now (B20).</summary>
-    [Parameter] public EventCallback<Guid> OnOpenNewer { get; set; }
+    /// <summary>Opens the arrangement again by id, as it is saved now (B20, R64).</summary>
+    [Parameter] public EventCallback<NewerVersion> OnOpenNewer { get; set; }
     /// <summary>Puts focus somewhere else on the page when the button that opened a dialog has gone and there is no Save as
     /// to take it, because no graph is drawn (B24, Q5).</summary>
     [Parameter] public EventCallback OnFocusElsewhere { get; set; }
@@ -137,11 +142,14 @@
     /// says what happened: it does not open, rename or close anything, nor change the address.</summary>
     [Parameter] public long Entry { get; set; }
 
-    private enum Prompt { None, SaveAs, SaveAsShared, Rename, Delete, Refocus, Conflict }
+    // Default is only ever an opener: the default button, which opens no dialog, but a refusal of whose action offers Open
+    // newer (R64), after which focus goes back to it.
+    private enum Prompt { None, SaveAs, SaveAsShared, Rename, Delete, Refocus, Conflict, Default }
     // A save held back by the B18 warning: what it would send, over the arrangement that was open when it was asked for,
     // and the route entry it was asked for under. Like every other dialog's result, a confirmation after that entry changed
     // only says what happened (Entry).
-    private sealed record Refocusing(ArrangementRecord Open, ArrangementDraftParts Parts, long Started);
+    // Replacing marks a save that Replace asked for after a conflict (B20).
+    private sealed record Refocusing(ArrangementRecord Open, ArrangementDraftParts Parts, long Started, bool Replacing = false);
 
     private const string Unavailable = "The diagram is unavailable, so the arrangement could not be saved.";
     private const string NotAllowed = "You can't change this arrangement. Use Save as to keep your own copy.";
@@ -160,7 +168,7 @@
     private ArrangementDraft? clashing;
     private Refocusing? refocusing;
     private ElementReference nameDialog, deleteDialog, refocusDialog, nameInput, pickAnotherButton, saveButton, saveAsButton,
-        saveAsSharedButton, renameButton, deleteButton;
+        saveAsSharedButton, renameButton, deleteButton, defaultButton;
     private bool disposed;
 
     private bool Manages => CanManage && !revoked;
@@ -262,6 +270,7 @@
     {
         Prompt.Rename when Changeable => renameButton,
         Prompt.Delete when Changeable => deleteButton,
+        Prompt.Default when Markable is not null => defaultButton,
         Prompt.Refocus or Prompt.Conflict when Changeable && CanSave => saveButton,
         Prompt.SaveAsShared when Manages && CanSave => saveAsSharedButton,
         _ when CanSave => saveAsButton,
@@ -430,7 +439,7 @@
         }
         catch (WorkspaceApiException problem) when (problem.Code == VersionConflict)
         {
-            await RefusedAsStale(open, "marked as the default", started);
+            await RefusedAsStale(open, "marked as the default", Prompt.Default, started);
         }
         catch (WorkspaceApiException problem)
         {
@@ -643,7 +652,7 @@
         }
         catch (WorkspaceApiException problem) when (problem.Code == VersionConflict)
         {
-            await RefusedAsStale(open, "renamed", started);
+            await RefusedAsStale(open, "renamed", Prompt.Rename, started);
         }
         catch (WorkspaceApiException problem)
         {
@@ -684,7 +693,7 @@
         catch (WorkspaceApiException problem) when (problem.Code == VersionConflict)
         {
             // Read again, it may turn out to be gone already, as after a 404 above.
-            if (await RefusedAsStale(open, "deleted", started) && Current(started)) await OnDeleted.InvokeAsync();
+            if (await RefusedAsStale(open, "deleted", Prompt.Delete, started) && Current(started)) await OnDeleted.InvokeAsync();
         }
         catch (WorkspaceApiException problem)
         {
