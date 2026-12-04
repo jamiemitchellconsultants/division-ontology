@@ -22,13 +22,15 @@
     }
   };
   // The facts that decide whether Escape restores a maximised graph, read as the key goes down, before the diagram
-  // handles it: an armed Move takes Escape first (R8), an open dialog keeps it, and so does a form holding focus.
+  // handles it: an armed Move takes Escape first (R8), an open dialog keeps it, and so does a form holding focus. An open
+  // view picker takes it too, read before the picker closes itself, so one Escape never both closes it and restores.
   function escapeContext(event, doc) {
     var target = event.target, active = doc.activeElement;
     return {
       moveArmed: !!(target && target.closest && target.closest('[data-graph-move-armed]')),
       dialogOpen: !!doc.querySelector('.graph-explorer dialog[open]'),
-      formFocused: !!(active && active.closest && active.closest('.graph-explorer form'))
+      formFocused: !!(active && active.closest && active.closest('.graph-explorer form')),
+      pickerOpen: !!doc.querySelector('.graph-explorer details[data-view-picker][open]')
     };
   }
   // Every element beside the frame or one of its ancestors, up to the body, that is not already inert.

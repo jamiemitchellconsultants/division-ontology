@@ -1,7 +1,8 @@
 @* B28: the view picker for the current focus, in the explorer's toolbar in both layouts. A native disclosure (Q5): the
    summary is its button, and it opens a list of buttons, each chosen with one click, Enter or Space. The component owns
-   whether it is open, so choosing an entry can close it and put focus back on the summary (R44). *@
-<details class="graph-view-picker" data-view-picker open="@open">
+   whether it is open, so choosing an entry can close it and put focus back on the summary (R44). Escape while it is open
+   closes it the same way, before Escape does anything else (R8). *@
+<details class="graph-view-picker" data-view-picker open="@open" @onkeydown="KeyDown">
     <summary @ref="summary" @onclick="Toggle" @onclick:preventDefault>@Label</summary>
     @if (open)
     {
@@ -105,6 +106,20 @@
     {
         open = false;
         refocus = true;
+    }
+
+    private void KeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape") Dismiss();
+    }
+
+    /// <summary>Closes the picker if it is open and puts focus back on its summary, as Escape does (R8). The explorer calls
+    /// it when Escape goes down while the picker is open but focus is elsewhere in a maximised frame.</summary>
+    public void Dismiss()
+    {
+        if (!open) return;
+        Close();
+        StateHasChanged();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

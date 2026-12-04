@@ -31,11 +31,12 @@ public sealed class GraphExplorerMaximiseTests
         context.JSInterop.Invocations["graphExplorer.setMaximised"].Select(call => (bool)call.Arguments[0]!).ToList();
 
     // What graph-navigation-mark.js does for an Escape keydown anywhere in the document while maximised.
-    private static Task PressEscape(BunitContext context, bool moveArmed = false, bool dialogOpen = false, bool formFocused = false)
+    private static Task PressEscape(BunitContext context, bool moveArmed = false, bool dialogOpen = false, bool formFocused = false,
+        bool pickerOpen = false)
     {
         var call = context.JSInterop.Invocations["graphExplorer.setMaximised"].Last(call => call.Arguments[0] is true);
         var callbacks = Assert.IsType<DotNetObjectReference<GraphExplorer>>(call.Arguments[1]);
-        return callbacks.Value.EscapePressed(new GraphExplorer.EscapeContext(moveArmed, dialogOpen, formFocused));
+        return callbacks.Value.EscapePressed(new GraphExplorer.EscapeContext(moveArmed, dialogOpen, formFocused, pickerOpen));
     }
 
     private static int Focuses(BunitContext context) =>
@@ -148,6 +149,74 @@ public sealed class GraphExplorerMaximiseTests
         graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
         await PressEscape(context);
         graph.WaitForAssertion(() => Assert.Equal("false", Frame(graph)));
+    }
+
+    private static AngleSharp.Dom.IElement Picker(IRenderedComponent<GraphExplorer> graph) => graph.Find("details[data-view-picker]");
+
+    private static void OpenPicker(IRenderedComponent<GraphExplorer> graph)
+    {
+        graph.WaitForElement("details[data-view-picker] > summary").Click();
+        graph.WaitForAssertion(() => Assert.True(Picker(graph).HasAttribute("open")));
+    }
+
+    // The picker's summary was the last element given focus.
+    private static void AssertPickerSummaryFocused(BunitContext context, IRenderedComponent<GraphExplorer> graph)
+    {
+        var picker = graph.FindComponent<RuntimeKnowledge.Web.Components.ViewPicker>().Instance;
+        var expected = ((Microsoft.AspNetCore.Components.ElementReference)typeof(RuntimeKnowledge.Web.Components.ViewPicker)
+            .GetField("summary", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(picker)!).Id;
+        Assert.False(string.IsNullOrEmpty(expected));
+        graph.WaitForAssertion(() => Assert.Equal(expected, context.JSInterop.Invocations
+            .Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
+            .Select(call => call.Arguments[0]).OfType<Microsoft.AspNetCore.Components.ElementReference>().LastOrDefault().Id));
+    }
+
+    [Fact]
+    public void EscapeInAnOpenPickerClosesItAndFocusesItsSummary()                              // R8, B28
+    {
+        using var context = GraphTestContext.Create(Api());
+        GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        OpenPicker(graph);
+
+        Picker(graph).KeyDown(new KeyboardEventArgs { Key = "Escape" });
+
+        graph.WaitForAssertion(() => Assert.False(Picker(graph).HasAttribute("open")));
+        AssertPickerSummaryFocused(context, graph);
+        Assert.Equal("false", Frame(graph));
+    }
+
+    [Fact]
+    public async Task WhileMaximisedAnOpenPickerTakesEscapeFirstAndTheNextEscapeRestores()     // R8, B28
+    {
+        using var context = GraphTestContext.Create(Api());
+        var graph = Maximised(context);
+        OpenPicker(graph);
+
+        // The page script reports the open picker as the key goes down, and the picker, holding focus, closes itself.
+        Picker(graph).KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        await PressEscape(context, pickerOpen: true);
+
+        graph.WaitForAssertion(() => Assert.False(Picker(graph).HasAttribute("open")));
+        AssertPickerSummaryFocused(context, graph);
+        Assert.Equal("true", Frame(graph));
+
+        await PressEscape(context);
+        graph.WaitForAssertion(() => Assert.Equal("false", Frame(graph)));
+    }
+
+    [Fact]
+    public async Task WhileMaximisedEscapeClosesAnOpenPickerEvenWithFocusOutsideIt()          // R8, B28
+    {
+        using var context = GraphTestContext.Create(Api());
+        var graph = Maximised(context);
+        OpenPicker(graph);
+
+        await PressEscape(context, pickerOpen: true);
+
+        graph.WaitForAssertion(() => Assert.False(Picker(graph).HasAttribute("open")));
+        AssertPickerSummaryFocused(context, graph);
+        Assert.Equal("true", Frame(graph));
     }
 
     [Fact]

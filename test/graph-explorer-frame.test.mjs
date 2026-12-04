@@ -119,7 +119,7 @@ test('Escape anywhere in the document calls .NET while maximised, and no other k
   keydown('Escape', document.body);
 
   assert.deepEqual(calls.map(call => call.name), ['EscapePressed', 'EscapePressed']);
-  assert.deepEqual({ ...calls[0].args[0] }, { moveArmed: false, dialogOpen: false, formFocused: false });
+  assert.deepEqual({ ...calls[0].args[0] }, { moveArmed: false, dialogOpen: false, formFocused: false, pickerOpen: false });
 
   window.graphExplorer.setMaximised(false);
   keydown('Escape');
@@ -138,12 +138,12 @@ test('Maximising twice registers one listener', () => {
   assert.equal(calls.length, 1);
 });
 
-test('Escape context: a form blocks only while focus is inside it, and an armed Move and an open dialog are reported', () => {
+test('Escape context: a form blocks only while focus is inside it, and an armed Move, an open dialog and an open picker are reported', () => {
   const { window, document, form, frame, host, restore } = page();
   const context = target => ({ ...window.graphExplorer.escapeContext({ key: 'Escape', target }, document) });
 
   document.activeElement = restore;
-  assert.deepEqual(context(restore), { moveArmed: false, dialogOpen: false, formFocused: false });
+  assert.deepEqual(context(restore), { moveArmed: false, dialogOpen: false, formFocused: false, pickerOpen: false });
 
   document.activeElement = form.children[0];
   assert.equal(context(form.children[0]).formFocused, true);
@@ -155,6 +155,13 @@ test('Escape context: a form blocks only while focus is inside it, and an armed 
 
   frame.append(new Element('dialog', { open: '' }));
   assert.equal(context(restore).dialogOpen, true);
+
+  // An open view picker takes Escape before Restore does (R8, B28); a closed one does not.
+  const picker = new Element('details', { 'data-view-picker': '' });
+  frame.children[0].append(picker);
+  assert.equal(context(restore).pickerOpen, false);
+  picker.setAttribute('open', '');
+  assert.equal(context(restore).pickerOpen, true);
 });
 
 test('Arrangement dialogs open modally and close once, and a closed dialog is left alone', () => {
