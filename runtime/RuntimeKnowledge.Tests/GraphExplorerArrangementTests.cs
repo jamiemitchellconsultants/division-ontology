@@ -1329,6 +1329,148 @@ public sealed class GraphExplorerArrangementTests
     }
 
     [Fact]
+    public async Task ARefocusingSaveWarnsWhenTheServerSaysItIsNowTheDefault()                   // B18, R35
+    {
+        // Another manager marked it as the default after this page opened it.
+        var api = new ArrangementHandler(_ => Json(PageOne(record: SharedRecord)), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true, ServerDefault = true
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        Assert.NotNull(Button(graph, "Mark as default"));
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+
+        Button(graph, "Save").Click();
+
+        var warning = graph.WaitForElement("dialog[data-arrangement-refocus-dialog] [data-arrangement-refocus-warning]");
+        Assert.Equal("This will stop being the default for Hub · fixture/ecommerce.", warning.TextContent.Trim());
+        Assert.Equal($"/api/arrangements/{ArrangementId:D}", Assert.Single(api.Fetches));
+        Assert.Empty(api.Saves);
+        // The page's record now says what the server does.
+        Assert.NotNull(Button(graph, "Clear default"));
+
+        graph.Find("button[data-arrangement-confirm-save]").Click();
+        graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
+        Assert.Equal((1, A), (Assert.Single(api.Saves).Changes.ExpectedVersion, api.Saves.Single().Changes.Focus));
+        Assert.NotNull(Button(graph, "Mark as default"));
+    }
+
+    [Fact]
+    public async Task ARefocusingSaveDoesNotWarnWhenTheServerSaysItIsNoLongerTheDefault()       // B18, R35
+    {
+        // Another manager cleared the default, or marked another one, after this page opened it.
+        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true, ServerDefault = false
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+
+        Button(graph, "Save").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
+        Assert.Equal(A, Assert.Single(api.Saves).Changes.Focus);
+        Assert.Empty(graph.Find("dialog[data-arrangement-refocus-dialog]").Children);
+        Assert.DoesNotContain(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.showDialog");
+        Assert.NotNull(Button(graph, "Mark as default"));
+    }
+
+    [Fact]
+    public async Task ARefocusingSaveFallsBackToThePagesRecordWhenTheReadFails()                // B18, R35
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true,
+            Fetch = () => Task.FromResult(Problem(HttpStatusCode.ServiceUnavailable, "unavailable"))
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+
+        Button(graph, "Save").Click();
+
+        graph.WaitForElement("dialog[data-arrangement-refocus-dialog] [data-arrangement-refocus-warning]");
+        Assert.Empty(api.Saves);
+        graph.Find("button[data-arrangement-confirm-save]").Click();
+        graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
+        Assert.Equal(A, Assert.Single(api.Saves).Changes.Focus);
+    }
+
+    [Fact]
+    public async Task ARefusedRefocusingSaveSaysToUseSaveAsAndKeepsTheView()                     // B18, B19
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true, ServerDefault = true,
+            Save = _ => Problem(HttpStatusCode.Forbidden, "arrangementNotAllowed")
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+        await Move(graph, B, 900, 40);
+        var diagram = graph.FindComponent<GraphDiagram>().Instance;
+        var exploration = diagram.Exploration;
+        var held = diagram.Memory!.Held.ToDictionary();
+
+        Button(graph, "Save").Click();
+        graph.WaitForElement("button[data-arrangement-confirm-save]").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(NotAllowed, ArrangementStatus(graph)));
+        Assert.Equal(A, Assert.Single(api.Saves).Changes.Focus);
+        Assert.Empty(graph.Find("dialog[data-arrangement-refocus-dialog]").Children);
+        Assert.Same(exploration, graph.FindComponent<GraphDiagram>().Instance.Exploration);
+        Assert.Equal(held, diagram.Memory.Held.ToDictionary());
+        Assert.StartsWith("A ·", graph.Find("h1").TextContent);
+        AssertFocusedLast(context, graph, "button[data-arrangement-save-as]");
+    }
+
+    [Fact]
+    public void ARefocusReadThatFinishesAfterTheRouteChangedNeitherWarnsNorSaves()             // B18, R35
+    {
+        var answer = new ManualResetEventSlim();
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true,
+            Fetch = () => Task.Run(() =>
+            {
+                answer.Wait(TimeSpan.FromSeconds(10));
+                return Json(DefaultRecord);
+            })
+        };
+        using var context = GraphTestContext.Create(api);
+        var parts = new ArrangementDraftParts(A, "outgoing", CapturedView, [new HeldPosition(A, 1, 1)]);
+        var controls = context.Render<ArrangementControls>(args => args
+            .Add(component => component.Open, DefaultRecord)
+            .Add(component => component.CanManage, true)
+            .Add(component => component.CanSave, true)
+            .Add(component => component.Entry, 1L)
+            .Add(component => component.Capture, () => Task.FromResult<ArrangementDraftParts?>(parts)));
+
+        controls.Find("button[data-arrangement-save]").Click();
+        Assert.True(SpinWait.SpinUntil(() => api.Fetches.Count == 1, TimeSpan.FromSeconds(5)));
+        controls.Render(args => args.Add(component => component.Entry, 2L));
+        answer.Set();
+
+        controls.WaitForAssertion(() => Assert.Null(controls.Find("button[data-arrangement-save]").GetAttribute("aria-disabled")));
+        Assert.Empty(controls.Find("dialog[data-arrangement-refocus-dialog]").Children);
+        Assert.Empty(api.Saves);
+    }
+
+    [Fact]
     public void SavingADefaultAtItsOwnFocusDoesNotWarn()                                         // B18
     {
         var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse) { CanManage = true };

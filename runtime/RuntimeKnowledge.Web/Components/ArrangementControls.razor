@@ -246,6 +246,19 @@
                 status = Unavailable;
                 return;
             }
+            if (parts.Focus != open.Focus && open.Scope == Shared)
+            {
+                // R35: another manager may have marked or cleared the default since this page opened it, so whether this
+                // save stops it being the default is read afresh. A personal arrangement is never a default. A failed
+                // read falls back to what the page holds rather than blocking the save.
+                var isDefault = await ReadIsDefault(open) ?? open.IsDefault;
+                if (!Current(started)) return;
+                if (isDefault != open.IsDefault)
+                {
+                    open = open with { IsDefault = isDefault };
+                    await OnChanged.InvokeAsync(open);
+                }
+            }
             // B18: a default saved with another focus stops being the old focus's default, so ask before sending it.
             if (open.IsDefault && parts.Focus != open.Focus)
             {
