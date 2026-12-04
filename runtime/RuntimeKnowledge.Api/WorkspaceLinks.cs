@@ -98,6 +98,17 @@ internal static class WorkspaceLinks
     public static IReadOnlyList<string> ArrangementOpenNext(Guid id, string? nextCursor) =>
         nextCursor is null ? [] : [$"</api/arrangements/{id:D}/open>; rel=\"next\""];
 
+    /// <summary>The next page of the arrangement list, with the same query, focus and limit.</summary>
+    public static IReadOnlyList<string> ArrangementListNext(string? nextCursor, string? q, string? focus, int? limit)
+    {
+        if (nextCursor is null) return [];
+        var query = new List<string> { $"cursor={Uri.EscapeDataString(nextCursor)}" };
+        if (!string.IsNullOrEmpty(q)) query.Add($"q={Uri.EscapeDataString(q)}");
+        if (!string.IsNullOrEmpty(focus)) query.Add($"focus={Uri.EscapeDataString(focus)}");
+        if (limit is { } value) query.Add($"limit={value}");
+        return [$"</api/arrangements?{string.Join('&', query)}>; rel=\"next\""];
+    }
+
     public static IReadOnlyList<string> NextPage(string path, string? nextCursor, int? limit = null, Guid? contributionId = null)
     {
         if (nextCursor is null) return [];

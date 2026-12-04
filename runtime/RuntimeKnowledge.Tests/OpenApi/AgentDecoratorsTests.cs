@@ -41,6 +41,8 @@ public sealed class AgentDecoratorsTests
         { "post", "/api/arrangements/{id}/default", "markDefaultArrangement", "workspace_mark_default_arrangement", "updates-arrangement", true, true, "MarkDefaultRequest", "none" },
         { "post", "/api/arrangements/defaults/clear", "clearDefaultArrangement", "workspace_clear_default_arrangement", "updates-arrangement", true, true, "ClearDefaultRequest", "none" },
         { "post", "/api/arrangements/{id}/open", "openArrangement", "workspace_open_arrangement", "none", true, true, "OpenArrangementRequest", "ArrangementOpenPage" },
+        { "get", "/api/arrangements", "listArrangements", "workspace_list_arrangements", "none", true, true, "parameters", "ArrangementPage" },
+        { "post", "/api/arrangements/open", "openArrangementForEntity", "workspace_open_arrangement_for_entity", "none", true, true, "OpenForEntityRequest", "ArrangementOpenPage" },
         { "post", "/api/contributions/annotations", "createAnnotation", "workspace_create_annotation", "creates-contribution", false, false, "CreateAnnotation", "ContributionResult" },
         { "post", "/api/contributions/relationships", "createRelationship", "workspace_create_relationship", "creates-contribution", false, false, "CreateRelationship", "ContributionResult" },
         { "put", "/api/contributions/{id}", "editContribution", "workspace_edit_contribution", "updates-contribution", false, false, "EditContributionRequest", "ContributionResult" },
@@ -249,6 +251,19 @@ public sealed class AgentDecoratorsTests
         var deleted = spec["paths"]!["/api/arrangements/{id}/delete"]!["post"]!["responses"]!["204"]!;
         Assert.Null(deleted["content"]);
         Assert.NotEmpty(deleted["links"]!.AsObject());
+
+        // Task 18: the list links its next page with the same filters, and an entity's chosen view links its next page.
+        Assert.Equal(["</api/arrangements?cursor=c%2B&q=a%20b&focus=%5B%22s%22%5D&limit=5>; rel=\"next\""],
+            WorkspaceLinks.ArrangementListNext("c+", "a b", "[\"s\"]", 5));
+        Assert.Equal(["</api/arrangements?cursor=c>; rel=\"next\""], WorkspaceLinks.ArrangementListNext("c", null, null, null));
+        Assert.Equal([], WorkspaceLinks.ArrangementListNext(null, "a", null, 5));
+        Assert.Contains("listArrangements", (string)spec["x-agent-discovery"]!["linkRelations"]!["next"]!);
+        var listed = spec["paths"]!["/api/arrangements"]!["get"]!["responses"]!["200"]!["links"]!.AsObject();
+        Assert.Equal("listArrangements", (string)listed["next"]!["operationId"]!);
+        Assert.Equal("$request.query.focus", (string)listed["next"]!["parameters"]!["focus"]!);
+        var chosen = spec["paths"]!["/api/arrangements/open"]!["post"]!["responses"]!["200"]!["links"]!.AsObject();
+        Assert.Equal("openArrangement", (string)chosen["next"]!["operationId"]!);
+        Assert.Equal("$response.body#/chosen", (string)chosen["next"]!["parameters"]!["id"]!);
     }
 
     [Fact]

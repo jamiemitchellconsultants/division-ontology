@@ -5,7 +5,8 @@ using RuntimeKnowledge.Store;
 
 namespace RuntimeKnowledge.Api;
 
-/// <summary>Save, read, rename, delete and open graph arrangements (ADR 0049, ADR 0050; B8–B10, B14, B16).
+/// <summary>Save, read, rename, delete, open, list and find graph arrangements (ADR 0049, ADR 0050; B8–B11, B13, B14,
+/// B16, B28).
 /// Any reader may read and open any arrangement. Only the owner may change a personal arrangement, and only a manager
 /// a shared one; the store refuses everyone else with <c>arrangementNotAllowed</c> (Review focus 2).</summary>
 internal static class ArrangementRoutes
@@ -123,6 +124,52 @@ internal static class ArrangementRoutes
                 "responseBudgetExceeded")
             .WithMetadata(new RequestExamples([("firstPage", OpenApiExamples.OpenArrangement),
                 ("nextPage", OpenApiExamples.OpenArrangementNextPage)]));
+
+        app.MapGet("/api/arrangements", async (string? q, string? focus, string? cursor, int? limit, ClaimsPrincipal user,
+                ArrangementStore store, HttpContext context, CancellationToken token) =>
+            {
+                var page = await store.ListAsync(Identity.GetActor(user), q, ParseFocus(focus), cursor, limit ?? 50, token);
+                WorkspaceLinks.Append(context, WorkspaceLinks.ArrangementListNext(page.NextCursor, q, focus, limit));
+                return page;
+            })
+            .RequireAuthorization(Identity.ReadPolicy)
+            .WithSummary("List the graph arrangements you can see").WithTags(Arrangements)
+            .ProducesWorkspaceErrors("invalidLimit", "invalidCursor", "invalidArrangement", "snapshotUnavailable");
+
+        read.MapPost("/open", async (OpenForEntityRequest request, ClaimsPrincipal user, ArrangementStore store,
+                HttpContext context, CancellationToken token) =>
+            {
+                var page = await store.OpenForEntityAsync(Identity.GetActor(user), CanManage(user), request.Focus, token);
+                if (page.Chosen is { } chosen)
+                {
+                    WorkspaceLinks.Append(context, WorkspaceLinks.Arrangement(chosen));
+                    WorkspaceLinks.Append(context, WorkspaceLinks.ArrangementOpenNext(chosen, page.NextCursor));
+                }
+                ContributionResponseBudget.PrepareHeaders(context);
+                return ContributionReadRoutes.BoundedJson(
+                    JsonSerializer.SerializeToUtf8Bytes(page, ContributionReadRoutes.WireOptions), context, "arrangementOpen");
+            })
+            .WithSummary("Open an entity on its best saved arrangement").WithTags(Arrangements)
+            .Produces<ArrangementOpenPage>()
+            .ProducesWorkspaceErrors("invalidArrangement", "snapshotUnavailable", "responseBudgetExceeded")
+            .WithMetadata(new RequestExample(OpenApiExamples.OpenForEntity));
+    }
+
+    /// <summary>A focus in a query string is its storage form, the JSON array <c>[sourceId, kind, identifier]</c>,
+    /// percent-encoded. An empty one is no filter; any other that is not three strings is refused.</summary>
+    private static PublishedKey? ParseFocus(string? focus)
+    {
+        if (string.IsNullOrEmpty(focus)) return null;
+        try
+        {
+            if (JsonSerializer.Deserialize<string?[]>(focus) is [{ } source, { } kind, { } identifier])
+                return new PublishedKey(source, kind, identifier);
+        }
+        catch (JsonException)
+        {
+        }
+        throw new WorkspaceException("invalidArrangement",
+            "Give focus as the entity's key: the JSON array [sourceId, kind, identifier], percent-encoded.");
     }
 
     private static bool CanManage(ClaimsPrincipal user) => user.HasClaim(Identity.Capability, "manage");

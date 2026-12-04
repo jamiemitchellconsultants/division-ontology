@@ -451,4 +451,151 @@ public sealed class ArrangementApiTests
         Assert.True(after.IsDefault);
         Assert.Equal(events, await EventCountAsync(api));
     }
+
+    // Task 18: the fixture user A has personal P1 (hub); a second reader has personal P2 (hub); a manager shares S1
+    // (hub, the default) and S2 (s0).
+    private sealed record ListedViews(Guid P1, Guid P2, Guid S1, Guid S2);
+
+    private static async Task<ListedViews> ViewsAsync(ApiFixture api)
+    {
+        var a = api.ClientWithToken(Read);
+        var b = api.ClientWithToken(Read, subject: "second-reader");
+        var manager = api.ClientWithToken(Manage, subject: "manager");
+        var p1 = await CreateAsync(a, Draft(api.Scenario, "Ordering view"));
+        var p2 = await CreateAsync(b, Draft(api.Scenario, "Billing view"));
+        var s1 = await CreateAsync(manager, Draft(api.Scenario, "Hub overview") with { Scope = "shared" });
+        using (var marked = await MarkDefaultAsync(manager, s1.Id, 1)) Assert.Equal(HttpStatusCode.NoContent, marked.StatusCode);
+        var s2 = await CreateAsync(manager, Draft(api.Scenario, "Team spokes") with
+        {
+            Scope = "shared", Focus = Scenario.TraversalKey("s0")
+        });
+        return new ListedViews(p1.Id, p2.Id, s1.Id, s2.Id);
+    }
+
+    private static string Encoded(PublishedKey key) => Uri.EscapeDataString(key.StorageKey);
+
+    private static async Task<ArrangementPage> ListAsync(HttpClient client, string query = "")
+    {
+        using var response = await client.GetAsync("/api/arrangements" + query);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<ArrangementPage>(WorkspaceJson.Options))!;
+    }
+
+    private static Task<HttpResponseMessage> OpenForEntityAsync(HttpClient client, PublishedKey focus) =>
+        client.PostAsJsonAsync("/api/arrangements/open", new OpenForEntityRequest(focus), WorkspaceJson.Options);
+
+    private static async Task<ArrangementOpenPage> ReadOpenAsync(HttpResponseMessage response)
+    {
+        Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<ArrangementOpenPage>(WorkspaceJson.Options))!;
+    }
+
+    [Fact]
+    public async Task The_list_shows_the_callers_and_shared_arrangements_in_order_and_filters_them()       // B11, R39, R40
+    {
+        await using var api = await OpenAsync();
+        var views = await ViewsAsync(api);
+        var a = api.ClientWithToken(Read);
+
+        var all = await ListAsync(a);
+        Assert.Equal([views.S1, views.P1, views.S2], all.Items.Select(item => item.Id));
+        Assert.Null(all.NextCursor);
+        Assert.Equal(("hub", true, true, false), (all.Items[0].FocusLabel, all.Items[0].FocusAvailable, all.Items[0].IsDefault, all.Items[0].Mine));
+        Assert.True(all.Items[1].Mine);
+        Assert.Equal(new Actor("https://issuer.test", Owner), all.Items[1].LastSavedBy);
+
+        Assert.Equal([views.S2], (await ListAsync(a, "?q=team")).Items.Select(item => item.Id));
+        Assert.Equal([views.S2], (await ListAsync(a, "?q=S0")).Items.Select(item => item.Id));
+        Assert.Equal([views.S1, views.P1], (await ListAsync(a, $"?focus={Encoded(api.Scenario.Hub)}")).Items.Select(item => item.Id));
+        Assert.Equal([views.S1, views.P2, views.S2],
+            (await ListAsync(api.ClientWithToken(Read, subject: "second-reader"))).Items.Select(item => item.Id));
+        Assert.Equal([views.S1, views.S2],
+            (await ListAsync(api.ClientWithToken(Manage, subject: "manager"))).Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task The_list_pages_and_links_the_next_page_with_the_same_filters()                       // B11
+    {
+        await using var api = await OpenAsync();
+        var views = await ViewsAsync(api);
+        var a = api.ClientWithToken(Read);
+        var focus = Encoded(api.Scenario.Hub);
+
+        using var first = await a.GetAsync($"/api/arrangements?q=view&focus={focus}&limit=1");
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var page = (await first.Content.ReadFromJsonAsync<ArrangementPage>(WorkspaceJson.Options))!;
+        Assert.Equal([views.S1], page.Items.Select(item => item.Id));
+        Assert.NotNull(page.NextCursor);
+        Assert.Contains($"</api/arrangements?cursor={Uri.EscapeDataString(page.NextCursor!)}&q=view&focus={focus}&limit=1>; rel=\"next\"",
+            Links(first));
+
+        var next = await ListAsync(a, $"?q=view&focus={focus}&limit=1&cursor={Uri.EscapeDataString(page.NextCursor!)}");
+        Assert.Equal([views.P1], next.Items.Select(item => item.Id));
+        Assert.Null(next.NextCursor);
+    }
+
+    [Theory]
+    [InlineData("?limit=0", "invalidLimit")]
+    [InlineData("?limit=101", "invalidLimit")]
+    [InlineData("?cursor=not-a-cursor", "invalidCursor")]
+    [InlineData("?focus=not-a-key", "invalidArrangement")]
+    [InlineData("?focus=%5B%22fixture%2FT%22%2C%22node%22%5D", "invalidArrangement")]
+    [InlineData("?focus=%5B%22%20%22%2C%22node%22%2C%22x%22%5D", "invalidArrangement")]
+    public async Task A_bad_list_request_is_refused(string query, string code)
+    {
+        await using var api = await OpenAsync();
+        await AssertProblemAsync(await api.ClientWithToken(Read).GetAsync("/api/arrangements" + query),
+            HttpStatusCode.UnprocessableEntity, code);
+    }
+
+    [Fact]
+    public async Task Opening_an_entity_chooses_the_callers_newest_view_then_the_default_then_nothing()    // B13, B28
+    {
+        await using var api = await OpenAsync();
+        var views = await ViewsAsync(api);
+        var a = api.ClientWithToken(Read);
+
+        using var opened = await OpenForEntityAsync(a, api.Scenario.Hub);
+        var page = await ReadOpenAsync(opened);
+        Assert.Equal(views.P1, page.Chosen);
+        Assert.Equal(views.P1, page.Arrangement!.Id);
+        Assert.Equal([views.S1, views.P1], page.Views!.Select(view => view.Id));
+        Assert.Equal(api.Scenario.Hub, page.Entities[0].Key);
+        Assert.Equal(3, page.Entities.Count);
+        Assert.Contains($"</api/arrangements/{views.P1:D}>; rel=\"{RelBase}arrangement\"", Links(opened));
+
+        var p3 = await CreateAsync(a, Draft(api.Scenario, "Newer view"));
+        Assert.Equal(p3.Id, (await ReadOpenAsync(await OpenForEntityAsync(a, api.Scenario.Hub))).Chosen);
+
+        var c = await ReadOpenAsync(await OpenForEntityAsync(api.ClientWithToken(Read, subject: "third-reader"), api.Scenario.Hub));
+        Assert.Equal(views.S1, c.Chosen);
+        Assert.Equal([views.S1], c.Views!.Select(view => view.Id));
+
+        using var nothing = await OpenForEntityAsync(a, Scenario.TraversalKey("s7"));
+        var none = await ReadOpenAsync(nothing);
+        Assert.Null(none.Chosen);
+        Assert.Null(none.Arrangement);
+        Assert.Empty(none.Entities);
+        Assert.Empty(none.Views!);
+        Assert.DoesNotContain("rel=", Links(nothing));
+
+        await AssertProblemAsync(await OpenForEntityAsync(a, new PublishedKey(" ", "node", "x")),
+            HttpStatusCode.UnprocessableEntity, "invalidArrangement");
+    }
+
+    [Fact]
+    public async Task Opening_an_entity_with_a_large_chosen_view_links_its_next_page()                     // B14, R38
+    {
+        await using var api = await OpenAsync();
+        var a = api.ClientWithToken(Read);
+        var saved = await CreateAsync(a, Draft(api.Scenario, count: 250));
+
+        using var opened = await OpenForEntityAsync(a, api.Scenario.Hub);
+        var page = await ReadOpenAsync(opened);
+        Assert.Equal(saved.Id, page.Chosen);
+        Assert.Equal(200, page.Entities.Count);
+        Assert.Contains($"</api/arrangements/{saved.Id:D}/open>; rel=\"next\"", Links(opened));
+        using var next = await OpenPageAsync(a, saved.Id, page.NextCursor);
+        Assert.Equal(50, (await ReadOpenAsync(next)).Entities.Count);
+    }
 }

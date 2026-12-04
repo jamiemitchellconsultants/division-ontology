@@ -9,7 +9,7 @@ namespace RuntimeKnowledge.Store;
 
 /// <summary>Saved graph arrangements: journal events carrying the whole arrangement, projected in the same
 /// transaction (ADR 0049), with a relationship fingerprint taken at each save (ADR 0050).</summary>
-public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
+public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
 {
     public const string Saved = "arrangementSaved";
     public const string Deleted = "arrangementDeleted";
@@ -317,7 +317,6 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         if (row is null) return null;
 
         var ordered = ArrangementGraph.Order(row.Positions, row.Focus);
-        var pages = (ordered.Count + ArrangementGraph.PageSize - 1) / ArrangementGraph.PageSize;
         var page = 0;
         if (resume is not null)
         {
@@ -325,15 +324,27 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
             if (resume.Snapshot != snapshot || resume.Version != row.Version)
                 throw new WorkspaceException("staleCursor",
                     "The published snapshot or the arrangement has changed since this cursor was issued. Open the arrangement again.");
-            if (resume.Page < 1 || resume.Page >= pages) throw OpenCursor.Invalid();
+            if (resume.Page < 1 || resume.Page >= PageCount(ordered)) throw OpenCursor.Invalid();
             page = resume.Page;
         }
+        return await PageAsync(tx, state, id, row, ordered, page, viewer, canManage, token);
+    }
 
+    /// <summary>Page <paramref name="page"/> of a live arrangement opened in <paramref name="ordered"/> order. Only the
+    /// first page carries the arrangement; <c>NextCursor</c> asks for the next page, if there is one.</summary>
+    private static async Task<ArrangementOpenPage> PageAsync(NpgsqlTransaction tx, ProjectionState state, Guid id,
+        StoredArrangement row, IReadOnlyList<PublishedKey> ordered, int page, Actor viewer, bool canManage,
+        CancellationToken token)
+    {
+        var snapshot = state.RequireSnapshot();
         var slice = await ArrangementGraph.SliceAsync(tx, state, ordered, page, token);
         var record = page == 0 ? await RecordAsync(tx, state, id, row, viewer, canManage, token) : null;
-        var next = page + 1 < pages ? OpenCursor.Encode(new OpenCursor(1, id, row.Version, page + 1, snapshot)) : null;
+        var next = page + 1 < PageCount(ordered) ? OpenCursor.Encode(new OpenCursor(1, id, row.Version, page + 1, snapshot)) : null;
         return new ArrangementOpenPage(snapshot, record, slice.Entities, slice.Relationships, slice.Unavailable, next);
     }
+
+    private static int PageCount(IReadOnlyList<PublishedKey> ordered) =>
+        (ordered.Count + ArrangementGraph.PageSize - 1) / ArrangementGraph.PageSize;
 
     private static async Task<ArrangementRecord> RecordAsync(NpgsqlTransaction tx, ProjectionState state, Guid id,
         StoredArrangement row, Actor viewer, bool canManage, CancellationToken token)

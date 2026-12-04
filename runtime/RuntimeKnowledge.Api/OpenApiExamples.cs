@@ -62,10 +62,11 @@ internal static class OpenApiExamples
     public static readonly ClearDefaultRequest ClearDefault = new(Order, ExampleArrangementId);
     public static readonly OpenArrangementRequest OpenArrangement = new();
     public static readonly OpenArrangementRequest OpenArrangementNextPage = new("opaque-continuation-cursor");
+    public static readonly OpenForEntityRequest OpenForEntity = new(Order);
 
     public static IReadOnlyList<object> All { get; } =
         [CreateAnnotation, CreateRelationship, Search, Traversal, TraversalNextPage, ContributionCollection,
          ContributionRecordOpen, ContributionRecordResume, ImpactSearch, ImpactSearchNextPage, ImpactPaths, ImpactView,
          AssessmentDraft, AssessmentEdit, ArrangementDraft, ArrangementChanges, RenameArrangement, DeleteArrangement,
-         MarkDefault, ClearDefault, OpenArrangement, OpenArrangementNextPage];
+         MarkDefault, ClearDefault, OpenArrangement, OpenArrangementNextPage, OpenForEntity];
 }

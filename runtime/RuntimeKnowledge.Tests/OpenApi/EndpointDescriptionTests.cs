@@ -64,6 +64,10 @@ public sealed class EndpointDescriptionTests
             ["invalidArrangement", "snapshotUnavailable", "writesPaused"] },
         { "post", "/api/arrangements/{id}/open", "Open a graph arrangement one page at a time", "Arrangements", Read, "200 ArrangementOpenPage", "OpenArrangementRequest",
             ["arrangementNotFound", "invalidCursor", "staleCursor", "snapshotUnavailable", "responseBudgetExceeded"] },
+        { "get", "/api/arrangements", "List the graph arrangements you can see", "Arrangements", Read, "200 ArrangementPage", null,
+            ["invalidLimit", "invalidCursor", "invalidArrangement", "snapshotUnavailable"] },
+        { "post", "/api/arrangements/open", "Open an entity on its best saved arrangement", "Arrangements", Read, "200 ArrangementOpenPage", "OpenForEntityRequest",
+            ["invalidArrangement", "snapshotUnavailable", "responseBudgetExceeded"] },
         { "post", "/api/contributions/annotations", "Create an annotation", "Contributions", Manage, "201 ContributionResult", "CreateAnnotation",
             ["invalidAnnotation", "endpointUnavailable", "snapshotUnavailable", "writesPaused"] },
         { "post", "/api/contributions/relationships", "Create a runtime relationship", "Contributions", Manage, "201 ContributionResult", "CreateRelationship",
@@ -116,9 +120,10 @@ public sealed class EndpointDescriptionTests
         foreach (var (path, method) in new[] { ("/api/arrangements", "post"), ("/api/arrangements/{id}", "get"),
                      ("/api/arrangements/{id}", "put"), ("/api/arrangements/{id}/rename", "post"),
                      ("/api/arrangements/{id}/delete", "post"), ("/api/arrangements/{id}/open", "post"),
-                     ("/api/arrangements/{id}/default", "post"), ("/api/arrangements/defaults/clear", "post") })
+                     ("/api/arrangements/{id}/default", "post"), ("/api/arrangements/defaults/clear", "post"),
+                     ("/api/arrangements", "get"), ("/api/arrangements/open", "post") })
             Assert.Equal("[\"Arrangements\"]", paths[path]?[method]?["tags"]?.ToJsonString());
-        Assert.Equal(8, paths.AsObject().Where(p => p.Key.StartsWith("/api/arrangements", StringComparison.Ordinal))
+        Assert.Equal(10, paths.AsObject().Where(p => p.Key.StartsWith("/api/arrangements", StringComparison.Ordinal))
             .Sum(p => p.Value!.AsObject().Count));
     }
 

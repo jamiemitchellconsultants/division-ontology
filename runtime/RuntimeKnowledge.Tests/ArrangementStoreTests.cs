@@ -826,6 +826,248 @@ public sealed class ArrangementStoreTests
         Assert.True(await ScalarAsync<bool>(scenario, "SELECT has_schema_privilege('workspace_api', 'workspace_state', 'USAGE')"));
     }
 
+    // Task 18: A is the scenario's reader, B another reader, C a reader with no arrangement of their own.
+    private static readonly Actor ReaderC = new("https://issuer.test", "third");
+
+    private sealed record Views(ArrangementStore Store, SettableClock Clock, Guid P1, Guid P2, Guid S1, Guid S2);
+
+    // A has personal P1 (hub); B has personal P2 (hub); a manager shares S1 (hub, the default) and S2 (s0), a minute apart.
+    private static async Task<Views> ViewsAsync(Scenario scenario)
+    {
+        var clock = new SettableClock { Now = new DateTimeOffset(2026, 3, 1, 9, 0, 0, TimeSpan.Zero) };
+        var store = new ArrangementStore(scenario.Db, clock);
+        var p1 = await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Ordering view"), None);
+        clock.Now = clock.Now.AddMinutes(1);
+        var p2 = await store.CreateAsync(Other, false, Draft(scenario, "Billing view"), None);
+        clock.Now = clock.Now.AddMinutes(1);
+        var s1 = await store.CreateAsync(Manager, true, Draft(scenario, "Hub overview", "shared"), None);
+        await store.MarkDefaultAsync(Manager, true, s1.Id, 1, None);
+        clock.Now = clock.Now.AddMinutes(1);
+        var s2 = await store.CreateAsync(Manager, true, Draft(scenario, "Team spokes", "shared") with { Focus = Spoke(0) }, None);
+        return new Views(store, clock, p1.Id, p2.Id, s1.Id, s2.Id);
+    }
+
+    private static async Task<Guid[]> ListIdsAsync(ArrangementStore store, Actor viewer, string? q = null,
+        PublishedKey? focus = null) =>
+        (await store.ListAsync(viewer, q, focus, null, 50, None)).Items.Select(item => item.Id).ToArray();
+
+    [Fact]
+    public async Task The_list_shows_the_default_then_the_callers_own_then_other_shared_and_never_another_readers_personal()  // B11, R39
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var _ = scenario;
+        var views = await ViewsAsync(scenario);
+
+        var page = await views.Store.ListAsync(scenario.Actor, null, null, null, 50, None);
+        Assert.Equal([views.S1, views.P1, views.S2], page.Items.Select(item => item.Id));
+        Assert.Null(page.NextCursor);
+        Assert.DoesNotContain(page.Items, item => item.Id == views.P2);
+
+        var s1 = page.Items[0];
+        Assert.Equal(("Hub overview", "shared", true, false, false), (s1.Name, s1.Scope, s1.IsDefault, s1.Mine, s1.NewOrChanged));
+        Assert.Equal((scenario.Hub, "hub", true), (s1.Focus, s1.FocusLabel, s1.FocusAvailable));
+        Assert.Equal(Manager, s1.LastSavedBy);
+        var p1 = page.Items[1];
+        Assert.Equal(("Ordering view", "personal", false, true, false), (p1.Name, p1.Scope, p1.IsDefault, p1.Mine, p1.NewOrChanged));
+        Assert.Equal(scenario.Actor, p1.LastSavedBy);
+        Assert.Equal(new DateTimeOffset(2026, 3, 1, 9, 0, 0, TimeSpan.Zero), p1.SavedAt);
+        var s2 = page.Items[2];
+        Assert.Equal((Spoke(0), "s0", true, false), (s2.Focus, s2.FocusLabel, s2.FocusAvailable, s2.Mine));
+
+        // Another reader's personal arrangement is hidden from everyone, managers included.
+        Assert.Equal([views.S1, views.P2, views.S2], await ListIdsAsync(views.Store, Other));
+        Assert.Equal([views.S1, views.S2], await ListIdsAsync(views.Store, Manager));
+        Assert.Equal([views.S1, views.S2], await ListIdsAsync(views.Store, ReaderC));
+    }
+
+    [Fact]
+    public async Task Own_arrangements_list_newest_first_and_other_shared_ones_by_name_ignoring_case()  // R39
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var _ = scenario;
+        var views = await ViewsAsync(scenario);
+        views.Clock.Now = views.Clock.Now.AddMinutes(1);
+        var alpha = await views.Store.CreateAsync(Manager2, true, Draft(scenario, "alpha shared", "shared") with { Focus = Spoke(1) }, None);
+        views.Clock.Now = views.Clock.Now.AddMinutes(1);
+        var p3 = await views.Store.CreateAsync(scenario.Actor, false, Draft(scenario, "Zebra view") with { Focus = Spoke(2) }, None);
+
+        Assert.Equal([views.S1, p3.Id, views.P1, alpha.Id, views.S2], await ListIdsAsync(views.Store, scenario.Actor));
+        // A manager's own shared arrangements are theirs: newest first after the default.
+        Assert.Equal([views.S1, views.S2, alpha.Id], await ListIdsAsync(views.Store, Manager));
+    }
+
+    [Theory]
+    [InlineData("team")]
+    [InlineData("  TEAM ")]
+    [InlineData("s0")]
+    public async Task The_query_matches_the_name_or_the_focus_label_ignoring_case(string q)  // B11
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var _ = scenario;
+        var views = await ViewsAsync(scenario);
+        Assert.Equal([views.S2], await ListIdsAsync(views.Store, scenario.Actor, q));
+        Assert.Equal([views.S1, views.P1, views.S2], await ListIdsAsync(views.Store, scenario.Actor, "   "));
+    }
+
+    [Fact]
+    public async Task The_list_filters_by_focus_and_falls_back_to_the_identifier_for_an_unpublished_focus()  // B11, B28
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var _ = scenario;
+        var views = await ViewsAsync(scenario);
+        Assert.Equal([views.S1, views.P1], await ListIdsAsync(views.Store, scenario.Actor, focus: scenario.Hub));
+        Assert.Empty(await ListIdsAsync(views.Store, scenario.Actor, focus: Spoke(7)));
+
+        var ghost = Scenario.TraversalKey("ghost");
+        var draft = Draft(scenario, "Ghost view");
+        var saved = await views.Store.CreateAsync(scenario.Actor, false,
+            draft with { Focus = ghost, Positions = [.. draft.Positions, new HeldPosition(ghost, -10, 0)] }, None);
+        var item = Assert.Single((await views.Store.ListAsync(scenario.Actor, null, ghost, null, 50, None)).Items);
+        Assert.Equal((saved.Id, ghost.Identifier, false), (item.Id, item.FocusLabel, item.FocusAvailable));
+        Assert.Equal([saved.Id], await ListIdsAsync(views.Store, scenario.Actor, "t#GHOST"));
+
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            views.Store.ListAsync(scenario.Actor, null, new PublishedKey(" ", "node", "x"), null, 50, None));
+        Assert.Equal("invalidArrangement", error.Code);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(101)]
+    public async Task A_list_limit_outside_1_to_100_is_invalid(int limit)
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.ListAsync(scenario.Actor, null, null, null, limit, None));
+        Assert.Equal("invalidLimit", error.Code);
+    }
+
+    [Fact]
+    public async Task The_list_pages_with_a_cursor_in_the_same_order()  // B11
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var _ = scenario;
+        var views = await ViewsAsync(scenario);
+        var seen = new List<Guid>();
+        string? cursor = null;
+        do
+        {
+            var page = await views.Store.ListAsync(scenario.Actor, null, null, cursor, 1, None);
+            seen.AddRange(page.Items.Select(item => item.Id));
+            Assert.Single(page.Items);
+            cursor = page.NextCursor;
+        } while (cursor is not null);
+        Assert.Equal([views.S1, views.P1, views.S2], seen);
+
+        var twoPages = await views.Store.ListAsync(scenario.Actor, null, null, null, 2, None);
+        Assert.Equal([views.S1, views.P1], twoPages.Items.Select(item => item.Id));
+        var rest = await views.Store.ListAsync(scenario.Actor, null, null, twoPages.NextCursor, 2, None);
+        Assert.Equal([views.S2], rest.Items.Select(item => item.Id));
+        Assert.Null(rest.NextCursor);
+
+        foreach (var bad in new[] { "", "not-a-cursor", "eyJ2IjoyfQ", new string('a', 2000) })
+            Assert.Equal("invalidCursor", (await Assert.ThrowsAsync<WorkspaceException>(() =>
+                views.Store.ListAsync(scenario.Actor, null, null, bad, 1, None))).Code);
+    }
+
+    [Fact]
+    public async Task Opening_an_entity_chooses_the_callers_newest_personal_view_with_its_first_page()  // B13, B28
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var _ = scenario;
+        var views = await ViewsAsync(scenario);
+
+        var page = await views.Store.OpenForEntityAsync(scenario.Actor, false, scenario.Hub, None);
+        Assert.Equal(views.P1, page.Chosen);
+        Assert.Equal([views.S1, views.P1], page.Views!.Select(view => view.Id));
+        var direct = (await views.Store.OpenAsync(scenario.Actor, false, views.P1, null, None))!;
+        Assert.Equal(direct.SnapshotId, page.SnapshotId);
+        Assert.Equal(views.P1, page.Arrangement!.Id);
+        Assert.True(page.Arrangement.CanChange);
+        Assert.Equal(direct.Entities.Select(entity => entity.Key), page.Entities.Select(entity => entity.Key));
+        Assert.Equal(200, page.Entities.Count);
+        Assert.Equal(direct.Relationships.Select(step => step.Key), page.Relationships.Select(step => step.Key));
+        Assert.Equal(direct.Unavailable, page.Unavailable);
+        Assert.Equal(direct.NextCursor, page.NextCursor);
+        // Later pages continue through the arrangement's own open.
+        var next = (await views.Store.OpenAsync(scenario.Actor, false, views.P1, page.NextCursor, None))!;
+        Assert.Equal(200, next.Entities.Count);
+
+        views.Clock.Now = views.Clock.Now.AddMinutes(1);
+        var p3 = await views.Store.CreateAsync(scenario.Actor, false, Draft(scenario, "Newer view"), None);
+        var later = await views.Store.OpenForEntityAsync(scenario.Actor, false, scenario.Hub, None);
+        Assert.Equal(p3.Id, later.Chosen);
+        Assert.Equal(p3.Id, later.Arrangement!.Id);
+        Assert.Equal([views.S1, p3.Id, views.P1], later.Views!.Select(view => view.Id));
+
+        // Saving over P1 makes it the newest again.
+        views.Clock.Now = views.Clock.Now.AddMinutes(1);
+        await views.Store.SaveAsync(scenario.Actor, false, views.P1, Changes(scenario, 1, scenario.Hub), None);
+        Assert.Equal(views.P1, (await views.Store.OpenForEntityAsync(scenario.Actor, false, scenario.Hub, None)).Chosen);
+    }
+
+    [Fact]
+    public async Task Opening_an_entity_without_a_view_of_ones_own_chooses_the_default_and_otherwise_nothing()  // B13, R39
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var _ = scenario;
+        var views = await ViewsAsync(scenario);
+
+        var c = await views.Store.OpenForEntityAsync(ReaderC, false, scenario.Hub, None);
+        Assert.Equal(views.S1, c.Chosen);
+        Assert.Equal(views.S1, c.Arrangement!.Id);
+        Assert.False(c.Arrangement.CanChange);
+        Assert.Equal(scenario.Hub, c.Entities[0].Key);
+        Assert.Equal([views.S1], c.Views!.Select(view => view.Id));
+
+        // A manager's own newer shared view is not chosen over the default: only personal views are.
+        views.Clock.Now = views.Clock.Now.AddMinutes(1);
+        var newer = await views.Store.CreateAsync(Manager, true, Draft(scenario, "Newer shared", "shared"), None);
+        var manager = await views.Store.OpenForEntityAsync(Manager, true, scenario.Hub, None);
+        Assert.Equal(views.S1, manager.Chosen);
+        Assert.True(manager.Arrangement!.CanChange);
+        Assert.Equal([views.S1, newer.Id], manager.Views!.Select(view => view.Id));
+
+        var none = await views.Store.OpenForEntityAsync(scenario.Actor, false, Spoke(7), None);
+        Assert.Null(none.Chosen);
+        Assert.Null(none.Arrangement);
+        Assert.Empty(none.Views!);
+        Assert.Empty(none.Entities);
+        Assert.Empty(none.Relationships);
+        Assert.Empty(none.Unavailable);
+        Assert.Null(none.NextCursor);
+        Assert.Equal(c.SnapshotId, none.SnapshotId);
+
+        // s0 has only the shared, non-default S2: it is a view but not chosen.
+        var s0 = await views.Store.OpenForEntityAsync(scenario.Actor, false, Spoke(0), None);
+        Assert.Null(s0.Chosen);
+        Assert.Equal([views.S2], s0.Views!.Select(view => view.Id));
+
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            views.Store.OpenForEntityAsync(scenario.Actor, false, new PublishedKey("fixture/T", "node", ""), None));
+        Assert.Equal("invalidArrangement", error.Code);
+    }
+
+    [Fact]
+    public async Task Opening_an_entity_lists_at_most_100_views()  // R41
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var draft = new ArrangementDraft("v", "personal", scenario.Hub, "both", new ArrangementViewport(0, 0, 1),
+            Positions(scenario, 2));
+        for (var index = 0; index < 101; index++)
+            await store.CreateAsync(scenario.Actor, false, draft with { Name = $"View {index:000}" }, None);
+        var page = await store.OpenForEntityAsync(scenario.Actor, false, scenario.Hub, None);
+        Assert.Equal(100, page.Views!.Count);
+        Assert.Equal(page.Views[0].Id, page.Chosen);
+        var first = await store.ListAsync(scenario.Actor, null, scenario.Hub, null, 100, None);
+        Assert.Equal(page.Views.Select(view => view.Id), first.Items.Select(item => item.Id));
+        var rest = await store.ListAsync(scenario.Actor, null, scenario.Hub, first.NextCursor, 100, None);
+        Assert.Single(rest.Items);
+        Assert.Null(rest.NextCursor);
+    }
+
     private static string Hash(IEnumerable<string> identities) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n',
             identities.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)))));
