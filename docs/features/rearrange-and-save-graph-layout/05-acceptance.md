@@ -154,6 +154,28 @@ The full run had 97 passes and one failure, E14 from #277. E14 compared the raw 
 | Q8 | Executable, three runs | **Fail, intermittent.** Run 1 passed every step. Run 2: after **Restore** at 1280 × 800, the graph point at the centre moved 53.7 px, half the drop in diagram size. Run 3: after resizing back to 1280 × 800 while maximised, it moved 459.7 px. Sizes always fitted within 1 px and 500 ms. Twenty Maximise and Restore cycles on the standard fixture kept the centre exactly. |
 | Q9 | Executable | Pass. 12 checks of 353–389 held entities, normal and maximised, centre shift 0.000 units; standard fixture by list, link and entity also 0.000. |
 
-### Deployed — home lab
+### Deployed — home lab, 4 December 2026
 
-Pending: the home lab is being redeployed at `14da461`.
+Jamie published the workspace images for `14da461` and redeployed the home lab from `7e3a56a`, which is kept as the rollback point. The deployment verified healthy and reachable over HTTPS, with the standard snapshot `5ba1cdfd4dbd15574d6f5d20df31a47d0f52a4cd206bf12ffca9727bc035113d` active. Jamie then ran `issue-305-acceptance.ps1` on ai-mcp-server, and the harness drove every walkthrough through its executable check, as on the Mac. Evidence is in `C:\mcp\division-277-acceptance` on ai-mcp-server.
+
+| Run | Evidence | Result |
+| --- | --- | --- |
+| Full regression | `graph-regression-1f40f438-93c8-40eb-81be-2f0f5ad1b5a4` | Every #305 case passed except L3.3, and all earlier explorer checks passed except B15.2. Both failures were in the harness. L3.3 found fewer than two whole nodes in view at the home lab's diagram size, and B15.2's reader token expired in the longer run. |
+| Re-run of L3 and B15 (with B12 and B13) after the harness fixes | `graph-regression-bbb0e7a8-3d76-4d71-b75e-92e955b90575` | Pass, including L3.3 (two boxed nodes moved together) and B15.2. Cleanup removed 107 records. |
+| Q7 save, restart of db, api and web, Q7 check | `graph-regression-c862eb6d-…`, `graph-regression-e07bb7b6-…` | Pass. 12 positions reopened unchanged at version 1. |
+
+So W1–W12 passed in the deployed environment, with the same observations as locally: focus lands on **Save** after **Open newer**, two off-screen nodes keep the **(new)** text until brought into view (#357), and the picker names the saver by subject ID (#358). Q5's axe scans found no violations, and Q6's refusals matched (8 × 403, signed-out 401). The unthrottled search entry drew in 233 ms and stopped in 675 ms.
+
+The large-fixture measurements in the first run did not start. The fixture generator printed nothing on Windows: its main-module check compared a `file:` URL built from a Windows path. Once that was fixed, the re-run built seeds 18 and 19 on ai-mcp-server, with the same digests as on the Mac. It activated them and then seed 17, measured, and activated the standard snapshot again. Evidence is in `C:\mcp\division-305-large\graph-regression-a99c0459-c7c0-4a15-b759-4c6e65473062`.
+
+| Quality | Result |
+| --- | --- |
+| Q1 | Pass. Arrangement median 1,115 ms against automatic 1,078 ms (ratio 1.034). Saving 373 positions took 88 ms with the seed 17, 18 and 19 snapshots in the store. Every saved entity drawn after a median 1,382 ms. |
+| Q3 | **Fail.** Same as local run 3. The held node `graph#n1` left the graph on the direction change, came back away from its held position when the direction was restored, and stayed there through the follow, the second direction change and the reloading Back. The other two held nodes stayed put. |
+| Q4 | Pass. Longest drag gap 39 ms against 200 ms, with expansion running at the first drag. The cap sample's longest pan or zoom gap was 104 ms. |
+| Q8 | Pass on this run. Every step fitted within 1 px in 100–284 ms and kept the centre. It stays open because of the intermittent local misses. |
+| Q9 | Pass. 12 checks of 373 held entities, normal and maximised, centre shift 0.000 units. |
+
+### Outcome
+
+Every behaviour walkthrough and its executable check passed in both environments. Q1, Q4, Q5 (automated), Q6, Q7 and Q9 passed in both. Q3 failed in two of four large-fixture runs: a held entity that drops out on a direction change can return away from its held position (B6). Q8 failed in two of three local runs and passed on the home lab: the graph point at the centre can move after **Restore** or a resize while maximised (B26, B27). Both are raised as pushback to the developer's build. The VoiceOver listening pass for Q5 is still to do.
