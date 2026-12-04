@@ -260,17 +260,24 @@ public sealed class ReplayTests
 
     [Theory]
     [Trait("Category", "Database")]
-    [InlineData("markPersonal")]
-    [InlineData("markUnknown")]
-    [InlineData("markStaleVersion")]
-    [InlineData("markAnotherFocus")]
-    [InlineData("markWhileAnotherIsDefault")]
-    [InlineData("markTheDefaultAgain")]
-    [InlineData("markWithAnAggregate")]
-    [InlineData("clearNotTheDefault")]
-    [InlineData("clearAtAnotherVersion")]
-    [InlineData("refocusTheDefaultWithoutClearing")]
-    public async Task A_journal_with_an_impossible_default_event_fails_the_rebuild(string mutation)  // B18, R29
+    [InlineData("markPersonal", "Arrangement default marks no live shared")]
+    [InlineData("markUnknown", "Arrangement default marks no live shared")]
+    [InlineData("markStaleVersion", "Arrangement default marks no live shared")]
+    [InlineData("markAnotherFocus", "Arrangement default marks no live shared")]
+    [InlineData("markWhileAnotherIsDefault", "Arrangement default marks a focus that already")]
+    [InlineData("markTheDefaultAgain", "Arrangement default marks a focus that already")]
+    [InlineData("markWithAnAggregate", "Arrangement default event carries an aggregate")]
+    [InlineData("clearNotTheDefault", "Arrangement default clears an arrangement that is not")]
+    [InlineData("clearAtAnotherVersion", "Arrangement default clears an arrangement that is not")]
+    [InlineData("refocusTheDefaultWithoutClearing", "Arrangement save moves a default")]
+    [InlineData("saveWithoutAnAggregate", "Arrangement event lacks its aggregate")]
+    [InlineData("deleteWithoutAnAggregate", "Arrangement event lacks its aggregate")]
+    [InlineData("clearWithAMalformedPayload", "Arrangement event payload is malformed")]
+    [InlineData("markWithAMalformedPayload", "Arrangement event payload is malformed")]
+    [InlineData("clearWithoutAFocus", "Arrangement default event lacks its focus")]
+    [InlineData("markWithoutAFocus", "Arrangement default event lacks its focus")]
+    [InlineData("clearAtAnotherFocus", "Arrangement default clears an arrangement that is not")]
+    public async Task A_journal_with_an_impossible_default_event_fails_the_rebuild(string mutation, string reason)  // B18, R29
     {
         await using var s = await Scenario.OpenAsync();
         await s.ActivateTraversalAsync("arrangement");
@@ -294,11 +301,27 @@ public sealed class ReplayTests
             "markWithAnAggregate" => (ArrangementStore.DefaultMarked, spare.Id, 1, spare.Id, "$2, 2"),
             "clearNotTheDefault" => (ArrangementStore.DefaultCleared, spare.Id, 1, spare.Id, "NULL, NULL"),
             "clearAtAnotherVersion" => (ArrangementStore.DefaultCleared, shared.Id, 2, shared.Id, "NULL, NULL"),
+            // A save or deletion is a revision of its arrangement, so its record must carry the aggregate.
+            "saveWithoutAnAggregate" => (ArrangementStore.Saved, shared.Id, 2, shared.Id, "NULL, NULL"),
+            "deleteWithoutAnAggregate" => (ArrangementStore.Deleted, shared.Id, 2, shared.Id, "NULL, NULL"),
+            "clearWithAMalformedPayload" or "clearWithoutAFocus" => (ArrangementStore.DefaultCleared, shared.Id, 1, shared.Id, "NULL, NULL"),
+            "markWithAMalformedPayload" or "markWithoutAFocus" => (ArrangementStore.DefaultMarked, spare.Id, 1, spare.Id, "NULL, NULL"),
+            // The shared default's focus is the hub, so a clear naming it at the spare's focus clears nothing.
+            "clearAtAnotherFocus" => (ArrangementStore.DefaultCleared, shared.Id, 1, spare.Id, "NULL, NULL"),
             _ => (ArrangementStore.Saved, shared.Id, 2, spare.Id, "$2, 2")
         };
-        var payload = type == ArrangementStore.Saved
-            ? "jsonb_set(jsonb_set(payload, '{focus}', (SELECT payload->'focus' FROM workspace_journal.events WHERE aggregate_id = $4 AND aggregate_revision = 1)), '{version}', '2')"
-            : "jsonb_build_object('arrangementId', $2::uuid, 'version', $3::int, 'focus', (SELECT payload->'focus' FROM workspace_journal.events WHERE aggregate_id = $4 AND aggregate_revision = 1))";
+        const string focus = "(SELECT payload->'focus' FROM workspace_journal.events WHERE aggregate_id = $4 AND aggregate_revision = 1)";
+        // An "unused" property keeps every statement parameter in use where a payload has no focus.
+        var payload = mutation switch
+        {
+            "deleteWithoutAnAggregate" => $"jsonb_build_object('arrangementId', $2::uuid, 'version', $3::int, 'unused', {focus})",
+            // Otherwise a well-formed default event, but its id is not a uuid.
+            "clearWithAMalformedPayload" or "markWithAMalformedPayload" =>
+                $"jsonb_build_object('arrangementId', 'not ' || $2::uuid, 'version', $3::int, 'focus', {focus})",
+            "clearWithoutAFocus" or "markWithoutAFocus" => $"jsonb_build_object('arrangementId', $2::uuid, 'version', $3::int, 'unused', {focus})",
+            _ when type == ArrangementStore.Saved => $"jsonb_set(jsonb_set(payload, '{{focus}}', {focus}), '{{version}}', '2')",
+            _ => $"jsonb_build_object('arrangementId', $2::uuid, 'version', $3::int, 'focus', {focus})"
+        };
         await Execute(s, $"""
             INSERT INTO workspace_journal.events
                 (position, event_id, event_type, schema_version, actor_issuer, actor_subject, occurred_at, snapshot_id,
@@ -312,6 +335,7 @@ public sealed class ReplayTests
         var live = await replay.DescribeCurrentAsync(None);
         var error = await Assert.ThrowsAsync<WorkspaceException>(() => replay.RebuildAsync(live.ThroughPosition, None));
         Assert.Equal("invalidJournal", error.Code);
+        Assert.StartsWith(reason, error.Message);
         Assert.Equal(live, await replay.DescribeCurrentAsync(None));
     }
 
