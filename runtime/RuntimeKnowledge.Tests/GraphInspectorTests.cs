@@ -120,11 +120,11 @@ public sealed class GraphInspectorTests
         });
         graph.Find("button[data-graph-load-more]").Click();
         graph.WaitForAssertion(() => Assert.Equal(2, api.Traversals.Count));
-        var renderCount = canvas.Invocations["render"].Count;
+        var renderCount = GraphTestContext.Invocations(context, canvas, "render").Length;
         graph.Find("button[data-graph-close-inspector]").Click();
         Assert.Empty(graph.FindAll("section[aria-label='Graph details']"));
         Assert.Equal(2, graph.FindAll("li[data-graph-edge]").Count);
-        Assert.Equal(renderCount, canvas.Invocations["render"].Count);
+        Assert.Equal(renderCount, GraphTestContext.Invocations(context, canvas, "render").Length);
         graph.Find("button[data-graph-inspect-focus]").Click();
         graph.WaitForAssertion(() =>
         {

@@ -135,14 +135,14 @@ public sealed class GraphExplorerMaximiseTests
         inspect.Click();
         Button(graph, "Maximise").Click();
         Button(graph, "Move").Click();
-        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["armMove"]));
+        graph.WaitForAssertion(() => Assert.Single(GraphTestContext.Invocations(context, canvas, "armMove")));
         // The page script reads this mark when Escape goes down, before the diagram disarms.
         graph.WaitForAssertion(() => Assert.Equal("true", graph.Find("[data-graph-diagram]").GetAttribute("data-graph-move-armed")));
 
         graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
         await PressEscape(context, moveArmed: true);
 
-        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["disarm"]));
+        graph.WaitForAssertion(() => Assert.Single(GraphTestContext.Invocations(context, canvas, "disarm")));
         Assert.Equal("true", Frame(graph));
         graph.WaitForAssertion(() => Assert.False(graph.Find("[data-graph-diagram]").HasAttribute("data-graph-move-armed")));
         // The move is over, so the next Escape restores.
@@ -234,7 +234,7 @@ public sealed class GraphExplorerMaximiseTests
         graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
         await PressEscape(context, moveArmed: true, pickerOpen: true);
 
-        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["disarm"]));
+        graph.WaitForAssertion(() => Assert.Single(GraphTestContext.Invocations(context, canvas, "disarm")));
         Assert.True(Picker(graph).HasAttribute("open"));
         Assert.Equal(focuses, Focuses(context));
         Assert.Equal("true", Frame(graph));
@@ -395,7 +395,7 @@ public sealed class GraphExplorerMaximiseTests
         using var context = GraphTestContext.Create(api);
         var canvas = GraphTestContext.SetupDiagram(context);
         var graph = Render(context);
-        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
+        graph.WaitForAssertion(() => Assert.Single(GraphTestContext.Invocations(context, canvas, "render")));
         var requests = api.Requests.Count;
 
         Button(graph, "Maximise").Click();
@@ -404,8 +404,8 @@ public sealed class GraphExplorerMaximiseTests
         graph.WaitForAssertion(() => Assert.Equal("false", Frame(graph)));
 
         Assert.Equal(requests, api.Requests.Count);
-        Assert.All(canvas.Invocations["render"], call => Assert.Equal(
-            System.Text.Json.JsonSerializer.SerializeToElement(canvas.Invocations["render"][0].Arguments[0], new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)).GetProperty("generation").GetInt64(),
+        Assert.All(GraphTestContext.Invocations(context, canvas, "render"), call => Assert.Equal(
+            System.Text.Json.JsonSerializer.SerializeToElement(GraphTestContext.Invocations(context, canvas, "render")[0].Arguments[0], new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)).GetProperty("generation").GetInt64(),
             System.Text.Json.JsonSerializer.SerializeToElement(call.Arguments[0], new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)).GetProperty("generation").GetInt64()));
     }
 }

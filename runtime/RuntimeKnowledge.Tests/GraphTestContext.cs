@@ -28,10 +28,21 @@ internal static class GraphTestContext
     // bUnit records a JS call on the renderer's dispatcher, into a list that is not safe to read while a render adds to it,
     // so tests copy it there rather than enumerate it from the test thread ("Collection was modified").
     public static JSRuntimeInvocation[] Invocations(BunitContext context) =>
-        context.Renderer.Dispatcher.InvokeAsync(() => context.JSInterop.Invocations.ToArray()).GetAwaiter().GetResult();
+        OnRenderer(context, () => context.JSInterop.Invocations.ToArray());
 
     public static JSRuntimeInvocation[] Invocations(BunitContext context, string identifier) =>
         Invocations(context).Where(call => call.Identifier == identifier).ToArray();
+
+    // The same for a module's own calls, such as the diagram's renders, which bUnit records into the module (#350).
+    public static JSRuntimeInvocation[] Invocations(BunitContext context, BunitJSInterop module) =>
+        OnRenderer(context, () => module.Invocations.ToArray());
+
+    public static JSRuntimeInvocation[] Invocations(BunitContext context, BunitJSInterop module, string identifier) =>
+        OnRenderer(context, () => module.Invocations[identifier].ToArray());
+
+    // Reads component state where the renderer changes it, so a poll from the test thread never sees it half updated.
+    public static T OnRenderer<T>(BunitContext context, Func<T> read) =>
+        context.Renderer.Dispatcher.InvokeAsync(read).GetAwaiter().GetResult();
 
     // The elements given focus through ElementReference.FocusAsync, in order.
     public static string[] Focused(BunitContext context) =>

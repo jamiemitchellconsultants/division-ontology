@@ -20,8 +20,8 @@ public sealed class GraphExplorerHoldTests
 
     private static ReadHandler Api() => new((request, _) => Task.FromResult(Json(Page(request.Start, label: request.Direction))));
 
-    private static JsonElement Model(BunitJSModuleInterop canvas, int index) =>
-        JsonSerializer.SerializeToElement(canvas.Invocations["render"][index].Arguments[0], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    private static JsonElement Model(BunitContext context, BunitJSModuleInterop canvas, int index) =>
+        JsonSerializer.SerializeToElement(GraphTestContext.Invocations(context, canvas, "render")[index].Arguments[0], new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
     private static JsonElement Held(JsonElement model) => model.GetProperty("held");
 
@@ -37,13 +37,13 @@ public sealed class GraphExplorerHoldTests
         using var context = GraphTestContext.Create(Api());
         var canvas = GraphTestContext.SetupDiagram(context);
         var graph = Render(context);
-        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
-        Assert.Empty(Held(Model(canvas, 0)).EnumerateObject());
+        graph.WaitForAssertion(() => Assert.Single(GraphTestContext.Invocations(context, canvas, "render")));
+        Assert.Empty(Held(Model(context, canvas, 0)).EnumerateObject());
 
         await Move(graph, WarehouseId, 900, 40);
 
-        graph.WaitForAssertion(() => Assert.Equal(2, canvas.Invocations["render"].Count));
-        var point = Held(Model(canvas, 1)).GetProperty(WarehouseId);
+        graph.WaitForAssertion(() => Assert.Equal(2, GraphTestContext.Invocations(context, canvas, "render").Length));
+        var point = Held(Model(context, canvas, 1)).GetProperty(WarehouseId);
         Assert.Equal(900, point.GetProperty("x").GetDouble());
         Assert.Equal(40, point.GetProperty("y").GetDouble());
     }
@@ -54,16 +54,16 @@ public sealed class GraphExplorerHoldTests
         using var context = GraphTestContext.Create(Api());
         var canvas = GraphTestContext.SetupDiagram(context);
         var graph = Render(context);
-        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
+        graph.WaitForAssertion(() => Assert.Single(GraphTestContext.Invocations(context, canvas, "render")));
         await Move(graph, WarehouseId, 900, 40);
-        graph.WaitForAssertion(() => Assert.Equal(2, canvas.Invocations["render"].Count));
-        var firstGeneration = Model(canvas, 0).GetProperty("generation").GetInt64();
+        graph.WaitForAssertion(() => Assert.Equal(2, GraphTestContext.Invocations(context, canvas, "render").Length));
+        var firstGeneration = Model(context, canvas, 0).GetProperty("generation").GetInt64();
 
         graph.Find("select[aria-label=Direction]").Change("incoming");
 
         graph.WaitForAssertion(() =>
         {
-            var last = Model(canvas, canvas.Invocations["render"].Count - 1);
+            var last = Model(context, canvas, GraphTestContext.Invocations(context, canvas, "render").Length - 1);
             Assert.NotEqual(firstGeneration, last.GetProperty("generation").GetInt64());
             Assert.Equal(900, Held(last).GetProperty(WarehouseId).GetProperty("x").GetDouble());
             Assert.Equal(40, Held(last).GetProperty(WarehouseId).GetProperty("y").GetDouble());
@@ -87,17 +87,17 @@ public sealed class GraphExplorerHoldTests
         var instance = graph.FindComponent<GraphDiagram>().Instance;
         await graph.InvokeAsync(() => instance.ExpansionCandidates(instance.Exploration.Generation, instance.Exploration.Revision, [WarehouseId], true));
         Button(graph, "Reload");
-        var captures = canvas.Invocations["captureViewport"].Count;
-        var renders = canvas.Invocations["render"].Count;
+        var captures = GraphTestContext.Invocations(context, canvas, "captureViewport").Length;
+        var renders = GraphTestContext.Invocations(context, canvas, "render").Length;
         var reads = api.Requests.Count;
 
         Button(graph, "Reload").Click();
 
-        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["restoreViewport"]));
-        Assert.Equal(captures + 1, canvas.Invocations["captureViewport"].Count);
-        Assert.Equal(viewport, canvas.Invocations["restoreViewport"][0].Arguments[0]);
-        Assert.Equal(renders + 1, canvas.Invocations["render"].Count);
-        Assert.True(Model(canvas, renders).GetProperty("generation").GetInt64() > Model(canvas, renders - 1).GetProperty("generation").GetInt64());
+        graph.WaitForAssertion(() => Assert.Single(GraphTestContext.Invocations(context, canvas, "restoreViewport")));
+        Assert.Equal(captures + 1, GraphTestContext.Invocations(context, canvas, "captureViewport").Length);
+        Assert.Equal(viewport, GraphTestContext.Invocations(context, canvas, "restoreViewport")[0].Arguments[0]);
+        Assert.Equal(renders + 1, GraphTestContext.Invocations(context, canvas, "render").Length);
+        Assert.True(Model(context, canvas, renders).GetProperty("generation").GetInt64() > Model(context, canvas, renders - 1).GetProperty("generation").GetInt64());
         Assert.True(api.Requests.Count > reads);
     }
 
@@ -109,22 +109,22 @@ public sealed class GraphExplorerHoldTests
         using var context = GraphTestContext.Create(api);
         var canvas = GraphTestContext.SetupDiagram(context);
         var graph = Render(context);
-        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
+        graph.WaitForAssertion(() => Assert.Single(GraphTestContext.Invocations(context, canvas, "render")));
         await Move(graph, WarehouseId, 900, 40);
-        graph.WaitForAssertion(() => Assert.Equal(2, canvas.Invocations["render"].Count));
+        graph.WaitForAssertion(() => Assert.Equal(2, GraphTestContext.Invocations(context, canvas, "render").Length));
         var memoryPoints = graph.FindComponent<GraphDiagram>().Instance.Memory!.Held.ToDictionary();
-        var generation = Model(canvas, 1).GetProperty("generation").GetInt64();
+        var generation = Model(context, canvas, 1).GetProperty("generation").GetInt64();
 
         graph.Find("button[data-graph-follow]").Click();
         graph.WaitForAssertion(() => Assert.Contains(Warehouse.SourceId, graph.Find("h1").TextContent));
         Button(graph, "Back").Click();
         graph.WaitForAssertion(() => Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent));
 
-        var renders = canvas.Invocations["render"].Count;
+        var renders = GraphTestContext.Invocations(context, canvas, "render").Length;
         for (var i = 0; i < renders; i++)
-            Assert.Equal(generation, Model(canvas, i).GetProperty("generation").GetInt64());
+            Assert.Equal(generation, Model(context, canvas, i).GetProperty("generation").GetInt64());
         Assert.Equal(memoryPoints, graph.FindComponent<GraphDiagram>().Instance.Memory!.Held.ToDictionary());
-        Assert.DoesNotContain(Held(Model(canvas, renders - 1)).EnumerateObject(),
+        Assert.DoesNotContain(Held(Model(context, canvas, renders - 1)).EnumerateObject(),
             entry => entry.Name == WarehouseId && entry.Value.GetProperty("x").GetDouble() != 900);
     }
 
@@ -134,12 +134,12 @@ public sealed class GraphExplorerHoldTests
         using var context = GraphTestContext.Create(Api());
         var canvas = GraphTestContext.SetupDiagram(context);
         var graph = Render(context);
-        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
+        graph.WaitForAssertion(() => Assert.Single(GraphTestContext.Invocations(context, canvas, "render")));
 
         await Move(graph, "n:not-a-node", 1, 2);
 
         Assert.Empty(graph.FindComponent<GraphDiagram>().Instance.Memory!.Held);
-        Assert.Single(canvas.Invocations["render"]);
+        Assert.Single(GraphTestContext.Invocations(context, canvas, "render"));
     }
 
     [Fact]
@@ -150,23 +150,23 @@ public sealed class GraphExplorerHoldTests
         using var context = GraphTestContext.Create(api);
         var canvas = GraphTestContext.SetupDiagram(context);
         var graph = Render(context);
-        graph.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
+        graph.WaitForAssertion(() => Assert.Single(GraphTestContext.Invocations(context, canvas, "render")));
         await Move(graph, WarehouseId, 900, 40);
-        graph.WaitForAssertion(() => Assert.Equal(2, canvas.Invocations["render"].Count));
+        graph.WaitForAssertion(() => Assert.Equal(2, GraphTestContext.Invocations(context, canvas, "render").Length));
         graph.Find("button[data-graph-follow]").Click();
         graph.WaitForAssertion(() => Assert.Contains(Warehouse.SourceId, graph.Find("h1").TextContent));
         graph.Find("select[aria-label=Direction]").Change("incoming");
         graph.WaitForAssertion(() => Assert.Equal("incoming", api.Requests.Last().Direction));
-        graph.WaitForAssertion(() => Assert.Equal(WarehouseId, Model(canvas, canvas.Invocations["render"].Count - 1).GetProperty("focus").GetString()));
-        var renders = canvas.Invocations["render"].Count;
-        var generation = Model(canvas, renders - 1).GetProperty("generation").GetInt64();
+        graph.WaitForAssertion(() => Assert.Equal(WarehouseId, Model(context, canvas, GraphTestContext.Invocations(context, canvas, "render").Length - 1).GetProperty("focus").GetString()));
+        var renders = GraphTestContext.Invocations(context, canvas, "render").Length;
+        var generation = Model(context, canvas, renders - 1).GetProperty("generation").GetInt64();
 
         Button(graph, "Back").Click();
 
         graph.WaitForAssertion(() =>
         {
             Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent);
-            var last = Model(canvas, canvas.Invocations["render"].Count - 1);
+            var last = Model(context, canvas, GraphTestContext.Invocations(context, canvas, "render").Length - 1);
             Assert.NotEqual(generation, last.GetProperty("generation").GetInt64());
             Assert.Equal(900, Held(last).GetProperty(WarehouseId).GetProperty("x").GetDouble());
             Assert.Equal(40, Held(last).GetProperty(WarehouseId).GetProperty("y").GetDouble());
@@ -203,7 +203,7 @@ public sealed class GraphExplorerHoldTests
 
         graph.WaitForAssertion(() =>
         {
-            var call = Assert.Single(canvas.Invocations["moveBy"]);
+            var call = Assert.Single(GraphTestContext.Invocations(context, canvas, "moveBy"));
             Assert.Equal([id, dx, dy], call.Arguments.ToArray());
         });
     }
@@ -219,7 +219,7 @@ public sealed class GraphExplorerHoldTests
         diagram.KeyDown(new KeyboardEventArgs { Key = "ArrowRight" });
         diagram.KeyDown(new KeyboardEventArgs { Key = "a" });
 
-        Assert.Empty(canvas.Invocations["moveBy"]);
+        Assert.Empty(GraphTestContext.Invocations(context, canvas, "moveBy"));
     }
 
     [Fact]
@@ -235,7 +235,7 @@ public sealed class GraphExplorerHoldTests
 
         graph.WaitForAssertion(() =>
         {
-            Assert.Equal([id], Assert.Single(canvas.Invocations["armMove"]).Arguments.ToArray());
+            Assert.Equal([id], Assert.Single(GraphTestContext.Invocations(context, canvas, "armMove")).Arguments.ToArray());
             Assert.StartsWith("Click where to put ", Status(graph));
             Assert.EndsWith(", or press Escape to cancel.", Status(graph));
             Assert.Contains(Warehouse.SourceId, Status(graph));
@@ -288,7 +288,7 @@ public sealed class GraphExplorerHoldTests
 
         graph.WaitForAssertion(() =>
         {
-            Assert.Single(canvas.Invocations["disarm"]);
+            Assert.Single(GraphTestContext.Invocations(context, canvas, "disarm"));
             Assert.DoesNotContain("Click where", graph.Markup);
         });
     }
@@ -334,7 +334,7 @@ public sealed class GraphExplorerHoldTests
         graph.WaitForAssertion(() => Assert.StartsWith("Moved ", Status(graph)));
         graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
 
-        Assert.Empty(canvas.Invocations["disarm"]);
+        Assert.Empty(GraphTestContext.Invocations(context, canvas, "disarm"));
         Assert.StartsWith("Moved ", Status(graph));
     }
 
@@ -357,11 +357,11 @@ public sealed class GraphExplorerHoldTests
 
         graph.WaitForAssertion(() =>
         {
-            Assert.Single(canvas.Invocations["disarm"]);
+            Assert.Single(GraphTestContext.Invocations(context, canvas, "disarm"));
             Assert.Equal("", Status(graph));
         });
         graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
-        Assert.Single(canvas.Invocations["disarm"]);
+        Assert.Single(GraphTestContext.Invocations(context, canvas, "disarm"));
     }
 
     [Fact]
@@ -379,8 +379,8 @@ public sealed class GraphExplorerHoldTests
 
         graph.WaitForAssertion(() =>
         {
-            Assert.Single(canvas.Invocations["disarm"]);
-            Assert.Equal([id, 10.0, 0.0], Assert.Single(canvas.Invocations["moveBy"]).Arguments.ToArray());
+            Assert.Single(GraphTestContext.Invocations(context, canvas, "disarm"));
+            Assert.Equal([id, 10.0, 0.0], Assert.Single(GraphTestContext.Invocations(context, canvas, "moveBy")).Arguments.ToArray());
         });
         await Move(graph, other, 1, 1);
         Assert.DoesNotContain("Moved", Status(graph));
@@ -401,7 +401,7 @@ public sealed class GraphExplorerHoldTests
 
         graph.WaitForAssertion(() =>
         {
-            Assert.Single(canvas.Invocations["disarm"]);
+            Assert.Single(GraphTestContext.Invocations(context, canvas, "disarm"));
             Assert.Equal("", Status(graph));
         });
     }
@@ -414,18 +414,18 @@ public sealed class GraphExplorerHoldTests
         var graph = Render(context);
         Inspect(graph);
         Arm(graph);
-        var firstGeneration = Model(canvas, 0).GetProperty("generation").GetInt64();
+        var firstGeneration = Model(context, canvas, 0).GetProperty("generation").GetInt64();
 
         graph.Find("select[aria-label=Direction]").Change("incoming");
 
         graph.WaitForAssertion(() =>
         {
-            Assert.NotEqual(firstGeneration, Model(canvas, canvas.Invocations["render"].Count - 1).GetProperty("generation").GetInt64());
+            Assert.NotEqual(firstGeneration, Model(context, canvas, GraphTestContext.Invocations(context, canvas, "render").Length - 1).GetProperty("generation").GetInt64());
             Assert.Equal("", Status(graph));
         });
-        var disarms = canvas.Invocations["disarm"].Count;
+        var disarms = GraphTestContext.Invocations(context, canvas, "disarm").Length;
         graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
-        Assert.Equal(disarms, canvas.Invocations["disarm"].Count);
+        Assert.Equal(disarms, GraphTestContext.Invocations(context, canvas, "disarm").Length);
     }
 
     [Fact]
@@ -459,7 +459,7 @@ public sealed class GraphExplorerHoldTests
 
         graph.Find("[data-graph-diagram]").KeyDown(new KeyboardEventArgs { Key = "ArrowLeft", AltKey = alt, CtrlKey = ctrl, MetaKey = meta });
 
-        Assert.Empty(canvas.Invocations["moveBy"]);
+        Assert.Empty(GraphTestContext.Invocations(context, canvas, "moveBy"));
     }
 
     [Fact]
@@ -536,16 +536,16 @@ public sealed class GraphExplorerHoldTests
         Inspect(graph);
         await Move(graph, WarehouseId, 900, 40);
         var memory = graph.FindComponent<GraphDiagram>().Instance.Memory!;
-        var renders = canvas.Invocations["render"].Count;
+        var renders = GraphTestContext.Invocations(context, canvas, "render").Length;
         var reads = api.Requests.Count;
-        var firstGeneration = Model(canvas, renders - 1).GetProperty("generation").GetInt64();
+        var firstGeneration = Model(context, canvas, renders - 1).GetProperty("generation").GetInt64();
 
         ResetDiscarding(graph);
 
         graph.WaitForAssertion(() =>
         {
             Assert.True(api.Requests.Count > reads);
-            var last = Model(canvas, canvas.Invocations["render"].Count - 1);
+            var last = Model(context, canvas, GraphTestContext.Invocations(context, canvas, "render").Length - 1);
             Assert.True(last.GetProperty("generation").GetInt64() > firstGeneration);
             Assert.Empty(Held(last).EnumerateObject());
             Assert.True(HasButton(graph, "Undo reset"));
@@ -554,15 +554,15 @@ public sealed class GraphExplorerHoldTests
         });
         Assert.Empty(memory.Held);
         reads = api.Requests.Count;
-        var resetRenders = canvas.Invocations["render"].Count;
+        var resetRenders = GraphTestContext.Invocations(context, canvas, "render").Length;
 
         Button(graph, "Undo reset").Click();
 
         graph.WaitForAssertion(() =>
         {
             Assert.True(api.Requests.Count > reads);
-            var last = Model(canvas, canvas.Invocations["render"].Count - 1);
-            Assert.True(canvas.Invocations["render"].Count > resetRenders);
+            var last = Model(context, canvas, GraphTestContext.Invocations(context, canvas, "render").Length - 1);
+            Assert.True(GraphTestContext.Invocations(context, canvas, "render").Length > resetRenders);
             Assert.Equal(900, Held(last).GetProperty(WarehouseId).GetProperty("x").GetDouble());
             Assert.False(HasButton(graph, "Undo reset"));
             Assert.True(HasButton(graph, "Reset layout"));

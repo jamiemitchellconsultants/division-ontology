@@ -29,9 +29,9 @@ public sealed partial class GraphExplorerArrangementTests
             TraverseToLate) { List = ListOf(Summary(Record)) };
 
     // The node ids of the newest render that carried the marks, or null when none did.
-    private static string[]? SentMarks(BunitJSModuleInterop canvas)
+    private static string[]? SentMarks(BunitContext context, BunitJSModuleInterop canvas)
     {
-        foreach (var call in canvas.Invocations["render"].Reverse())
+        foreach (var call in GraphTestContext.Invocations(context, canvas, "render").Reverse())
         {
             var marks = JsonSerializer.SerializeToElement(call.Arguments[0], new JsonSerializerOptions(JsonSerializerDefaults.Web))
                 .GetProperty("newToArrangement");
@@ -46,7 +46,7 @@ public sealed partial class GraphExplorerArrangementTests
     private static IRenderedComponent<GraphExplorer> MarkedLate(BunitContext context, BunitJSModuleInterop canvas)
     {
         var graph = RenderArrangement(context);
-        graph.WaitForAssertion(() => Assert.Equal(new[] { WorkspaceLinks.GraphNodeId(Late) }, SentMarks(canvas)));
+        graph.WaitForAssertion(() => Assert.Equal(new[] { WorkspaceLinks.GraphNodeId(Late) }, SentMarks(context, canvas)));
         graph.WaitForAssertion(() => Assert.Contains(LateNew, Neighbours(graph)));
         return graph;
     }
@@ -103,7 +103,7 @@ public sealed partial class GraphExplorerArrangementTests
         var graph = RenderArrangement(context);
 
         graph.WaitForAssertion(() => Assert.Contains("Late · fixture/ecommerce", Neighbours(graph)));
-        Assert.Null(SentMarks(canvas));
+        Assert.Null(SentMarks(context, canvas));
         Assert.DoesNotContain("(new)", graph.Markup);
         Assert.Empty(graph.FindAll(DismissMarks));
     }
@@ -150,7 +150,7 @@ public sealed partial class GraphExplorerArrangementTests
         graph.WaitForAssertion(() => Assert.DoesNotContain("(new)", graph.Markup));
         // Within the same exploration the diagram is told to drop the marks; a new exploration starts without any.
         if (action is "dismiss" or "save" or "save as" or "follow")
-            graph.WaitForAssertion(() => Assert.Equal(Array.Empty<string>(), SentMarks(canvas)));
+            graph.WaitForAssertion(() => Assert.Equal(Array.Empty<string>(), SentMarks(context, canvas)));
     }
 
     [Fact]
