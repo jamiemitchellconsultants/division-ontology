@@ -67,6 +67,13 @@ public sealed class WorkspaceClient(HttpClient http) : IDisposable
     // A deletion answers 204 with no body.
     public Task DeleteArrangement(Guid id, DeleteArrangementRequest request, CancellationToken cancellationToken = default) =>
         Exchange(HttpMethod.Post, $"api/arrangements/{id:D}/delete", request, (_, _) => Task.FromResult(true), cancellationToken);
+    // B18: marking and clearing a default answer 204 with no body, and marking leaves the arrangement's version as it was.
+    public Task MarkDefaultArrangement(Guid id, int expectedVersion, CancellationToken cancellationToken = default) =>
+        Exchange(HttpMethod.Post, $"api/arrangements/{id:D}/default", new MarkDefaultRequest(expectedVersion),
+            (_, _) => Task.FromResult(true), cancellationToken);
+    public Task ClearDefaultArrangement(PublishedKey focus, CancellationToken cancellationToken = default) =>
+        Exchange(HttpMethod.Post, "api/arrangements/defaults/clear", new ClearDefaultRequest(focus),
+            (_, _) => Task.FromResult(true), cancellationToken);
     public Task<ArrangementOpenPage> OpenArrangement(Guid id, string? cursor, CancellationToken cancellationToken) =>
         Post<ArrangementOpenPage>($"api/arrangements/{id:D}/open", new OpenArrangementRequest(cursor), cancellationToken);
 

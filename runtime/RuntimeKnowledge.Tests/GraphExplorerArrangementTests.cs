@@ -635,7 +635,7 @@ public sealed class GraphExplorerArrangementTests
 
         Button(graph, "Save").Click();
 
-        graph.WaitForAssertion(() => Assert.Contains("arrangementNotAllowed", ArrangementStatus(graph)));
+        graph.WaitForAssertion(() => Assert.Equal(NotAllowed, ArrangementStatus(graph)));
         Assert.Same(exploration, graph.FindComponent<GraphDiagram>().Instance.Exploration);
         Assert.NotNull(Button(graph, "Copy link"));
         Assert.Equal(new HeldPoint(10, 0), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[A]);
@@ -1067,6 +1067,411 @@ public sealed class GraphExplorerArrangementTests
             Assert.All(graph.FindAll("[data-arrangement-controls] button"), button => Assert.False(button.HasAttribute("aria-disabled"))));
     }
 
+    // ---- Task 17 (B16-B19, Q5): share and default controls, refusals and the parked R32 items ----
+
+    private const string NotAllowed = "You can't change this arrangement. Use Save as to keep your own copy.";
+    private static readonly ArrangementRecord SharedRecord = Record with { Scope = "shared" };
+    private static readonly ArrangementRecord DefaultRecord = SharedRecord with { IsDefault = true };
+    private static readonly string[] ManagerControls = ["Save as shared", "Mark as default", "Clear default"];
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AReaderIsOfferedNoneOfTheManagerControls(bool isDefault)                         // B19
+    {
+        var record = (isDefault ? DefaultRecord : SharedRecord) with { CanChange = false };
+        var api = new ArrangementHandler(_ => Json(PageOne(record: record)), _ => Json(PageTwo()), Traverse);
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        Assert.NotNull(Button(graph, "Save as"));
+        Assert.DoesNotContain(Offered(graph), ManagerControls.Contains);
+    }
+
+    [Fact]
+    public void AManagerWithNothingOpenIsOfferedSaveAsSharedButNoDefaultMarking()               // B16
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), TraverseHub) { CanManage = true };
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        FakeDrawing(canvas, (Hub, 1, 1), (A, 2, 2), (B, 3, 3));
+        var graph = context.Render<GraphExplorer>(args => args.Add(component => component.Key, WorkspaceLinks.Encode(Hub)));
+        graph.WaitForAssertion(() => Assert.NotEmpty(canvas.Invocations["render"]));
+
+        Assert.NotNull(Button(graph, "Save as shared"));
+        Assert.DoesNotContain("Mark as default", Offered(graph));
+        Assert.DoesNotContain("Clear default", Offered(graph));
+    }
+
+    [Fact]
+    public void AManagerIsNotOfferedDefaultMarkingOnTheirPersonalArrangement()                  // B18
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse) { CanManage = true };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        Assert.NotNull(Button(graph, "Save as shared"));
+        Assert.DoesNotContain("Mark as default", Offered(graph));
+        Assert.DoesNotContain("Clear default", Offered(graph));
+    }
+
+    [Fact]
+    public void SaveAsSharedPostsASharedDraftAndOpensTheNewSharedArrangement()                  // B16
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse) { CanManage = true };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        Button(graph, "Save as shared").Click();
+        graph.WaitForElement("dialog[data-arrangement-name-dialog] input").Change("Team view");
+        graph.Find("dialog[data-arrangement-name-dialog] form").Submit();
+
+        graph.WaitForAssertion(() => Assert.Equal("Saved “Team view”.", ArrangementStatus(graph)));
+        var draft = Assert.Single(api.Drafts);
+        Assert.Equal("shared", draft.Scope);
+        Assert.Equal("Team view", draft.Name);
+        Assert.Equal(4, draft.Positions.Count);
+        // The new shared arrangement is the open one, so a manager may mark it as the default.
+        Assert.NotNull(Button(graph, "Mark as default"));
+        AssertAddressReplacedWithoutReopening(context, graph, api, opens: 2);
+        AssertFocusedLast(context, graph, "button[data-arrangement-save-as-shared]");
+    }
+
+    [Fact]
+    public void ASharedNameClashOffersReplaceAndSendsTheSharedDraftAgain()                      // B16
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true,
+            Create = draft => draft.ReplaceExisting ? Created() : Problem(HttpStatusCode.Conflict, "arrangementNameTaken")
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        Button(graph, "Save as shared").Click();
+        graph.WaitForElement("dialog[data-arrangement-name-dialog] input").Change("Team view");
+        graph.Find("dialog[data-arrangement-name-dialog] form").Submit();
+        graph.WaitForElement("button[data-arrangement-replace]");
+        Assert.Contains("There is already a shared arrangement called “Team view”.", graph.Find("[data-arrangement-dialog-status]").TextContent);
+        graph.Find("button[data-arrangement-replace]").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("Saved “Team view”.", ArrangementStatus(graph)));
+        Assert.Equal(new[] { ("shared", false), ("shared", true) }, api.Drafts.Select(draft => (draft.Scope, draft.ReplaceExisting)));
+    }
+
+    [Fact]
+    public void MarkAsDefaultPostsTheOpenVersionAndTheToolbarOffersClearDefault()               // B18
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne(record: SharedRecord)), _ => Json(PageTwo()), Traverse) { CanManage = true };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        Assert.DoesNotContain("Clear default", Offered(graph));
+
+        Button(graph, "Mark as default").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("Marked “Ordering view” as the default for Hub · fixture/ecommerce.", ArrangementStatus(graph)));
+        var (path, mark) = Assert.Single(api.Marks);
+        Assert.Equal($"/api/arrangements/{ArrangementId:D}/default", path);
+        Assert.Equal(new MarkDefaultRequest(1), mark);
+        Assert.NotNull(Button(graph, "Clear default"));
+        Assert.DoesNotContain("Mark as default", Offered(graph));
+        // The same button changes its action, so focus stays where the reader left it (Q5).
+        Assert.Single(graph.FindAll("button[data-arrangement-default]"));
+        // Marking does not change the version, so the next save still sends the opened one.
+        Button(graph, "Save").Click();
+        graph.WaitForAssertion(() => Assert.Single(api.Saves));
+        Assert.Equal(1, api.Saves.Single().Changes.ExpectedVersion);
+    }
+
+    [Fact]
+    public void ClearDefaultPostsTheFocusAndTheToolbarOffersMarkAsDefaultAgain()                // B18
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse) { CanManage = true };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        Assert.DoesNotContain("Mark as default", Offered(graph));
+
+        Button(graph, "Clear default").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("Cleared the default for Hub · fixture/ecommerce.", ArrangementStatus(graph)));
+        Assert.Equal(new ClearDefaultRequest(Hub), Assert.Single(api.Clears));
+        Assert.NotNull(Button(graph, "Mark as default"));
+        Assert.DoesNotContain("Clear default", Offered(graph));
+    }
+
+    [Fact]
+    public async Task SavingADefaultWithANewFocusWarnsFirstAndThenNoLongerOffersClearDefault()  // B18
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse) { CanManage = true };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+
+        Button(graph, "Save").Click();
+
+        var warning = graph.WaitForElement("dialog[data-arrangement-refocus-dialog] [data-arrangement-refocus-warning]");
+        Assert.Equal("This will stop being the default for Hub · fixture/ecommerce.", warning.TextContent.Trim());
+        Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.showDialog");
+        Assert.Empty(api.Saves);
+
+        graph.Find("button[data-arrangement-confirm-save]").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
+        Assert.Equal(A, Assert.Single(api.Saves).Changes.Focus);
+        Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.closeDialog");
+        Assert.NotNull(Button(graph, "Mark as default"));
+        Assert.DoesNotContain("Clear default", Offered(graph));
+        // Saved again at the same focus, it is no longer the default, so there is nothing to warn about.
+        Button(graph, "Save").Click();
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Saves.Count));
+        Assert.Empty(graph.Find("dialog[data-arrangement-refocus-dialog]").Children);
+    }
+
+    [Fact]
+    public async Task CancellingTheRefocusWarningSendsNothing()                                  // B18
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse) { CanManage = true };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+
+        Button(graph, "Save").Click();
+        graph.WaitForElement("dialog[data-arrangement-refocus-dialog] button[data-arrangement-cancel]").Click();
+
+        graph.WaitForAssertion(() => Assert.Empty(graph.Find("dialog[data-arrangement-refocus-dialog]").Children));
+        Assert.Empty(api.Saves);
+        Assert.NotNull(Button(graph, "Clear default"));
+        AssertFocusedLast(context, graph, "button[data-arrangement-save]");
+    }
+
+    [Fact]
+    public void SavingADefaultAtItsOwnFocusDoesNotWarn()                                         // B18
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse) { CanManage = true };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        Button(graph, "Save").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
+        Assert.Single(api.Saves);
+        Assert.NotNull(Button(graph, "Clear default"));
+    }
+
+    [Fact]
+    public async Task ARefusedChangeHidesTheManagerControlsKeepsTheWorkAndLeavesSaveAsUsable()  // B19
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne(record: SharedRecord)), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true,
+            Mark = _ => Problem(HttpStatusCode.Forbidden, "roleRequired")
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        await Move(graph, B, 900, 40);
+        var diagram = graph.FindComponent<GraphDiagram>().Instance;
+        var exploration = diagram.Exploration;
+        var held = diagram.Memory!.Held.ToDictionary();
+
+        Button(graph, "Mark as default").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(NotAllowed, ArrangementStatus(graph)));
+        Assert.Same(exploration, graph.FindComponent<GraphDiagram>().Instance.Exploration);
+        Assert.Equal(held, diagram.Memory.Held.ToDictionary());
+        var offered = Offered(graph);
+        Assert.DoesNotContain(offered, ManagerControls.Contains);
+        Assert.DoesNotContain("Save", offered);
+        Assert.DoesNotContain("Rename", offered);
+        Assert.DoesNotContain("Delete", offered);
+        Assert.Contains("Copy link", offered);
+        AssertFocusedLast(context, graph, "button[data-arrangement-save-as]");
+
+        SaveAs(graph, "My copy");
+
+        graph.WaitForAssertion(() => Assert.Equal("Saved “My copy”.", ArrangementStatus(graph)));
+        Assert.Equal("personal", Assert.Single(api.Drafts).Scope);
+        // The personal copy is the reader's own, so it can be saved, but nothing manager-only comes back.
+        Assert.NotNull(Button(graph, "Save"));
+        Assert.DoesNotContain(Offered(graph), ManagerControls.Contains);
+    }
+
+    [Fact]
+    public void ARefusedSaveAsSharedClosesItsDialogAndSaysToUseSaveAs()                        // B19
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true,
+            Create = draft => draft.Scope == "shared" ? Problem(HttpStatusCode.Forbidden, "arrangementNotAllowed") : Created()
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        Button(graph, "Save as shared").Click();
+        graph.WaitForElement("dialog[data-arrangement-name-dialog] input").Change("Team view");
+        graph.Find("dialog[data-arrangement-name-dialog] form").Submit();
+
+        graph.WaitForAssertion(() => Assert.Equal(NotAllowed, ArrangementStatus(graph)));
+        Assert.Empty(graph.Find("dialog[data-arrangement-name-dialog]").Children);
+        Assert.DoesNotContain("Save as shared", Offered(graph));
+        AssertFocusedLast(context, graph, "button[data-arrangement-save-as]");
+    }
+
+    [Fact]
+    public void DialogButtonsThatRefuseClicksWhileARequestRunsSayTheyAreUnavailable()           // R32, Q5
+    {
+        var answer = new ManualResetEventSlim();
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        {
+            Create = draft =>
+            {
+                answer.Wait(TimeSpan.FromSeconds(10));
+                return draft.ReplaceExisting ? Created() : Problem(HttpStatusCode.Conflict, "arrangementNameTaken");
+            },
+            Delete = _ => { answer.Wait(TimeSpan.FromSeconds(10)); return new HttpResponseMessage(HttpStatusCode.NoContent); }
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        Assert.DoesNotContain(graph.FindAll("button"), button => button.HasAttribute("aria-disabled"));
+
+        SaveAs(graph, "Ordering view");
+        Assert.True(SpinWait.SpinUntil(() => api.Drafts.Count == 1, TimeSpan.FromSeconds(5)));
+        graph.WaitForAssertion(() => Assert.Equal("true",
+            graph.Find("dialog[data-arrangement-name-dialog] button[type=submit]").GetAttribute("aria-disabled")));
+        answer.Set();
+        graph.WaitForElement("button[data-arrangement-replace]");
+        Assert.False(graph.Find("button[data-arrangement-replace]").HasAttribute("aria-disabled"));
+        answer.Reset();
+        graph.Find("button[data-arrangement-replace]").Click();
+        graph.WaitForAssertion(() => Assert.Equal("true", graph.Find("button[data-arrangement-replace]").GetAttribute("aria-disabled")));
+        answer.Set();
+        graph.WaitForAssertion(() => Assert.Empty(graph.FindAll("button[data-arrangement-replace]")));
+
+        answer.Reset();
+        Button(graph, "Delete").Click();
+        graph.WaitForElement("button[data-arrangement-confirm-delete]").Click();
+        Assert.True(SpinWait.SpinUntil(() => api.Deletes.Count == 1, TimeSpan.FromSeconds(5)));
+        graph.WaitForAssertion(() => Assert.Equal("true", graph.Find("button[data-arrangement-confirm-delete]").GetAttribute("aria-disabled")));
+        Assert.False(graph.Find("button[data-arrangement-confirm-delete]").HasAttribute("disabled"));
+        answer.Set();
+        graph.WaitForAssertion(() => Assert.StartsWith("Deleted", ArrangementStatus(graph)));
+    }
+
+    [Fact]
+    public void DeleteIsUnavailableWhileLaterPagesAreStillLoading()                              // R32
+    {
+        var lastPage = new ManualResetEventSlim();
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => { lastPage.Wait(TimeSpan.FromSeconds(10)); return Json(PageTwo()); },
+            Traverse);
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        Assert.True(SpinWait.SpinUntil(() => api.Opens.Count == 2, TimeSpan.FromSeconds(5)));
+        graph.WaitForAssertion(() => Assert.Contains("Loading the arrangement…", graph.Markup));
+
+        var delete = graph.WaitForElement("button[data-arrangement-delete]");
+        Assert.True(delete.HasAttribute("disabled"));
+        delete.Click();
+        Assert.Empty(graph.Find("dialog[data-arrangement-delete-dialog]").Children);
+
+        lastPage.Set();
+        WaitUntilOpened(graph);
+        graph.WaitForAssertion(() => Assert.False(graph.Find("button[data-arrangement-delete]").HasAttribute("disabled")));
+    }
+
+    [Fact]
+    public async Task AnArrangementDeletedElsewhereLeavesTheGraphOnScreenInTheAddress()         // R24, R32
+    {
+        var opens = 0;
+        var hubReads = 0;
+        var api = new ArrangementHandler(
+            _ => Interlocked.Increment(ref opens) == 1 ? Json(PageOne()) : Problem(HttpStatusCode.NotFound, "arrangementNotFound"),
+            _ => Json(PageTwo()),
+            (request, token) => request.Start == Hub && Interlocked.Increment(ref hubReads) == 1
+                ? Task.FromResult(Problem(HttpStatusCode.Conflict, "staleCursor"))
+                : Traverse(request, token));
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal("These graph results have changed.", Status(graph)));
+        await Move(graph, B, 900, 40);
+
+        Button(graph, "Reload").Click();
+        graph.WaitForAssertion(() => Assert.Equal("This arrangement was deleted. Your view is kept.",
+            graph.Find("[data-graph-arrangement-notice]").TextContent.Trim()));
+        graph.WaitForAssertion(() => Assert.True(hubReads >= 2));
+
+        var navigation = Navigation(context);
+        Assert.Equal($"{navigation.BaseUri}{WorkspaceLinks.Graph(Hub)}?direction=outgoing", navigation.Uri);
+        Assert.True(Assert.Single(navigation.History).Options.ReplaceHistoryEntry);
+        // Arriving at that address keeps the view rather than opening the graph again.
+        graph.WaitForAssertion(() => Assert.DoesNotContain("Loading Hub", graph.Markup));
+        var exploration = graph.FindComponent<GraphDiagram>().Instance.Exploration;
+        var traversals = api.Requests.Count;
+        graph.Render(args => args.Add(component => component.Key, WorkspaceLinks.Encode(Hub)));
+        Assert.Same(exploration, graph.FindComponent<GraphDiagram>().Instance.Exploration);
+        Assert.Equal(traversals, api.Requests.Count);
+        Assert.Equal(new HeldPoint(900, 40), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[B]);
+        Assert.Contains("This arrangement was deleted. Your view is kept.", graph.Find("[data-graph-arrangement-notice]").TextContent);
+    }
+
+    [Fact]
+    public async Task TheClientPostsDefaultMarkingAndClearingToTheirRoutes()                    // R31
+    {
+        var calls = new List<(HttpMethod Method, string Path, string? Body)>();
+        var handler = new RecordingHandler(async request =>
+        {
+            calls.Add((request.Method, request.RequestUri!.AbsolutePath,
+                request.Content is null ? null : await request.Content.ReadAsStringAsync()));
+            return request.RequestUri!.AbsolutePath.EndsWith("/default", StringComparison.Ordinal) && calls.Count > 1
+                ? Problem(HttpStatusCode.Forbidden, "roleRequired")
+                : new HttpResponseMessage(HttpStatusCode.NoContent);
+        });
+        using var client = new WorkspaceClient(new HttpClient(handler) { BaseAddress = new Uri("https://workspace.test") });
+
+        await client.MarkDefaultArrangement(ArrangementId, 4);
+        await client.ClearDefaultArrangement(Hub);
+        var refused = await Assert.ThrowsAsync<WorkspaceApiException>(() => client.MarkDefaultArrangement(ArrangementId, 4));
+
+        Assert.Equal(new[]
+        {
+            (HttpMethod.Post, $"/api/arrangements/{ArrangementId:D}/default"), (HttpMethod.Post, "/api/arrangements/defaults/clear"),
+            (HttpMethod.Post, $"/api/arrangements/{ArrangementId:D}/default")
+        }, calls.Select(call => (call.Method, call.Path)));
+        Assert.Contains("\"expectedVersion\":4", calls[0].Body);
+        Assert.Contains("\"focus\":{", calls[1].Body);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.Status);
+        Assert.Equal("roleRequired", refused.Code);
+    }
+
+    private static string[] Offered(IRenderedComponent<GraphExplorer> graph) =>
+        graph.FindAll("button").Select(button => button.TextContent.Trim()).ToArray();
+
     // Save and Save as are offered but refuse, and the reason says how to finish opening the arrangement.
     private static void AssertSaveWithheld(IRenderedComponent<GraphExplorer> graph, string reason)
     {
@@ -1097,6 +1502,8 @@ public sealed class GraphExplorerArrangementTests
         var field = selector switch
         {
             "button[data-arrangement-save-as]" => "saveAsButton",
+            "button[data-arrangement-save-as-shared]" => "saveAsSharedButton",
+            "button[data-arrangement-save]" => "saveButton",
             "button[data-arrangement-rename]" => "renameButton",
             "button[data-arrangement-delete]" => "deleteButton",
             "button[data-arrangement-pick-another]" => "pickAnotherButton",
@@ -1209,6 +1616,11 @@ public sealed class GraphExplorerArrangementTests
         public Func<ArrangementDraft, HttpResponseMessage> Create { get; init; } = _ => Created();
         public Func<ArrangementChanges, HttpResponseMessage> Save { get; init; } =
             changes => Json(new ArrangementSaved(ArrangementId, changes.ExpectedVersion + 1, 1));
+        public ConcurrentQueue<(string Path, MarkDefaultRequest Request)> Marks { get; } = new();
+        public ConcurrentQueue<ClearDefaultRequest> Clears { get; } = new();
+        public Func<MarkDefaultRequest, HttpResponseMessage> Mark { get; init; } = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
+        public Func<ClearDefaultRequest, HttpResponseMessage> Clear { get; init; } = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
+        public Func<DeleteArrangementRequest, HttpResponseMessage> Delete { get; init; } = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -1221,20 +1633,32 @@ public sealed class GraphExplorerArrangementTests
                 Drafts.Enqueue(draft);
                 return await Task.Run(() => Create(draft), token);
             }
+            if (path == "/api/arrangements/defaults/clear" && request.Method == HttpMethod.Post)
+            {
+                var clear = (await request.Content!.ReadFromJsonAsync<ClearDefaultRequest>(WorkspaceJson.Options, token))!;
+                Clears.Enqueue(clear);
+                return await Task.Run(() => Clear(clear), token);
+            }
             if (path.StartsWith("/api/arrangements/", StringComparison.Ordinal) && !path.EndsWith("/open", StringComparison.Ordinal))
             {
                 if (request.Method == HttpMethod.Get)
                 {
                     Fetches.Enqueue(path);
                     var last = Drafts.Last();
-                    return Json(Record with { Id = SavedId, Name = last.Name, Focus = last.Focus, Direction = last.Direction,
-                        Viewport = last.Viewport, Positions = last.Positions });
+                    return Json(Record with { Id = SavedId, Name = last.Name, Scope = last.Scope, Focus = last.Focus,
+                        Direction = last.Direction, Viewport = last.Viewport, Positions = last.Positions });
+                }
+                if (path.EndsWith("/default", StringComparison.Ordinal))
+                {
+                    var mark = (await request.Content!.ReadFromJsonAsync<MarkDefaultRequest>(WorkspaceJson.Options, token))!;
+                    Marks.Enqueue((path, mark));
+                    return await Task.Run(() => Mark(mark), token);
                 }
                 if (request.Method == HttpMethod.Put)
                 {
                     var changes = (await request.Content!.ReadFromJsonAsync<ArrangementChanges>(WorkspaceJson.Options, token))!;
                     Saves.Enqueue((path, changes));
-                    return Save(changes);
+                    return await Task.Run(() => Save(changes), token);
                 }
                 if (path.EndsWith("/rename", StringComparison.Ordinal))
                 {
@@ -1246,7 +1670,7 @@ public sealed class GraphExplorerArrangementTests
                 {
                     var delete = (await request.Content!.ReadFromJsonAsync<DeleteArrangementRequest>(WorkspaceJson.Options, token))!;
                     Deletes.Enqueue((path, delete));
-                    return new HttpResponseMessage(HttpStatusCode.NoContent);
+                    return await Task.Run(() => Delete(delete), token);
                 }
             }
             if (path == "/api/contributions/annotations")
