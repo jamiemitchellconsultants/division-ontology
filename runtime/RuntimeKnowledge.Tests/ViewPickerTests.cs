@@ -96,6 +96,18 @@ public sealed class ViewPickerTests
     }
 
     [Fact]
+    public void WithNothingOpenAndNoAutomaticPlacementThePickerSaysNoViewIsOpen()               // B24
+    {
+        using var context = PickerContext();
+        var picker = context.Render<ViewPicker>(args => args
+            .Add(p => p.Views, new[] { P1 })
+            .Add(p => p.Focus, Hub)
+            .Add(p => p.CanAutomatic, false));
+
+        Assert.Equal("No view open · 1 view", Summary(picker));
+    }
+
+    [Fact]
     public void ThePickerNamesTheOpenViewAndListsTheFocussViewsInOrderThenAutomaticPlacement()
     {
         using var context = PickerContext();

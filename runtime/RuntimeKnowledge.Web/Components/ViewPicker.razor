@@ -75,7 +75,8 @@
     // B11, B28: another reader's personal arrangement is unlisted, so it is never offered here even if a list carried it.
     private IEnumerable<ArrangementSummary> Shown => Loading ? [] : Views.Where(view => view.Focus == Focus && (view.Mine || view.Scope == Shared));
 
-    private string Label => $"{OpenName ?? "Automatic placement"} · {Count}";
+    // Without a drawn graph and an open view, nothing is placed, so the summary does not claim automatic placement (B24).
+    private string Label => $"{OpenName ?? (OpenId is null && !CanAutomatic ? "No view open" : "Automatic placement")} · {Count}";
 
     private string Count
     {

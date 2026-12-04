@@ -38,8 +38,8 @@ public sealed class ArrangementSessionTests
     {
         var session = new ArrangementSession();
 
-        session.FocusUnavailable(Hub, "outgoing");
-        Assert.Equal((Hub, "outgoing"), session.UnavailableFocus);
+        session.FocusUnavailable(Hub);
+        Assert.Equal(Hub, session.UnavailableFocus);
         session.ForgetUnavailableFocus();
 
         Assert.Null(session.UnavailableFocus);

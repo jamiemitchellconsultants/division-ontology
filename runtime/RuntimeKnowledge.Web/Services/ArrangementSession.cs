@@ -39,9 +39,9 @@ public sealed class ArrangementSession
     /// The explorer says it until the reader leaves the saved view.</summary>
     public string? ChangeNotice { get; private set; }
 
-    /// <summary>The focus and direction of an arrangement that opened with its focus no longer available, so no graph is
-    /// drawn (B24). They stand in for the drawn graph's in the picker, the controls and the address.</summary>
-    public (PublishedKey Focus, string Direction)? UnavailableFocus { get; private set; }
+    /// <summary>The focus of an arrangement that opened with its focus no longer available, so no graph is drawn (B24).
+    /// It stands in for the drawn graph's in the picker and the controls.</summary>
+    public PublishedKey? UnavailableFocus { get; private set; }
 
     public void Opened(ArrangementRecord record) => Open = record;
 
@@ -51,7 +51,7 @@ public sealed class ArrangementSession
     public void ForgetChanges() => ChangeNotice = null;
 
     /// <summary>The open arrangement's focus is no longer available, so nothing of it is drawn (B24).</summary>
-    public void FocusUnavailable(PublishedKey focus, string direction) => UnavailableFocus = (focus, direction);
+    public void FocusUnavailable(PublishedKey focus) => UnavailableFocus = focus;
 
     /// <summary>A graph is drawn again, or the explorer moved to another route entry.</summary>
     public void ForgetUnavailableFocus() => UnavailableFocus = null;

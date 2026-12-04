@@ -2383,6 +2383,51 @@ public sealed class GraphExplorerArrangementTests
     }
 
     [Fact]
+    public async Task ALastPageLandingAfterAFollowDoesNotSayTheChanges()                          // B30, R53
+    {
+        var lastPage = new ManualResetEventSlim();
+        var api = new ArrangementHandler(_ => Json(PageOne()),
+            _ => { lastPage.Wait(TimeSpan.FromSeconds(10)); return Json(LastPage(new(true, 0))); }, Traverse);
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        Assert.True(SpinWait.SpinUntil(() => api.Opens.Count == 2, TimeSpan.FromSeconds(5)));
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+
+        lastPage.Set();
+
+        graph.WaitForAssertion(() => Assert.Equal(new[] { Hub, A, B, C },
+            graph.FindComponent<GraphDiagram>().Instance.Exploration.Arrival));
+        var paged = typeof(GraphExplorer).GetField("arrangementPaged",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        Assert.True(SpinWait.SpinUntil(() => (bool)paged.GetValue(graph.Instance)!, TimeSpan.FromSeconds(5)));
+        await Task.Delay(200);
+        Assert.Equal("", ChangeNotice(graph));
+    }
+
+    [Fact]
+    public void AnArrangementDeletedElsewhereForgetsTheChangeNotice()                       // B30, R24, R53
+    {
+        var opens = 0;
+        var api = new ArrangementHandler(
+            _ => Interlocked.Increment(ref opens) == 1 ? Json(PageOne(null) with { Change = new(true, 2) })
+                : Problem(HttpStatusCode.NotFound, "arrangementNotFound"),
+            _ => throw new InvalidOperationException("No later page"),
+            StaleAtTheHub) { List = ListOf(Summary(Record)) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal($"{EntitiesChanged} 2 saved entities are no longer available.", ChangeNotice(graph)));
+        graph.WaitForAssertion(() => Assert.Equal("These graph results have changed.", Status(graph)));
+
+        Button(graph, "Reload").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(DeletedKept, graph.Find("[data-graph-arrangement-notice]").TextContent.Trim()));
+        Assert.Equal("", ChangeNotice(graph));
+    }
+
+    [Fact]
     public void AnArrangementWhoseFocusIsGoneSaysSoDrawsNothingAndOffersDelete()                // B24
     {
         var api = new ArrangementHandler(_ => Json(FocusUnavailablePage()), _ => throw new InvalidOperationException("No later page"))

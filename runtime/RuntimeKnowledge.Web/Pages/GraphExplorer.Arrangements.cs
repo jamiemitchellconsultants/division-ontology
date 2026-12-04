@@ -27,7 +27,7 @@ public partial class GraphExplorer
     private string? replacedAddress;
 
     // The focus whose views the picker offers and whose graph the address names: the frame's, or an unavailable focus's.
-    private PublishedKey? ViewFocus => frame?.Focus ?? arrangements.UnavailableFocus?.Focus;
+    private PublishedKey? ViewFocus => frame?.Focus ?? arrangements.UnavailableFocus;
 
     // The open arrangement's exploration whose later pages have not all merged: a stale page or a failed one cut it short.
     private bool ArrangementUnfinished => frame is not null && frame.View.Generation == arrangementGeneration && !arrangementPaged;
@@ -202,7 +202,9 @@ public partial class GraphExplorer
             }
         }
         arrangementPaged = true;
-        arrangements.SayChanges(page.Change);
+        // R53: the notice describes the saved view, so it is said only while that view is on screen; a Follow or Back that
+        // let these pages keep loading has already cleared it.
+        if (frame?.View == view && frame.Focus == view.Entry && history.Count == 0) arrangements.SayChanges(page.Change);
         _ = scheduler.Start(view, frame?.View == view ? frame.Focus : view.Entry);
     }
 
@@ -230,7 +232,7 @@ public partial class GraphExplorer
         // Nothing is drawn, so the frame closes without saying a graph was restored.
         maximised = false;
         frameStatus = null;
-        arrangements.FocusUnavailable(record.Focus, WorkspaceLinks.IsGraphDirection(record.Direction) ? record.Direction : "both");
+        arrangements.FocusUnavailable(record.Focus);
         if (picked) ListViewsAgain();
         else ListViews(record.Focus);
     }

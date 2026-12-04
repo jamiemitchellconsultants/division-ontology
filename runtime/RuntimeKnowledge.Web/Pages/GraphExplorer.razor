@@ -640,6 +640,7 @@ else
             // R49: so does a later page of a view the reader picked, or that an entity's entry chose: only a fresh route
             // open by link clears the view (B12).
             arrangements.Closed();
+            arrangements.ForgetChanges();
             arrangementNotice = DeletedKept;
             fallback = new(new GraphQuery(frame.Focus, frame.View.Direction), ReadKind.Reload);
             ReplaceWithGraphAddress();
