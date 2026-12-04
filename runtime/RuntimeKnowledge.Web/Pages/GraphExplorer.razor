@@ -35,6 +35,15 @@ else
                     <option value="outgoing">Outgoing</option>
                 </select>
             </label>
+            <label>Hops
+                <select aria-label="Hops" data-graph-hops value="@(HopsText ?? "")" @onchange="ChangeHops">
+                    <option value="">No limit</option>
+                    @for (var count = 1; count <= WorkspaceLinks.MaxGraphHops; count++)
+                    {
+                        <option value="@count">@count</option>
+                    }
+                </select>
+            </label>
             @if (frame.View.OutOfDate)
             {
                 @if (failed?.Kind != ReadKind.Reload)
@@ -249,6 +258,7 @@ else
     [Parameter, SupplyParameterFromQuery(Name = "direction")] public string? ResumeDirection { get; set; }
     [Parameter, SupplyParameterFromQuery(Name = "editor")] public string? ResumeAction { get; set; }
     [Parameter, SupplyParameterFromQuery(Name = "contributionId")] public string? ResumeId { get; set; }
+    [Parameter, SupplyParameterFromQuery(Name = "hops")] public string? ResumeHops { get; set; }
 
     private enum ReadKind { First, Direction, Back, Reload, Arrangement }
     // An arrangement read has no query until its first page names the focus and direction. KeepHeld marks a restart of the
@@ -284,7 +294,10 @@ else
     private long requestId;
     private long focusRequest;
     private int diagramAttempt;
-    private (string Key, Guid? Arrangement, string? Direction, string? Action, string? Id)? entry;
+    private (string Key, Guid? Arrangement, string? Direction, string? Action, string? Id, string? Hops)? entry;
+    // How far from the focus the graph expands by itself; null expands until the visible area or the size cap stops it.
+    private int? hops;
+    private string? HopsText => hops?.ToString(System.Globalization.CultureInfo.InvariantCulture);
     private GraphEditorRequest? entryResume;
     private GraphContributionSaved? lastSaved;
     private PublishedKey? savedFocus;
@@ -314,6 +327,7 @@ else
             ExpansionStop.Covered => "The visible area is loaded. Zoom out or pan to see more.",
             ExpansionStop.AllReachable => "Everything reachable from here is loaded.",
             ExpansionStop.CapReached => "The graph has reached its size limit.",
+            ExpansionStop.HopLimit => $"Everything within {hops} {(hops == 1 ? "hop" : "hops")} of the focus is loaded.",
             ExpansionStop.Failed => "Some of the graph could not be loaded.",
             ExpansionStop.OutOfDate => "These graph results have changed.",
             _ => "Filling in the graph…"
@@ -447,7 +461,7 @@ else
 
     protected override Task OnParametersSetAsync()
     {
-        var route = (Key, Id, ResumeDirection, ResumeAction, ResumeId);
+        var route = (Key, Id, ResumeDirection, ResumeAction, ResumeId, ResumeHops);
         if (replacedAddress is not null)
         {
             if (Navigation.ToAbsoluteUri(Navigation.Uri).AbsoluteUri == replacedAddress)
@@ -460,6 +474,7 @@ else
         if (entry == route) return Task.CompletedTask;
         entry = route;
         routeEntry++;
+        hops = WorkspaceLinks.GraphHops(ResumeHops);
         // B6: held positions last only while the reader stays in this view of the explorer. Another route entry (a link to
         // another entity's graph, say, which the router gives to this same page) leaves it, after the reader was asked
         // about anything unsaved (B15), so nothing held carries over to show as unsaved there. Replacing forgets the undo.
@@ -502,6 +517,20 @@ else
         frame is not null && args.Value is string direction && WorkspaceLinks.IsGraphDirection(direction)
             ? Read(new(new GraphQuery(frame.Focus, direction), ReadKind.Direction))
             : Task.CompletedTask;
+
+    // Like a direction change, a new hop count restarts the graph at the focus, so a lower one draws fewer entities. The
+    // address keeps the count, so a copied link opens at the same depth.
+    private Task ChangeHops(ChangeEventArgs args)
+    {
+        var chosen = WorkspaceLinks.GraphHops(args.Value as string);
+        if (chosen == hops) return Task.CompletedTask;
+        hops = chosen;
+        if (entry is { } current)
+            ReplaceRoute(current with { Hops = HopsText }, Navigation.GetUriWithQueryParameter("hops", hops));
+        return frame is not null
+            ? Read(new(new GraphQuery(frame.Focus, frame.View.Direction), ReadKind.Direction))
+            : Task.CompletedTask;
+    }
 
     private Task Follow(PublishedKey key) => Follow(key, inspect: false);
 
@@ -753,11 +782,11 @@ else
              view.Nodes.Keys.Any(key => WorkspaceLinks.GraphNodeId(key) == current.SelectedId)))
         {
             frame = current with { View = view };
-            _ = scheduler.Start(view, focus);
+            _ = scheduler.Start(view, focus, hops);
             return;
         }
         frame = read.Kind == ReadKind.First ? EntryFrame(view, focus) : new(view, focus, selection);
-        _ = scheduler.Start(view, focus);
+        _ = scheduler.Start(view, focus, hops);
         ListViews(focus);
     }
 

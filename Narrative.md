@@ -118,8 +118,9 @@ This document records what was asked, what was decided, why, and what followed.
 | [108](#entry-docs-feature-amend-graph-layout-behaviours-for-architect-pushback-307) | 2026-12-03 | docs(feature): amend graph layout behaviours for architect pushback (#307) | product | - The notice appears only when the arrangement's own entities change: a saved entity is no longer available, or a relationship a saved entity has in the arrangement's direction is added or removed, including a link to a newly published… |
 | [109](#entry-docs-feature-amend-graph-layout-architecture-for-b30-and-q9-308) | 2026-12-03 | docs(feature): amend graph layout architecture for B30 and Q9 (#308) | product | - The relationship fingerprint covers every relationship a held entity has in the arrangement's direction, published or contributed, under the default unavailable-endpoint rule. |
 | [110](#entry-docs-feature-rearrange-and-save-graph-layout-implementation-plan-309) | 2026-12-03 | docs(feature): rearrange and save graph layout implementation plan (#309) | product | - **Seven increments.** 1 move and hold (B1, B2, B4–B6); 2 Maximise (B25–B27); 3 save and open (B8–B10, B12, B14, B23); 4 share and defaults (B16–B19); 5 find views (B11, B13, B28); 6 changes since saving (B24, B30); 7 the P2 behaviours… |
-| [111](#entry-build-rearrange-and-save-graph-layout-305) | 2026-12-04 | Build rearrange and save graph layout (#305) | product | - **Default events (R29).** `arrangementDefaultMarked` and `arrangementDefaultCleared` are journalled with no aggregate, carrying the arrangement id, version and focus in the payload. Replay validates them strictly. |
-| [112](#entry-docs-feature-rearrange-and-save-graph-layout-docs-and-acceptance-311) | 2026-12-04 | docs(feature): rearrange and save graph layout docs and acceptance (#311) | product | Jamie accepted both as a known limitation for this release, so they do not block the User phase, and tracked them in #359 to pick up if they become significant. |
+| [111](#entry-shorten-graph-edge-labels-and-keep-entity-details-in-view) | 2026-12-04 | Shorten graph edge labels and keep entity details in view | product | The diagram shows the local name of a relationship (after the last `#`) and relies on the dashed line to mark workspace edges. The details panel sits beside the diagram on wide screens and directly under it on narrow ones. |
+| [112](#entry-build-rearrange-and-save-graph-layout-305) | 2026-12-04 | Build rearrange and save graph layout (#305) | product | - **Default events (R29).** `arrangementDefaultMarked` and `arrangementDefaultCleared` are journalled with no aggregate, carrying the arrangement id, version and focus in the payload. Replay validates them strictly. |
+| [113](#entry-docs-feature-rearrange-and-save-graph-layout-docs-and-acceptance-311) | 2026-12-04 | docs(feature): rearrange and save graph layout docs and acceptance (#311) | product | Jamie accepted both as a known limitation for this release, so they do not block the User phase, and tracked them in #359 to pick up if they become significant. |
 
 ---
 
@@ -3043,9 +3044,35 @@ AI-Fingerprint: sha256:b221be6d1718
 
 ---
 
+<a id="entry-shorten-graph-edge-labels-and-keep-entity-details-in-view"></a>
+
+## Entry 111 — 2026-12-04 — Shorten graph edge labels and keep entity details in view
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Using the graph explorer, relationship labels were full IRIs and crowded the diagram, and clicking a node appeared to do nothing because its details were drawn far below the diagram. Double-clicking followed the node but closed its details.
+
+## Decision
+
+The diagram shows the local name of a relationship (after the last `#`) and relies on the dashed line to mark workspace edges. The details panel sits beside the diagram on wide screens and directly under it on narrow ones. A diagram double-click follows the node and opens its details. Scrolling the page to the inspector on click was rejected because it moves the diagram out of view.
+
+## Consequences
+
+Edge labels lose their namespace and origin text on the diagram; both remain in the list and the inspector, so two relationships with the same local name from different namespaces look alike on the diagram. Opening details narrows the diagram on wide screens, and the details now come before the connection list in tab order. Follow from the list or inspector still closes the details.
+
+---
+
+AI-Fingerprint: sha256:b2c7c9a758ff
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
 <a id="entry-build-rearrange-and-save-graph-layout-305"></a>
 
-## Entry 111 — 2026-12-04 — Build rearrange and save graph layout (#305)
+## Entry 112 — 2026-12-04 — Build rearrange and save graph layout (#305)
 
 *Kind: product. Status: accepted.*
 
@@ -3084,7 +3111,7 @@ AI-Fingerprint: sha256:6a991d44ee81
 
 <a id="entry-docs-feature-rearrange-and-save-graph-layout-docs-and-acceptance-311"></a>
 
-## Entry 112 — 2026-12-04 — docs(feature): rearrange and save graph layout docs and acceptance (#311)
+## Entry 113 — 2026-12-04 — docs(feature): rearrange and save graph layout docs and acceptance (#311)
 
 *Kind: product. Status: accepted.*
 

@@ -340,6 +340,57 @@ public sealed class GraphExpansionSchedulerTests
     public void OptionsFallBackToDefaultsAndClampConcurrency(string? cap, string? concurrency, int expectedCap, int expectedConcurrency) =>
         Assert.Equal(new GraphExpansionOptions(expectedCap, expectedConcurrency), GraphExpansionOptions.FromValues(cap, concurrency));
 
+    [Fact]
+    public async Task AHopLimitExpandsOnlyNodesCloserThanTheLimitAndStopsThere()
+    {
+        var api = new FakeApi();
+        var scheduler = Scheduler(api, concurrency: 1);
+        var graph = new GraphExploration(A, "outgoing", 1);
+        await scheduler.Start(graph, A, hops: 2);
+        api.Reply(A, Page(A, B, C));
+        await scheduler.OfferCandidates(1, graph.Revision, [B, C], true);
+        api.Reply(B, Page(B, D));
+        await scheduler.OfferCandidates(1, graph.Revision, [C, D], true);
+        api.Reply(C, Page(C, E));
+        await scheduler.OfferCandidates(1, graph.Revision, [D, E], true);
+        Assert.Equal(new[] { A, B, C }, api.Started);
+        Assert.Equal(ExpansionStop.HopLimit, scheduler.Stop);
+    }
+
+    [Fact]
+    public async Task OneHopExpandsOnlyTheFocusAndCountsFromTheFollowedFocus()
+    {
+        var api = new FakeApi();
+        var scheduler = Scheduler(api, concurrency: 1);
+        var graph = new GraphExploration(A, "outgoing", 1);
+        await scheduler.Start(graph, A, hops: 1);
+        api.Reply(A, Page(A, B, C));
+        await scheduler.OfferCandidates(1, graph.Revision, [B, C], true);
+        Assert.Equal(new[] { A }, api.Started);
+        Assert.Equal(ExpansionStop.HopLimit, scheduler.Stop);
+
+        scheduler.SetFocus(B);
+        await scheduler.Expand(B);
+        api.Reply(B, Page(B, D));
+        await scheduler.OfferCandidates(1, graph.Revision, [C, D], true);
+        Assert.Equal(new[] { A, B }, api.Started);
+        Assert.Equal(ExpansionStop.HopLimit, scheduler.Stop);
+    }
+
+    [Fact]
+    public async Task WithoutAHopLimitExpansionCarriesOnPastTwoHops()
+    {
+        var api = new FakeApi();
+        var scheduler = Scheduler(api, concurrency: 1);
+        var graph = new GraphExploration(A, "outgoing", 1);
+        await scheduler.Start(graph, A);
+        api.Reply(A, Page(A, B));
+        await scheduler.OfferCandidates(1, graph.Revision, [B], true);
+        api.Reply(B, Page(B, C));
+        await scheduler.OfferCandidates(1, graph.Revision, [C], true);
+        Assert.Equal(new[] { A, B, C }, api.Started);
+    }
+
     private static GraphExpansionScheduler Scheduler(FakeApi api, int cap = 1500, int concurrency = 4) =>
         new(new GraphExpansionOptions(cap, concurrency), api.Fetch);
 

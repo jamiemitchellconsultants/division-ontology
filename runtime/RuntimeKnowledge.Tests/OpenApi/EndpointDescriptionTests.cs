@@ -14,7 +14,7 @@ public sealed class EndpointDescriptionTests
         { "get", "/health", "Report readiness", "Health", "none", "200 HealthStatus", null, [] },
         { "get", "/api/session", "Show the caller's workspace access", "Reading", Read, "200 WorkspaceSession", null, [] },
         { "get", "/api/inventory", "List published entities, relationship types and relationships", "Reading", Read, "200 InventoryPage", null,
-            ["invalidLimit", "invalidCursor", "staleCursor", "snapshotUnavailable"] },
+            ["invalidLimit", "invalidCursor", "invalidKind", "staleCursor", "snapshotUnavailable"] },
         { "post", "/api/entities/detail", "Get one published entity and the first page of its annotations", "Reading", Read, "200 EntityDetail", "EntityDetailRequest",
             ["entityNotFound", "snapshotUnavailable", "responseBudgetExceeded"] },
         { "post", "/api/relationships/detail", "Get one published or runtime relationship", "Reading", Read, "200 RelationshipDetail", "RelationshipDetailRequest",
