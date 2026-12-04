@@ -100,10 +100,10 @@
 <dialog @ref="refocusDialog" class="graph-arrangement-dialog" data-arrangement-refocus-dialog aria-labelledby="arrangement-refocus-title"
     aria-describedby="arrangement-refocus-warning"
     data-arrangement-busy="@(busy ? "true" : null)" @onclose="() => Closed(refocusDialog)">
-    @if (prompt == Prompt.Refocus && refocusing is { Open: var moving })
+    @if (prompt == Prompt.Refocus && refocusing is { Open: var moving, DefaultFor: var defaultFor })
     {
         <h2 id="arrangement-refocus-title">Save “@moving.Name”?</h2>
-        <p id="arrangement-refocus-warning" data-arrangement-refocus-warning>@($"This will stop being the default for {Label(moving.Focus)}.")</p>
+        <p id="arrangement-refocus-warning" data-arrangement-refocus-warning>@($"This will stop being the default for {Label(defaultFor)}.")</p>
         <p role="status" aria-live="polite" data-arrangement-dialog-status>@dialogStatus</p>
         <div class="actions">
             <button type="button" data-arrangement-confirm-save aria-disabled="@Busy" @onclick="ConfirmSave">Save arrangement</button>
@@ -149,7 +149,9 @@
     // and the route entry it was asked for under. Like every other dialog's result, a confirmation after that entry changed
     // only says what happened (Entry).
     // Replacing marks a save that Replace asked for after a conflict (B20).
-    private sealed record Refocusing(ArrangementRecord Open, ArrangementDraftParts Parts, long Started, bool Replacing = false);
+    // DefaultFor is the focus the arrangement is the default for as last read, which the warning names.
+    private sealed record Refocusing(ArrangementRecord Open, ArrangementDraftParts Parts, long Started, PublishedKey DefaultFor,
+        bool Replacing = false);
 
     private const string Unavailable = "The diagram is unavailable, so the arrangement could not be saved.";
     private const string NotAllowed = "You can't change this arrangement. Use Save as to keep your own copy.";
@@ -321,24 +323,30 @@
                 status = Unavailable;
                 return;
             }
+            var defaultFor = open.Focus;
             if (parts.Focus != open.Focus && open.Scope == Shared)
             {
-                // R35: another manager may have marked or cleared the default since this page opened it, so whether this
-                // save stops it being the default is read afresh. A personal arrangement is never a default. A failed
-                // read falls back to what the page holds rather than blocking the save.
-                var isDefault = await ReadIsDefault(open) ?? open.IsDefault;
+                // R35: another manager may have marked or cleared the default, or saved it at another focus, since this
+                // page opened it, so whether this save stops it being a default, and for which focus, is read afresh
+                // (#355). A personal arrangement is never a default. A failed read falls back to what the page holds
+                // rather than blocking the save.
+                var current = await ReadCurrent(open);
                 if (!Current(started)) return;
-                if (isDefault != open.IsDefault)
+                if (current is { } read)
                 {
-                    open = open with { IsDefault = isDefault };
-                    await OnChanged.InvokeAsync(open);
+                    defaultFor = read.Focus;
+                    if (read.IsDefault != open.IsDefault)
+                    {
+                        open = open with { IsDefault = read.IsDefault };
+                        await OnChanged.InvokeAsync(open);
+                    }
                 }
             }
             // B18: a default saved with another focus stops being the old focus's default, so ask before sending it.
-            if (open.IsDefault && parts.Focus != open.Focus)
+            if (open.IsDefault && parts.Focus != defaultFor)
             {
                 if (!Current(started)) return;
-                refocusing = new Refocusing(open, parts, started);
+                refocusing = new Refocusing(open, parts, started, defaultFor);
                 Show(Prompt.Refocus);
                 return;
             }
@@ -486,15 +494,16 @@
     // since this page opened, so the server's record says what is true now. A result for a route entry that has gone, or a
     // read that fails, keeps what the request meant.
     private async Task<bool> DefaultAfter(ArrangementRecord open, long started, bool expected) =>
-        Current(started) ? await ReadIsDefault(open) ?? expected : expected;
+        Current(started) ? (await ReadCurrent(open))?.IsDefault ?? expected : expected;
 
-    // Only whether it is the default is taken from the read. The version stays the one this page opened, so a save over a
-    // newer one is still refused (B20).
-    private async Task<bool?> ReadIsDefault(ArrangementRecord open)
+    // The arrangement as the server holds it now, or null when it cannot be read. Callers take only whether it is the
+    // default and the focus it is the default for: the version stays the one this page opened, so a save over a newer
+    // one is still refused (B20).
+    private async Task<ArrangementRecord?> ReadCurrent(ArrangementRecord open)
     {
         try
         {
-            return (await Api.GetArrangement(open.Id)).IsDefault;
+            return await Api.GetArrangement(open.Id);
         }
         catch (WorkspaceApiException)
         {

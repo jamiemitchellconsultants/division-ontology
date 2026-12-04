@@ -1279,6 +1279,29 @@ public sealed partial class GraphExplorerArrangementTests
     }
 
     [Fact]
+    public async Task TheRefocusWarningNamesTheFocusTheDefaultHasNow()                           // B18, R35, #355
+    {
+        // Since the reader opened it, another manager saved it with C as its focus, where it is still the default.
+        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true,
+            Fetch = () => Task.FromResult(Json(DefaultRecord with { Version = 2, Focus = C }))
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+
+        Button(graph, "Save").Click();
+
+        var warning = graph.WaitForElement("dialog[data-arrangement-refocus-dialog] [data-arrangement-refocus-warning]");
+        Assert.Equal("This will stop being the default for C · fixture/warehouse.", warning.TextContent.Trim());
+        Assert.Empty(api.Saves);
+    }
+
+    [Fact]
     public async Task CancellingTheRefocusWarningSendsNothing()                                  // B18
     {
         var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse)
