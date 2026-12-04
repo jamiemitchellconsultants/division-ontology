@@ -43,12 +43,13 @@ public sealed class ViewPickerTests
     }
 
     private static IRenderedComponent<ViewPicker> Picker(BunitContext context, Calls calls, IReadOnlyList<ArrangementSummary> views,
-        ArrangementSummary? open = null, bool more = false, bool unknown = false) =>
+        ArrangementSummary? open = null, bool more = false, bool unknown = false, bool loading = false) =>
         context.Render<ViewPicker>(args => args
             .Add(picker => picker.Views, views)
             .Add(picker => picker.Focus, Hub)
             .Add(picker => picker.More, more)
             .Add(picker => picker.Unknown, unknown)
+            .Add(picker => picker.Loading, loading)
             .Add(picker => picker.OpenId, open?.Id)
             .Add(picker => picker.OpenName, open?.Name)
             .Add(picker => picker.OnChoose, (Guid id) => calls.Chosen.Add(id))
@@ -119,6 +120,22 @@ public sealed class ViewPickerTests
         Assert.Equal(1, calls.Retries);
         Assert.Contains("couldn't be loaded", unknown.Find("[data-view-picker-unavailable]").TextContent);
         Assert.NotNull(Entry(unknown, "Automatic placement"));
+    }
+
+    [Fact]
+    public void WhileTheFocussViewsAreLoadingThePickerGivesNoCountAndOffersOnlyAutomaticPlacement()  // B28
+    {
+        using var context = PickerContext();
+        var calls = new Calls();
+        // Views of the focus left behind are still held until the new focus's list arrives.
+        var picker = Picker(context, calls, [S1, P1], open: P1, loading: true);
+
+        Assert.Equal("P1 · loading views", Summary(picker));
+        OpenPicker(picker);
+
+        Assert.Equal("Loading views…", picker.Find("[data-view-picker-loading]").TextContent.Trim());
+        Assert.Equal(new[] { "Automatic placement" }, picker.FindAll("ul[role=list] > li > button").Select(button => button.TextContent.Trim()));
+        Assert.Equal(0, calls.Retries);
     }
 
     [Fact]
@@ -275,6 +292,41 @@ public sealed class ViewPickerTests
     }
 
     [Fact]
+    public async Task AfterAFollowThePickerSaysItIsLoadingUntilTheNewFocussViewsArrive()     // B13, B28, R43
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var api = new PickerApi
+        {
+            OpenBest = Offering(S1, P1),
+            List = async (_, token) =>
+            {
+                await release.Task.WaitAsync(token);
+                return Json(new ArrangementPage([S2], null));
+            }
+        };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderHub(context);
+        graph.WaitForAssertion(() => Assert.Contains(Elsewhere, graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.Keys));
+        graph.WaitForAssertion(() => Assert.Equal("Automatic placement · 2 views", ExplorerSummary(graph)));
+
+        var diagram = graph.FindComponent<GraphDiagram>().Instance;
+        await graph.InvokeAsync(() => diagram.FollowGraphNode(WorkspaceLinks.GraphNodeId(Elsewhere)));
+
+        graph.WaitForAssertion(() => Assert.Equal("Automatic placement · loading views", ExplorerSummary(graph)));
+        OpenExplorerPicker(graph);
+        Assert.NotEmpty(graph.FindAll("[data-view-picker-loading]"));
+        Assert.Equal(new[] { "Automatic placement" },
+            graph.FindAll("details[data-view-picker] ul[role=list] > li > button").Select(button => button.TextContent.Trim()));
+
+        release.SetResult();
+
+        graph.WaitForAssertion(() => Assert.Equal("Automatic placement · 1 view", ExplorerSummary(graph)));
+        Assert.Empty(graph.FindAll("[data-view-picker-loading]"));
+        Assert.NotNull(ExplorerEntry(graph, "S2"));
+    }
+
+    [Fact]
     public void ViewsThatCouldNotBeListedSayUnavailableAndOpeningThePickerListsThemAgain()   // R48
     {
         var api = new PickerApi
@@ -317,7 +369,7 @@ public sealed class ViewPickerTests
     }
 
     // Answers an arrangement's open by id with its only page, as the link route would read it.
-    private sealed class PickerApi() : ReadHandler((request, _) => Task.FromResult(Json(Page(request.Start))))
+    private sealed class PickerApi() : ReadHandler(HubToElsewhere)
     {
         public ConcurrentQueue<string> OpenPaths { get; } = new();
 
@@ -329,10 +381,21 @@ public sealed class ViewPickerTests
                 return await base.SendAsync(request, token);
             OpenPaths.Enqueue(path);
             var view = new[] { S1, P1 }.Single(view => path == $"/api/arrangements/{view.Id:D}/open");
-            var focus = new TraversalEntity(view.Focus, view.FocusLabel, new Provenance(view.Focus, "commit", "snapshot", null, []),
-                true, ContributionPage.Empty);
-            return Json(new ArrangementOpenPage("snapshot", RecordOf(view), [focus], [], [], null));
+            return Json(new ArrangementOpenPage("snapshot", RecordOf(view), [Entity(view.Focus, view.FocusLabel)], [], [], null));
         }
+    }
+
+    private static TraversalEntity Entity(PublishedKey key, string label) =>
+        new(key, label, new Provenance(key, "commit", "snapshot", null, []), true, ContributionPage.Empty);
+
+    private static Task<HttpResponseMessage> HubToElsewhere(TraversalRequest request, CancellationToken _)
+    {
+        if (request.Start != Hub) return Task.FromResult(Json(Page(request.Start)));
+        PublishedKey edge = new(Hub.SourceId, "assertion", "https://example.test/edges/ships");
+        var step = new TraversalStep(edge, null, Hub, Elsewhere, "ships", "outgoing", "published",
+            new Provenance(edge, "commit", "snapshot", null, []));
+        return Task.FromResult(Json(new TraversalResult("snapshot", [new TraversalPath([step])], [], false,
+            [Entity(Hub, "Hub"), Entity(Elsewhere, "Elsewhere")])));
     }
 
     // ---- The arrangements list (B11) ----
@@ -426,6 +489,60 @@ public sealed class ViewPickerTests
         Assert.False(SpinWait.SpinUntil(() => Names(page) is not ["P1"], TimeSpan.FromMilliseconds(400)));
         // "p" was replaced before the pause, so it was never asked for.
         Assert.Equal(new[] { "", "?q=s", "?q=p1" }, api.Queries);
+    }
+
+    [Fact]
+    public void LoadMoreDuringThePauseNeverMixesTheEarlierFiltersRowsIntoTheNewOnes()       // B11
+    {
+        var lateCursor = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var api = new ListApi(async query =>
+        {
+            if (query.Contains("cursor=", StringComparison.Ordinal))
+            {
+                await lateCursor.Task;
+                return Json(new ArrangementPage([S2], null));
+            }
+            return Json(query == "?q=team"
+                ? new ArrangementPage([S1 with { Name = "Team view" }], null)
+                : new ArrangementPage([S1, P1], "next/1"));
+        });
+        using var context = ListContext(api);
+        var page = context.Render<Arrangements>();
+        page.WaitForAssertion(() => Assert.Equal(new[] { "S1", "P1" }, Names(page)));
+
+        page.Find("input[type=search]").Input("team");
+        var loadMore = page.FindAll("button").Single(button => button.TextContent.Trim() == "Load more");
+        Assert.True(loadMore.HasAttribute("disabled"));
+        loadMore.Click();
+
+        page.WaitForAssertion(() => Assert.Equal(new[] { "Team view" }, Names(page)), Debounced);
+        lateCursor.SetResult();
+        Assert.False(SpinWait.SpinUntil(() => Names(page) is not ["Team view"], TimeSpan.FromMilliseconds(400)));
+        Assert.Equal(new[] { "", "?q=team" }, api.Queries);
+        Assert.DoesNotContain(page.FindAll("button"), button => button.TextContent.Trim() == "Load more");
+    }
+
+    [Fact]
+    public void TryAgainAfterAFailedLoadMoreListsAFilterTypedSince()                        // B11
+    {
+        var api = new ListApi(query => Task.FromResult(query switch
+        {
+            "?q=team" => Json(new ArrangementPage([S1 with { Name = "Team view" }], null)),
+            "" => Json(new ArrangementPage([S1, P1], "next/1")),
+            _ => Problem(HttpStatusCode.ServiceUnavailable, "snapshotUnavailable")
+        }));
+        using var context = ListContext(api);
+        var page = context.Render<Arrangements>();
+        page.WaitForAssertion(() => Assert.Equal(new[] { "S1", "P1" }, Names(page)));
+        page.FindAll("button").Single(button => button.TextContent.Trim() == "Load more").Click();
+        page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll("[role=alert]")));
+
+        page.Find("input[type=search]").Input("team");
+        page.FindAll("button").Single(button => button.TextContent.Trim() == "Try again").Click();
+
+        page.WaitForAssertion(() => Assert.Equal(new[] { "Team view" }, Names(page)), Debounced);
+        Assert.Empty(page.FindAll("[role=alert]"));
+        Assert.Equal(new[] { "", "?cursor=next%2F1", "?q=team" }, api.Queries);
     }
 
     [Fact]

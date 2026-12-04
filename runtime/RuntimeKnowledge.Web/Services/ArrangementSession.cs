@@ -29,6 +29,9 @@ public sealed class ArrangementSession
     /// <see cref="Views"/> is then empty, and the picker lists them again when it opens.</summary>
     public bool ViewsUnknown { get; private set; }
 
+    /// <summary>Whether a list of views is still on its way.</summary>
+    public bool ListingViews => viewsRequest is not null;
+
     public void Opened(ArrangementRecord record) => Open = record;
 
     /// <summary>Forgets the open arrangement, for example when the explorer moves to another route entry.</summary>

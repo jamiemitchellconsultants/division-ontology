@@ -63,7 +63,7 @@ else
     @if (frame is not null)
     {
         var viewsShown = arrangements.ViewsFocus == frame.Focus;
-        <ViewPicker Views="arrangements.Views" Focus="frame.Focus" More="@(viewsShown && arrangements.MoreViews)"
+        <ViewPicker Views="arrangements.Views" Focus="frame.Focus" Loading="@(!viewsShown)" More="@(viewsShown && arrangements.MoreViews)"
             Unknown="@(viewsShown && arrangements.ViewsUnknown)" OpenId="arrangements.Open?.Id" OpenName="@arrangements.Open?.Name"
             OnChoose="ChooseView" OnAutomatic="StartAutomatic" OnRetry="ListViewsAgain" />
         @* B9: an arrangement whose paging was cut short or went stale is not all drawn, so saving it now would drop the
@@ -449,7 +449,7 @@ else
     private Task ChooseView(Guid id)
     {
         if (disposed || frame is null) return Task.CompletedTask;
-        routeEntry++;
+        NewViewEntry();
         ReplaceAddress(("", id, null, null, null), $"graph/arrangement/{id:D}");
         return Read(new(null, ReadKind.Arrangement, id));
     }
@@ -460,11 +460,19 @@ else
     private Task StartAutomatic()
     {
         if (disposed || frame is not { } current) return Task.CompletedTask;
-        routeEntry++;
+        NewViewEntry();
         arrangements.Closed();
         memory.Replace([]);
         ReplaceWithGraphAddress();
         return Read(new(new GraphQuery(current.Focus, current.View.Direction), ReadKind.First));
+    }
+
+    // Leaving one view for another moves the route entry on, which drops a views list still running for the focus. That
+    // list may be the one a save asked for, and the focus does not change, so it is asked for again (R43).
+    private void NewViewEntry()
+    {
+        routeEntry++;
+        if (arrangements.ListingViews) ListViewsAgain();
     }
 
     // Names the graph on screen, at its focus and direction, in the address in place of an arrangement that is gone.

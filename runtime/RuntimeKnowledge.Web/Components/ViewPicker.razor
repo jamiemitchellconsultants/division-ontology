@@ -6,7 +6,11 @@
     @if (open)
     {
         <div class="graph-view-picker-panel">
-            @if (Unknown)
+            @if (Loading)
+            {
+                <p role="status" data-view-picker-loading>Loading views…</p>
+            }
+            else if (Unknown)
             {
                 <p role="status" data-view-picker-unavailable>The saved views for this entity couldn't be loaded.</p>
             }
@@ -47,6 +51,8 @@
     [Parameter] public bool More { get; set; }
     /// <summary>Whether the views could not be listed, so their number is unknown (R48).</summary>
     [Parameter] public bool Unknown { get; set; }
+    /// <summary>Whether the focus's views are still on their way, so <see cref="Views"/> may belong to the focus before.</summary>
+    [Parameter] public bool Loading { get; set; }
     /// <summary>The open arrangement, or null for automatic placement.</summary>
     [Parameter] public Guid? OpenId { get; set; }
     [Parameter] public string? OpenName { get; set; }
@@ -60,7 +66,7 @@
     private bool open, refocus;
 
     // B11, B28: another reader's personal arrangement is unlisted, so it is never offered here even if a list carried it.
-    private IEnumerable<ArrangementSummary> Shown => Views.Where(view => view.Focus == Focus && (view.Mine || view.Scope == Shared));
+    private IEnumerable<ArrangementSummary> Shown => Loading ? [] : Views.Where(view => view.Focus == Focus && (view.Mine || view.Scope == Shared));
 
     private string Label => $"{OpenName ?? "Automatic placement"} · {Count}";
 
@@ -68,6 +74,7 @@
     {
         get
         {
+            if (Loading) return "loading views";
             if (Unknown) return "views unavailable";
             if (More) return $"{ArrangementSession.MaxViews}+ views";
             var count = Shown.Count();
@@ -78,7 +85,7 @@
     private Task Toggle()
     {
         open = !open;
-        return open && Unknown ? OnRetry.InvokeAsync() : Task.CompletedTask;
+        return open && Unknown && !Loading ? OnRetry.InvokeAsync() : Task.CompletedTask;
     }
 
     // One activation chooses: the picker closes first, and choosing the view already open only closes it (R44).

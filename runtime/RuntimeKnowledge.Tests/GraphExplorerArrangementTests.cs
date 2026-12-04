@@ -2103,6 +2103,42 @@ public sealed class GraphExplorerArrangementTests
     }
 
     [Fact]
+    public void AViewsListStillRunningWhenAutomaticPlacementStartsIsAskedForAgain()              // R43, R44
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lists = 0;
+        var saved = Summary(Record with { Id = SavedId, Name = "My view" });
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        {
+            List = async (_, token) =>
+            {
+                var call = Interlocked.Increment(ref lists);
+                if (call == 1) return Json(new ArrangementPage([Summary(Record)], null));
+                // The list a save asks for is still running when the reader leaves for automatic placement.
+                if (call == 2) await release.Task.WaitAsync(token);
+                return Json(new ArrangementPage([Summary(Record), saved], null));
+            }
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        graph.WaitForAssertion(() => Assert.Single(Session(graph).Views));
+        SaveAs(graph, "My view");
+        graph.WaitForAssertion(() => Assert.Equal("Saved “My view”.", ArrangementStatus(graph)));
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref lists) == 2, TimeSpan.FromSeconds(5)));
+
+        graph.Find("details[data-view-picker] > summary").Click();
+        Button(graph, "Automatic placement").Click();
+        release.SetResult();
+
+        graph.WaitForAssertion(() => Assert.Equal(new[] { Summary(Record), saved }, Session(graph).Views));
+        Assert.Null(OpenRecord(graph));
+        graph.WaitForAssertion(() => Assert.Equal("Automatic placement · 2 views",
+            graph.Find("details[data-view-picker] > summary").TextContent.Trim()));
+    }
+
+    [Fact]
     public async Task TheClientOpensAnEntityAndListsArrangementsOnTheirRoutes()                 // R46
     {
         var calls = new List<(HttpMethod Method, string PathAndQuery, string? Body)>();

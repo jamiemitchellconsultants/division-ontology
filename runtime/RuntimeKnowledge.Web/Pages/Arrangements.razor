@@ -51,7 +51,7 @@ else if (loaded && rows.Count == 0)
 }
 @if (nextCursor is not null && error is null)
 {
-    <button type="button" disabled="@busy" @onclick="LoadMore">Load more</button>
+    <button type="button" disabled="@(busy || pausing)" @onclick="LoadMore">Load more</button>
 }
 
 @code {
@@ -64,7 +64,8 @@ else if (loaded && rows.Count == 0)
     private string? searched, nextCursor;
     private (string? Q, string? Cursor)? failedRequest;
     private WorkspaceApiException? error;
-    private bool loaded, busy;
+    // Pausing: a typed filter is waiting for the reader to stop, so the rows on screen are about to be replaced.
+    private bool loaded, busy, pausing;
     // Each new filter cancels the pause and any request of the one before, so a late answer never replaces newer rows.
     private CancellationTokenSource? search;
 
@@ -74,21 +75,31 @@ else if (loaded && rows.Count == 0)
     {
         query = args.Value as string ?? "";
         var token = Renew();
+        pausing = true;
         try { await Task.Delay(Pause, token); }
         catch (OperationCanceledException) { return; }
-        await Load(string.IsNullOrWhiteSpace(query) ? null : query.Trim(), null, token);
+        pausing = false;
+        await Load(Filter, null, token);
     }
 
-    private Task LoadMore() => busy || nextCursor is null ? Task.CompletedTask : Load(searched, nextCursor, search?.Token ?? Renew());
+    private string? Filter => string.IsNullOrWhiteSpace(query) ? null : query.Trim();
 
-    private Task TryAgain() => failedRequest is { } failed ? Load(failed.Q, failed.Cursor, Renew()) : Task.CompletedTask;
+    // The next page belongs to the rows on screen, so none is asked for while a new filter is about to replace them.
+    private Task LoadMore() => busy || pausing || nextCursor is null ? Task.CompletedTask : Load(searched, nextCursor, search?.Token ?? Renew());
+
+    // A filter typed since the failure is what the reader wants now, so it is listed in place of the request that failed.
+    private Task TryAgain()
+    {
+        if (failedRequest is not { } failed) return Task.CompletedTask;
+        return Filter == failed.Q ? Load(failed.Q, failed.Cursor, Renew()) : Load(Filter, null, Renew());
+    }
 
     private CancellationToken Renew()
     {
         search?.Cancel();
         search?.Dispose();
         search = new CancellationTokenSource();
-        busy = false;
+        (busy, pausing) = (false, false);
         return search.Token;
     }
 
@@ -99,7 +110,8 @@ else if (loaded && rows.Count == 0)
         try
         {
             var page = await Api.ListArrangements(q, cursor: cursor, cancellationToken: token);
-            if (token.IsCancellationRequested) return;
+            // A later page of a filter no longer on screen never joins the rows.
+            if (token.IsCancellationRequested || cursor is not null && q != searched) return;
             if (cursor is null) rows.Clear();
             // B11: another reader's personal arrangement is unlisted, so it is never shown even if a page carried it.
             rows.AddRange(page.Items.Where(row => row.Mine || row.Scope == Shared));
