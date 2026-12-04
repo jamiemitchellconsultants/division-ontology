@@ -165,7 +165,21 @@ function tapTarget(event) {
   return inside.empty() ? target : inside[inside.length - 1];
 }
 
+// Shift-click toggles a node in the selection and shift-drag on empty canvas draws a box; a plain drag on empty
+// canvas still pans. Cytoscape moves the whole selection when one selected node is dragged (B3). Selection is
+// Cytoscape's own state, separate from the app's `inspected` class.
+export const interactionOptions = {
+  boxSelectionEnabled: true,
+  selectionType: 'additive',
+  autounselectify: false,
+  autoungrabify: false,
+  userPanningEnabled: true
+};
+
 export function bindGraphActions(cy, callbacks) {
+  cy.on('tap', event => {
+    if (event.target === cy) cy.$(':selected').unselect();
+  });
   cy.on('tap', 'node, edge', event => {
     const target = tapTarget(event);
     if (target.isNode() && badgeHit(target, event.position)) callbacks.loadMore?.(target.id());
@@ -612,6 +626,7 @@ export function diagramStyles(ink, paper, pixelRatio = 1) {
     { selector: 'edge.workspace', style: {
       'line-style': 'dashed'
     } },
+    { selector: 'node:selected', style: { 'underlay-color': '#2676de', 'underlay-opacity': 0.25, 'underlay-padding': 6 } },
     { selector: 'node.inspected', style: { 'border-color': '#2676de', 'border-width': 4 } },
     { selector: 'edge.inspected', style: {
       'line-color': '#2676de', 'target-arrow-color': '#2676de', width: 4
@@ -665,8 +680,7 @@ export function mount(host, dotNetCallbacks) {
   const cy = cytoscape({
     container: host,
     layout: { name: 'preset', fit: false },
-    autounselectify: true,
-    autoungrabify: false,
+    ...interactionOptions,
     minZoom: 0.08,
     maxZoom: 3,
     style: diagramStyles(ink, paper, window.devicePixelRatio || 1)

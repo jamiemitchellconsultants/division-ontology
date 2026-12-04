@@ -569,6 +569,47 @@ test('dragfree reports each node that moved as { id, x, y }', async () => {
   } finally { renderer.dispose(); cy.destroy(); }
 });
 
+test('a group drag holds every selected node and keeps their offsets', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']]));
+    flush();
+    const [a, b, c] = ['a', 'b', 'c'].map(id => cy.getElementById(id));
+    const before = { a: { ...a.position() }, b: { ...b.position() }, c: { ...c.position() } };
+    b.select(); c.select();
+    // Cytoscape moves the whole selection when one selected node is dragged.
+    b.position({ x: before.b.x + 100, y: before.b.y + 50 });
+    c.position({ x: before.c.x + 100, y: before.c.y + 50 });
+    b.emit('dragfree');
+    assert.equal(moves.length, 1);
+    assert.deepEqual(moves[0].map(m => m.id).sort(), ['b', 'c']);
+    const [mb, mc] = ['b', 'c'].map(id => moves[0].find(m => m.id === id));
+    assert.deepEqual({ x: mc.x - mb.x, y: mc.y - mb.y }, { x: before.c.x - before.b.x, y: before.c.y - before.b.y });
+    assert.deepEqual(renderer.positions.c, { x: mc.x, y: mc.y });
+    assert.deepEqual(a.position(), before.a);
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('the diagram selects with shift and a box, pans on a plain drag, and a background tap clears the selection', async () => {
+  const { interactionOptions, bindGraphActions } = await import(new URL('graph-diagram.mjs', web));
+  assert.equal(interactionOptions.boxSelectionEnabled, true);
+  assert.equal(interactionOptions.selectionType, 'additive');
+  assert.equal(interactionOptions.autounselectify, false);
+  assert.equal(interactionOptions.autoungrabify, false);
+  assert.notEqual(interactionOptions.userPanningEnabled, false);
+  const { default: cytoscape } = await import(new URL('cytoscape.esm.min.mjs', vendor));
+  const cy = cytoscape({ headless: true, elements: [{ data: { id: 'a' } }, { data: { id: 'b' } }] });
+  try {
+    bindGraphActions(cy, { inspect: () => {}, follow: () => {} });
+    cy.nodes().select();
+    assert.equal(cy.$(':selected').length, 2);
+    cy.emit({ type: 'tap', position: { x: 0, y: 0 } });
+    assert.equal(cy.$(':selected').length, 0);
+    assert.equal(cy.userPanningEnabled(), true);
+  } finally { cy.destroy(); }
+});
+
 test('metrics record the longest drag gap separately from input', async () => {
   const { createGraphMetrics } = await import(new URL('graph-diagram.mjs', web));
   const frames = [];
