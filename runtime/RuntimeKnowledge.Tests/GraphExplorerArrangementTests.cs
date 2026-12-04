@@ -2578,7 +2578,7 @@ public sealed partial class GraphExplorerArrangementTests
         var expected = ((Microsoft.AspNetCore.Components.ElementReference)typeof(ViewPicker)
             .GetField("summary", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(picker)!).Id;
         Assert.False(string.IsNullOrEmpty(expected));
-        string? Focused() => context.JSInterop.Invocations.Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
+        string? Focused() => context.JSInterop.Invocations.ToArray().Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
             .Select(call => call.Arguments[0]).LastOrDefault() is Microsoft.AspNetCore.Components.ElementReference element ? element.Id : null;
         SpinWait.SpinUntil(() => Focused() == expected, TimeSpan.FromSeconds(5));
         Assert.Equal(expected, Focused());
@@ -2782,7 +2782,7 @@ public sealed partial class GraphExplorerArrangementTests
         var controls = graph.FindComponent<ArrangementControls>().Instance;
         var expected = ((Microsoft.AspNetCore.Components.ElementReference)typeof(ArrangementControls)
             .GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(controls)!).Id;
-        string? Focused() => context.JSInterop.Invocations.Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
+        string? Focused() => context.JSInterop.Invocations.ToArray().Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
             .Select(call => call.Arguments[0]).LastOrDefault() is Microsoft.AspNetCore.Components.ElementReference element ? element.Id : null;
         Assert.False(string.IsNullOrEmpty(expected));
         SpinWait.SpinUntil(() => Focused() == expected, TimeSpan.FromSeconds(5));

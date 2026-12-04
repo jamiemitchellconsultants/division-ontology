@@ -10,9 +10,7 @@
     @if (answer is not null)
     {
         <h2 id="graph-unsaved-title">Save your layout changes?</h2>
-        <p id="graph-unsaved-detail">@(openName is { } name
-            ? $"“{name}” has unsaved changes. Save them before you go on, or discard them."
-            : "The positions you moved aren't saved in an arrangement. Save them before you go on, or discard them.")</p>
+        <p id="graph-unsaved-detail">@Detail</p>
         <div class="actions">
             @if (canSave)
             {
@@ -35,6 +33,13 @@
     private TaskCompletionSource<LeaveChoice>? answer;
     private string? openName;
     private bool canSave, canSaveAs, show;
+
+    private string Detail => (openName is { } name
+            ? $"“{name}” has unsaved changes."
+            : "The positions you moved aren't saved in an arrangement.")
+        + (canSave || canSaveAs
+            ? " Save them before you go on, or discard them."
+            : " They can't be saved right now, so discard them to go on, or cancel.");
 
     /// <summary>Asks what to do with the unsaved changes. <paramref name="openName"/> names the open arrangement, if any.
     /// Save is offered only when the open arrangement may be saved now, and Save as only when a new one may be. A second

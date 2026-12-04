@@ -61,10 +61,10 @@ public partial class GraphExplorer
     // the view. Until then the address, the open view and the route entry stay as they were, so a pick that fails leaves
     // all three, and a save still running for the open view applies to it. Once the pick's page one is on screen the
     // route entry moves on (OpenArrangement), so a save still running then only says what happened (R57).
-    // B15: unsaved changes are asked about first; Cancel puts focus back on the picker, whose entry has gone (Q5).
+    // B15: unsaved changes are asked about first; focus then goes back to the picker, whose entry has gone (Q5).
     private async Task ChooseView(Guid id)
     {
-        if (disposed || ViewFocus is null || !await ConfirmLeaving(FocusPicker)) return;
+        if (disposed || ViewFocus is null || !await ConfirmLeaving(FocusPicker, refocusOnProceed: true)) return;
         if (disposed || ViewFocus is null) return;
         await Read(new(null, ReadKind.Arrangement, id, Picked: true));
     }
@@ -75,7 +75,7 @@ public partial class GraphExplorer
     private async Task StartAutomatic()
     {
         // Without a graph (B24) the picker offers no automatic placement: the focus is not available to draw.
-        if (disposed || frame is null || !await ConfirmLeaving(FocusPicker)) return;
+        if (disposed || frame is null || !await ConfirmLeaving(FocusPicker, refocusOnProceed: true)) return;
         if (disposed || frame is not { } current) return;
         NewViewEntry();
         arrangements.Closed();

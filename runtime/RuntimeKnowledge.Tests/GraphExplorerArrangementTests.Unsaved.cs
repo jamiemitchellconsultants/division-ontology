@@ -426,4 +426,168 @@ public sealed partial class GraphExplorerArrangementTests
         LeaveChoice(graph, "Discard").Click();
         graph.WaitForAssertion(() => Assert.Equal(S1.Id, OpenRecord(graph)?.Id));
     }
+
+    // ---- Review fixes (R63, Q5) ----
+
+    private static Microsoft.AspNetCore.Components.ElementReference PickerSummary(IRenderedComponent<GraphExplorer> graph) =>
+        Field<ViewPicker>(graph.FindComponent<ViewPicker>().Instance, "summary");
+
+    [Fact]
+    public void SavingAnArrangementWithAGoneEntityLeavesNothingUnsaved()                          // B15, B30, R63
+    {
+        // The record still holds a position for an entity that is no longer available, so it is held but never drawn.
+        var withGone = Record with { Positions = [.. Record.Positions, new HeldPosition(Late, 40, 0)] };
+        var api = new ArrangementHandler(_ => Json(PageOne(record: withGone)), _ => Json(PageTwo()), Traverse);
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), SavedPositions);
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        Assert.Equal("", UnsavedMarker(graph));
+        Move(graph, A, 15, 0).GetAwaiter().GetResult();
+        graph.WaitForAssertion(() => Assert.Equal("Unsaved changes", UnsavedMarker(graph)));
+
+        Button(graph, "Save").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(2, OpenRecord(graph)?.Version));
+        graph.WaitForAssertion(() => Assert.Equal("", UnsavedMarker(graph)));
+        Assert.DoesNotContain(Late, graph.FindComponent<GraphDiagram>().Instance.Memory!.Held.Keys);
+        graph.WaitForAssertion(() => Assert.False(UnloadGuards(context).LastOrDefault(true)));
+    }
+
+    [Fact]
+    public void SavingAsAfterADirectionChangeHidesAMovedEntityLeavesNothingUnsaved()             // B15, R63
+    {
+        // Both directions draw A; incoming draws only the hub, so A stays held but is not drawn when the save is made.
+        Task<HttpResponseMessage> ByDirection(TraversalRequest request, CancellationToken token) =>
+            request.Start == Hub && request.Direction == "both" ? TraverseHub(request, token) : Traverse(request, token);
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), ByDirection);
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 0, 0));
+        var graph = RenderEntity(context);
+        graph.WaitForAssertion(() => Assert.Contains(A, graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.Keys));
+        Move(graph, A, 50, 50).GetAwaiter().GetResult();
+        graph.Find("select[aria-label=Direction]").Change("incoming");
+        graph.WaitForAssertion(() => Assert.Equal("incoming", graph.FindComponent<GraphDiagram>().Instance.Exploration.Direction));
+        Assert.Equal("Unsaved changes", UnsavedMarker(graph));
+
+        SaveAs(graph, "Mine");
+
+        graph.WaitForAssertion(() => Assert.Equal(SavedId, OpenRecord(graph)?.Id));
+        graph.WaitForAssertion(() => Assert.Equal("", UnsavedMarker(graph)));
+        Assert.Equal([Hub], graph.FindComponent<GraphDiagram>().Instance.Memory!.Held.Keys);
+    }
+
+    [Fact]
+    public void DiscardingFromThePickerPutsFocusBackOnItsSummary()                                 // B15, Q5
+    {
+        var api = P1AndS1();
+        using var context = GraphTestContext.Create(api);
+        var graph = MovedOnP1(context, api);
+        PickS1(graph);
+        LeaveChoice(graph, "Discard");
+        var focused = Focuses(context, PickerSummary(graph));
+
+        LeaveChoice(graph, "Discard").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(S1.Id, OpenRecord(graph)?.Id));
+        graph.WaitForAssertion(() => Assert.True(Focuses(context, PickerSummary(graph)) > focused));
+    }
+
+    [Fact]
+    public void DiscardingFromAutomaticPlacementPutsFocusBackOnThePickerSummary()                 // B15, Q5
+    {
+        var api = P1AndS1();
+        using var context = GraphTestContext.Create(api);
+        var graph = MovedOnP1(context, api);
+        graph.Find("details[data-view-picker] > summary").Click();
+        Button(graph, "Automatic placement").Click();
+        LeaveChoice(graph, "Discard");
+        var focused = Focuses(context, PickerSummary(graph));
+
+        LeaveChoice(graph, "Discard").Click();
+
+        graph.WaitForAssertion(() => Assert.Null(OpenRecord(graph)));
+        graph.WaitForAssertion(() => Assert.True(Focuses(context, PickerSummary(graph)) > focused));
+    }
+
+    [Fact]
+    public void AFailedSaveFromTheDialogPutsFocusBackOnThePickerSummary()                         // B15, Q5
+    {
+        var api = P1AndS1(_ => Problem(HttpStatusCode.Conflict, "versionConflict"));
+        using var context = GraphTestContext.Create(api);
+        var graph = MovedOnP1(context, api);
+        PickS1(graph);
+        LeaveChoice(graph, "Save");
+        var focused = Focuses(context, PickerSummary(graph));
+
+        LeaveChoice(graph, "Save").Click();
+
+        graph.WaitForAssertion(() => Assert.StartsWith("Could not save “Ordering view”.", ArrangementStatus(graph)));
+        graph.WaitForAssertion(() => Assert.True(Focuses(context, PickerSummary(graph)) > focused));
+        Assert.Equal(ArrangementId, OpenRecord(graph)?.Id);
+    }
+
+    [Fact]
+    public void ANewArrangementEntryDoesNotSayUnsavedWhileItsHeldPositionsAreAboutToBeReplaced()  // B14, B15
+    {
+        using var firstPage = new ManualResetEventSlim();
+        var api = new ArrangementHandler(_ =>
+        {
+            firstPage.Wait(TimeSpan.FromSeconds(10));
+            return Json(PageOne());
+        }, _ => Json(PageTwo()), TraverseHub);
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), SavedPositions);
+        var graph = RenderEntity(context);
+        graph.WaitForAssertion(() => Assert.NotEmpty(graph.FindAll("[data-graph-diagram]")));
+        Move(graph, A, 50, 50).GetAwaiter().GetResult();
+        graph.WaitForAssertion(() => Assert.Equal("Unsaved changes", UnsavedMarker(graph)));
+
+        graph.Render(parameters => parameters.Add(component => component.Id, ArrangementId));
+
+        Assert.True(SpinWait.SpinUntil(() => api.Opens.Count == 1, TimeSpan.FromSeconds(5)));
+        graph.WaitForAssertion(() => Assert.Equal("", UnsavedMarker(graph)));
+        firstPage.Set();
+        WaitUntilOpened(graph);
+        Assert.Equal("", UnsavedMarker(graph));
+    }
+
+    [Fact]
+    public void WhenNothingCanBeSavedNowTheDialogSaysSoAndOffersOnlyDiscardAndCancel()             // B9, B15
+    {
+        using var lastPage = new ManualResetEventSlim();
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ =>
+        {
+            lastPage.Wait(TimeSpan.FromSeconds(10));
+            return Json(PageTwo());
+        }, Traverse);
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), SavedPositions);
+        var graph = RenderArrangement(context);
+        Assert.True(SpinWait.SpinUntil(() => api.Opens.Count == 2, TimeSpan.FromSeconds(5)));
+        graph.WaitForAssertion(() => Assert.Contains(A, graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.Keys));
+        Move(graph, A, 15, 0).GetAwaiter().GetResult();
+
+        Button(graph, "Reset layout").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(["Discard", "Cancel"], LeaveChoices(graph)));
+        Assert.Contains("can't be saved right now", graph.Find(UnsavedDialog).TextContent);
+        Assert.DoesNotContain("Save them", graph.Find(UnsavedDialog).TextContent);
+        LeaveChoice(graph, "Cancel").Click();
+        lastPage.Set();
+    }
+
+    [Fact]
+    public void AnUnavailableFocusWithAnUnknownSavedDirectionIsNotUnsaved()                       // B15, B24
+    {
+        var api = new ArrangementHandler(_ => Json(FocusUnavailablePage(Record with { Direction = "sideways" })),
+            _ => throw new InvalidOperationException("No later page"));
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderArrangement(context);
+
+        graph.WaitForAssertion(() => Assert.Equal(ArrangementId, OpenRecord(graph)?.Id));
+        Assert.Equal("", UnsavedMarker(graph));
+    }
 }

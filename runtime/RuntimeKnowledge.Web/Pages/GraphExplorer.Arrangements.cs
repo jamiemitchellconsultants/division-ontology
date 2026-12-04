@@ -48,7 +48,9 @@ public partial class GraphExplorer
         return new ArrangementDraftParts(current.Focus, current.View.Direction, view, positions);
     }
 
-    // B8: the saved arrangement is the open one, and every entity it holds is held. The view stays as it is.
+    // B8: the saved arrangement is the open one, and every entity it holds is held. The view stays as it is. R63: a save
+    // defines the view, so what it left out (a held entity not drawn, such as one no longer available or hidden by a
+    // direction change) is no longer held either, and nothing is left unsaved (B15).
     private void ArrangementSaved(ArrangementRecord record)
     {
         if (disposed) return;
@@ -57,7 +59,7 @@ public partial class GraphExplorer
         arrangements.ForgetChanges();
         memory.ForgetUndo();
         if (capturedLayoutChanges == layoutChanges)
-            memory.Hold(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
+            memory.Replace(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
         // R19: the address names the arrangement that is open now, so a refresh or a copied address opens it, not the
         // graph or arrangement the reader started from. The route entry is the new address already, so arriving there
         // keeps this view, its held positions and the open record instead of opening the arrangement again.

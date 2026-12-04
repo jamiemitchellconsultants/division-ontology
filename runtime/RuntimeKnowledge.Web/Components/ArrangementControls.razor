@@ -208,6 +208,8 @@
     {
         if (leaving is not { } asked || busy || prompt != Prompt.None) return;
         leaving = null;
+        // The explorer asked for this save, so it puts focus where its own question came from (Q5).
+        restoreFocus = false;
         asked.TrySetResult(savedForLeaving);
     }
 

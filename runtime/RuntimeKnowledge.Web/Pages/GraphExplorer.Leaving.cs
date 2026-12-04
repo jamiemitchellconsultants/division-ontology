@@ -23,9 +23,18 @@ public partial class GraphExplorer
     // handler lets them through without asking.
     private readonly HashSet<string> ownNavigations = [];
 
-    private bool Unsaved => ViewFocus is { } focus
-        ? arrangements.HasUnsavedChanges(memory, focus, frame?.View.Direction ?? arrangements.Open?.Direction ?? "both")
-        : arrangements.Open is null && memory.Held.Count > 0;
+    // An arrangement being opened afresh (by link, or picked) replaces the held positions with its own once its page one
+    // arrives (B14), so until then nothing is said to be unsaved, announced or guarded; the reader was already asked
+    // before a pick. Without a drawn graph (B24) the open arrangement's direction stands in, normalised as opening it
+    // does, so an unknown one is not a change.
+    private bool Unsaved => !OpeningAfresh && (ViewFocus is { } focus
+        ? arrangements.HasUnsavedChanges(memory, focus, frame?.View.Direction ?? SavedDirection)
+        : arrangements.Open is null && memory.Held.Count > 0);
+
+    private bool OpeningAfresh => pending is { Kind: ReadKind.Arrangement, KeepHeld: false } && openedRequest != requestId;
+
+    private string SavedDirection =>
+        arrangements.Open?.Direction is { } saved && WorkspaceLinks.IsGraphDirection(saved) ? saved : "both";
 
     private void GuardLocations() => locationGuard = Navigation.RegisterLocationChangingHandler(LocationChanging);
 
@@ -37,9 +46,19 @@ public partial class GraphExplorer
     }
 
     // The gate. True when nothing would be lost, or once the reader discarded the changes or saved them; false when they
-    // cancelled, or the save failed or was cancelled, and the caller then changes nothing. Cancel and Escape put focus
-    // back on the control that asked (Q5), through returnFocus when that control is gone or moved.
-    private async Task<bool> ConfirmLeaving(Func<Task>? returnFocus)
+    // cancelled, or the save failed, was refused or was cancelled, and the caller then changes nothing. Q5: once the
+    // reader has been asked, focus goes to returnFocus whenever the explorer stays, and also when it goes on if
+    // refocusOnProceed says the control that asked is still there to take it (the picker's summary, whose entry has gone).
+    // By then the dialog has closed, so the page behind it is no longer inert and focus never falls to the page body.
+    private async Task<bool> ConfirmLeaving(Func<Task>? returnFocus, bool refocusOnProceed = false)
+    {
+        var asked = askingToLeave is false && unsavedDialog is not null && !disposed && Unsaved;
+        var proceed = await AskToLeave();
+        if (asked && !disposed && returnFocus is not null && (!proceed || refocusOnProceed)) await returnFocus();
+        return proceed;
+    }
+
+    private async Task<bool> AskToLeave()
     {
         if (disposed) return false;
         if (!Unsaved) return true;
@@ -58,7 +77,6 @@ public partial class GraphExplorer
                 case UnsavedChangesDialog.LeaveChoice.Save or UnsavedChangesDialog.LeaveChoice.SaveAs when controls is not null:
                     return await controls.SaveBeforeLeavingAsync(choice == UnsavedChangesDialog.LeaveChoice.SaveAs) && !disposed;
                 default:
-                    if (returnFocus is not null) await returnFocus();
                     return false;
             }
         }
@@ -69,7 +87,11 @@ public partial class GraphExplorer
     }
 
     // Leaving the explorer within the app: a link, Back to search, the arrangements list, or the browser's Back and
-    // Forward. The navigation is stopped while the reader is asked, and made again once they let it go on.
+    // Forward. The navigation is stopped while the reader is asked, and made again once they let it go on. The handler
+    // does not await the question instead: Save and Save as name the saved arrangement in the address (ReplaceAddress)
+    // while the question is open, and Blazor cancels a pending navigation when another starts, so an awaited Back or
+    // Forward would be lost on exactly the paths that keep the reader's work. Made again, Back and Forward add a history
+    // entry rather than moving through history, which is as far as the browser lets the page go.
     private ValueTask LocationChanging(LocationChangingContext context)
     {
         var target = Navigation.ToAbsoluteUri(context.TargetLocation).AbsoluteUri;
