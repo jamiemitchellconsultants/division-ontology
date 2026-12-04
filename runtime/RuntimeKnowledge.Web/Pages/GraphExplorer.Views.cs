@@ -1,0 +1,90 @@
+using RuntimeKnowledge.Contracts;
+using RuntimeKnowledge.Web.Services;
+
+namespace RuntimeKnowledge.Web.Pages;
+
+// The explorer's view coordination (B13, B28): which views of the focus on screen the picker offers, and what choosing
+// one of them, or automatic placement, does. Opening an arrangement and the late-result guards around it stay in
+// GraphExplorer.razor; this part only asks for those reads.
+public partial class GraphExplorer
+{
+    private const string ViewsUnavailable = "The saved views for this entity couldn't be loaded.";
+
+    // B13, R48: the views an entity's entry answered with, or that they could not be loaded, which the notice says when
+    // the entry falls back to automatic placement.
+    private void ShowEntryViews(PublishedKey focus, ArrangementOpenPage? best)
+    {
+        if (best is null)
+        {
+            arrangements.ShowUnknownViews(focus);
+            arrangementNotice = ViewsUnavailable;
+            return;
+        }
+        var views = best.Views ?? [];
+        arrangements.ShowViews(focus, views, views.Count >= ArrangementSession.MaxViews);
+    }
+
+    // R43: the picker lists the views of the focus on screen. They are listed again when the focus changes without opening
+    // the entity, and when the controls change a view. Listing never opens, moves or reads the graph again, and a list that
+    // fails or arrives for a focus no longer on screen changes nothing on it.
+    private void ListViews(PublishedKey focus)
+    {
+        if (arrangements.ViewsFocus == focus) return;
+        // The notice said the entry entity's views could not be loaded, which no longer describes this focus.
+        if (arrangementNotice == ViewsUnavailable) arrangementNotice = null;
+        ListViewsOf(focus);
+    }
+
+    private void ListViewsAgain()
+    {
+        if (frame is { } current) ListViewsOf(current.Focus);
+    }
+
+    private void ListViewsOf(PublishedKey focus)
+    {
+        var entered = routeEntry;
+        _ = Listed();
+
+        async Task Listed()
+        {
+            if (!await arrangements.RefreshViews(Api, focus, key => !disposed && routeEntry == entered && frame?.Focus == key))
+                return;
+            // The views of the focus on screen are known now, so a notice that they couldn't be loaded is out of date.
+            if (!arrangements.ViewsUnknown && arrangementNotice == ViewsUnavailable) arrangementNotice = null;
+            StateHasChanged();
+        }
+    }
+
+    // B28, R44, R49: choosing a view in the picker opens it as its link would (B14). Once its page one is on screen, the
+    // address names it in place of the view left, as after Save as, replacing that history entry, and arriving there keeps
+    // the view. Until then the address and the open view stay as they were, so a pick that fails leaves both. A save still
+    // running belongs to the view left, so the route entry moves on and its result only says what happened
+    // (ArrangementControls).
+    private Task ChooseView(Guid id)
+    {
+        if (disposed || frame is null) return Task.CompletedTask;
+        NewViewEntry();
+        return Read(new(null, ReadKind.Arrangement, id, Picked: true));
+    }
+
+    // Automatic placement (B13, R42), from the view picker: the reader leaves the open arrangement for the focus drawn
+    // afresh. It forgets the arrangement and the held positions, names the graph in the address, and does not ask for the
+    // best view again.
+    private Task StartAutomatic()
+    {
+        if (disposed || frame is not { } current) return Task.CompletedTask;
+        NewViewEntry();
+        arrangements.Closed();
+        memory.Replace([]);
+        ReplaceWithGraphAddress();
+        return Read(new(new GraphQuery(current.Focus, current.View.Direction), ReadKind.First));
+    }
+
+    // Leaving one view for another moves the route entry on, which drops a views list still running for the focus. That
+    // list may be the one a save asked for, and the focus does not change, so it is asked for again (R43).
+    private void NewViewEntry()
+    {
+        routeEntry++;
+        if (arrangements.ListingViews) ListViewsAgain();
+    }
+}

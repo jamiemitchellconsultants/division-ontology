@@ -257,7 +257,6 @@ else
     // R24: said politely when an arrangement open here was deleted elsewhere and the view was kept. B13: also says when the
     // entity's views could not be loaded, so it opened on automatic placement.
     private string? arrangementNotice;
-    private const string ViewsUnavailable = "The saved views for this entity couldn't be loaded.";
     private const string DeletedKept = "This arrangement was deleted. Your view is kept.";
     private ViewPicker? viewPicker;
     // The address Save as or Delete put the view in, while it is still the address (ReplaceAddress).
@@ -425,70 +424,6 @@ else
         arrangements.Closed();
         ReplaceWithGraphAddress();
         ListViewsAgain();
-    }
-
-    // R43: the picker lists the views of the focus on screen. They are listed again when the focus changes without opening
-    // the entity, and when the controls change a view. Listing never opens, moves or reads the graph again, and a list that
-    // fails or arrives for a focus no longer on screen changes nothing on it.
-    private void ListViews(PublishedKey focus)
-    {
-        if (arrangements.ViewsFocus == focus) return;
-        // The notice said the entry entity's views could not be loaded, which no longer describes this focus.
-        if (arrangementNotice == ViewsUnavailable) arrangementNotice = null;
-        ListViewsOf(focus);
-    }
-
-    private void ListViewsAgain()
-    {
-        if (frame is { } current) ListViewsOf(current.Focus);
-    }
-
-    private void ListViewsOf(PublishedKey focus)
-    {
-        var entered = routeEntry;
-        _ = Listed();
-
-        async Task Listed()
-        {
-            if (!await arrangements.RefreshViews(Api, focus, key => !disposed && routeEntry == entered && frame?.Focus == key))
-                return;
-            // The views of the focus on screen are known now, so a notice that they couldn't be loaded is out of date.
-            if (!arrangements.ViewsUnknown && arrangementNotice == ViewsUnavailable) arrangementNotice = null;
-            StateHasChanged();
-        }
-    }
-
-    // B28, R44, R49: choosing a view in the picker opens it as its link would (B14). Once its page one is on screen, the
-    // address names it in place of the view left, as after Save as, replacing that history entry, and arriving there keeps
-    // the view. Until then the address and the open view stay as they were, so a pick that fails leaves both. A save still
-    // running belongs to the view left, so the route entry moves on and its result only says what happened
-    // (ArrangementControls).
-    private Task ChooseView(Guid id)
-    {
-        if (disposed || frame is null) return Task.CompletedTask;
-        NewViewEntry();
-        return Read(new(null, ReadKind.Arrangement, id, Picked: true));
-    }
-
-    // Automatic placement (B13, R42), from the view picker: the reader leaves the open arrangement for the focus drawn
-    // afresh. It forgets the arrangement and the held positions, names the graph in the address, and does not ask for the
-    // best view again.
-    private Task StartAutomatic()
-    {
-        if (disposed || frame is not { } current) return Task.CompletedTask;
-        NewViewEntry();
-        arrangements.Closed();
-        memory.Replace([]);
-        ReplaceWithGraphAddress();
-        return Read(new(new GraphQuery(current.Focus, current.View.Direction), ReadKind.First));
-    }
-
-    // Leaving one view for another moves the route entry on, which drops a views list still running for the focus. That
-    // list may be the one a save asked for, and the focus does not change, so it is asked for again (R43).
-    private void NewViewEntry()
-    {
-        routeEntry++;
-        if (arrangements.ListingViews) ListViewsAgain();
     }
 
     // Names the graph on screen, at its focus and direction, in the address in place of an arrangement that is gone.
@@ -833,16 +768,13 @@ else
                 // Any failure but a later read's cancellation falls back to automatic placement.
             }
             if (id != requestId) return;
-            var views = best?.Views ?? [];
-            if (best is null) arrangements.ShowUnknownViews(query.Focus);
-            else arrangements.ShowViews(query.Focus, views, views.Count >= ArrangementSession.MaxViews);
+            ShowEntryViews(query.Focus, best);
             if (best is { Chosen: { } chosen })
             {
                 traversalRequest.Cancel();
                 await OpenArrangement(chosen, read.KeepHeld, id, token, best);
                 return;
             }
-            if (best is null) arrangementNotice = ViewsUnavailable;
             drawTraversal = true;
             var page = await traversal;
             if (id != requestId) return;
