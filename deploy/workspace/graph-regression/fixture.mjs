@@ -150,14 +150,18 @@ export async function seedArrangement({ page, authorization }, { run, focus, pos
     .filter(position => position.key);
   assert.ok(held.length > 0 && held.length <= 5000, 'An arrangement holds from 1 to 5000 positions');
   assert.ok(held.some(position => JSON.stringify(position.key) === JSON.stringify(focus)), 'The focus is drawn and held');
+  // The save is timed in the browser, from the request to its answer, because its relationship fingerprint grows with
+  // every snapshot in the store (#351).
+  const started = await page.evaluate(() => performance.now());
   const reply = await api(page, authorization, '/api/arrangements', {
     name: 'graph-measure-' + run, scope: 'personal', focus, direction: 'outgoing',
     viewport: { centreX: view.centreX, centreY: view.centreY, zoom: view.zoom }, positions: held
   });
+  const saveMs = (await page.evaluate(() => performance.now())) - started;
   assert.equal(reply.status, 201, 'Arrangement seed status');
   assert.match(reply.json?.id ?? '', identifier);
   assert.equal(reply.json.version, 1);
-  return { id: reply.json.id, version: reply.json.version, held: held.length };
+  return { id: reply.json.id, version: reply.json.version, held: held.length, saveMs };
 }
 
 export async function removeArrangement({ page, authorization }, { id, version }) {

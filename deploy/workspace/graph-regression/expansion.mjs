@@ -321,6 +321,12 @@ const viewport = page => page.evaluate(async () => {
   const { pan, zoom } = bridge.diagramFor(host).captureViewport();
   return { x: Math.round(pan.x), y: Math.round(pan.y), zoom: Math.round(zoom * 1000) / 1000 };
 });
+const centre = page => page.evaluate(async () => {
+  const host = document.querySelector('[data-graph-diagram]');
+  const bridge = await import(new URL(host.dataset.graphModule, document.baseURI));
+  const { centreX, centreY, zoom } = bridge.diagramFor(host).captureView();
+  return { x: centreX, y: centreY, zoom: Math.round(zoom * 1000) / 1000 };
+});
 const settleStop = page => page.waitForFunction(pattern => new RegExp(pattern).test(document.querySelector('[data-graph-expansion]')?.textContent ?? ''),
   stopped.source);
 
@@ -330,18 +336,22 @@ export async function e14({ origin, snapshot, login, stage, pass }) {
   const log = await openTree(page, origin, snapshot);
   await treeHeading(page, '').waitFor();
   const before = await state(page);
-  const view = await viewport(page);
+  const viewBefore = await centre(page);
   const requests = log.length;
   stage('E14 select a neighbour and a relationship without moving the view');
   await page.getByRole('button', { name: 'Inspect ' + treeName('/0'), exact: true }).click();
   await page.getByRole('region', { name: 'Graph details', exact: true }).waitFor();
   await page.waitForTimeout(1000);
-  assert.deepEqual(await viewport(page), view);
+  // Since #305 the details open beside the diagram, which narrows it, so the pan offset moves while the graph point at the
+  // centre and the zoom, which define the viewport (rearrange-and-save-graph-layout U32), stay.
+  const centred = await centre(page);
+  assert.ok(Math.abs(centred.x - viewBefore.x) <= 0.5 && Math.abs(centred.y - viewBefore.y) <= 0.5 && centred.zoom === viewBefore.zoom,
+    'Selecting keeps the centre and zoom');
   assert.deepEqual((await state(page)).nodes.map(node => node.id).sort(), before.nodes.map(node => node.id).sort());
   await treeHeading(page, '').waitFor();
   assert.equal(log.length, requests, 'Selecting must not read again');
   pass('E14', 'Selecting a node changes neither the view, the loaded graph, the focus nor the requests',
-    before.nodes.length + ' nodes, same pan and zoom, ' + requests + ' requests');
+    before.nodes.length + ' nodes, same centre and zoom, ' + requests + ' requests');
 }
 
 export async function e17({ origin, snapshot, login, stage, pass }) {

@@ -12,15 +12,18 @@ public sealed class GraphQueries(Db db)
 
     private const int MaxExaminedSteps = 1000;
 
-    public async Task<InventoryPage> InventoryAsync(PageRequest request, CancellationToken cancellationToken)
+    public async Task<InventoryPage> InventoryAsync(PageRequest request, CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? kinds = null)
     {
         if (request.Limit is < 1 or > 100)
             throw new WorkspaceException("invalidLimit", "Inventory limit must be from 1 to 100.");
+        var filter = InventoryFilter(kinds);
+        var recordKinds = (filter.Count == 0 ? InventoryKinds.All : filter).SelectMany(RecordKinds).ToArray();
         await using var connection = await db.OpenAsync(cancellationToken);
         await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
         var state = await ReadStateAsync(tx, cancellationToken);
         var snapshot = state.RequireSnapshot();
-        var after = DecodeCursor(request, snapshot);
+        var after = DecodeCursor(request, snapshot, filter);
         var entities = new List<PublishedEntity>();
         var types = new List<RelationshipType>();
         var relationships = new List<PublishedEdge>();
@@ -29,9 +32,9 @@ public sealed class GraphQueries(Db db)
         await using (var command = Command(tx, """
             SELECT record_key, kind, body::text FROM workspace_projection.published_records
              WHERE generation = $1 AND snapshot_id = $2 AND record_key > $3
-               AND kind IN ('concept', 'node', 'relationshipType', 'assertion', 'reviewedLink', 'denotation', 'c4Binding')
+               AND kind = ANY($5)
              ORDER BY record_key LIMIT $4
-            """, state.Generation, snapshot, after, request.Limit + 1))
+            """, state.Generation, snapshot, after, request.Limit + 1, recordKinds))
         await using (var rows = await command.ExecuteReaderAsync(cancellationToken))
         {
             while (await rows.ReadAsync(cancellationToken))
@@ -59,7 +62,7 @@ public sealed class GraphQueries(Db db)
         }
 
         var cursor = more ? Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(
-            new InventoryCursor(snapshot, request.Limit, last!), WorkspaceJson.Options)) : null;
+            new InventoryCursor(snapshot, request.Limit, last!, filter.Count == 0 ? null : filter), WorkspaceJson.Options)) : null;
         return new InventoryPage(snapshot, entities, types, await GapsAsync(tx, state, cancellationToken), cursor, relationships);
     }
 
@@ -418,7 +421,23 @@ public sealed class GraphQueries(Db db)
         return bodies;
     }
 
-    private static string DecodeCursor(PageRequest request, string snapshot)
+    // The stored record kinds behind each inventory kind a caller can filter by.
+    private static IEnumerable<string> RecordKinds(string kind) => kind switch
+    {
+        "relationship" => ["assertion", "reviewedLink", "denotation", "c4Binding"],
+        _ => [kind]
+    };
+
+    private static List<string> InventoryFilter(IReadOnlyCollection<string>? kinds)
+    {
+        if (kinds is null) return [];
+        if (kinds.FirstOrDefault(kind => !InventoryKinds.All.Contains(kind)) is { } unknown)
+            throw new WorkspaceException("invalidKind",
+                $"Unknown inventory kind '{unknown}'. Use {string.Join(", ", InventoryKinds.All)}.");
+        return [.. kinds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+    }
+
+    private static string DecodeCursor(PageRequest request, string snapshot, IReadOnlyList<string> filter)
     {
         if (request.Cursor is null) return "";
         if (request.Cursor.Length > 8192) throw new WorkspaceException("invalidCursor", "Invalid inventory cursor.");
@@ -435,9 +454,11 @@ public sealed class GraphQueries(Db db)
         if (cursor.Snapshot != snapshot || cursor.Limit != request.Limit)
             throw new WorkspaceException("staleCursor", "The snapshot or page size has changed. Start a new inventory query.");
         if (string.IsNullOrEmpty(cursor.LastKey)) throw new WorkspaceException("invalidCursor", "Invalid inventory cursor.");
+        if (!(cursor.Kinds ?? []).SequenceEqual(filter, StringComparer.Ordinal))
+            throw new WorkspaceException("invalidCursor", "This cursor belongs to a different kind filter. Repeat the kinds it was issued with.");
         return cursor.LastKey;
     }
 
-    private sealed record InventoryCursor(string Snapshot, int Limit, string LastKey);
+    private sealed record InventoryCursor(string Snapshot, int Limit, string LastKey, IReadOnlyList<string>? Kinds = null);
 
 }

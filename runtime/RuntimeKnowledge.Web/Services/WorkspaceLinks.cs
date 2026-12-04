@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using RuntimeKnowledge.Contracts;
 
@@ -13,6 +14,13 @@ public static class WorkspaceLinks
         !string.IsNullOrWhiteSpace(key.SourceId) && !string.IsNullOrWhiteSpace(key.Identifier);
 
     public static bool IsGraphDirection(string? direction) => direction is "both" or "incoming" or "outgoing";
+
+    // The same ceiling as a traversal's maxDepth. Anything else, or no value, means no hop limit.
+    public const int MaxGraphHops = 8;
+
+    public static int? GraphHops(string? value) =>
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var hops) && hops is >= 1 and <= MaxGraphHops
+            ? hops : null;
 
     public static string GraphResume(PublishedKey focus, string direction, string action, Guid? contributionId)
     {
