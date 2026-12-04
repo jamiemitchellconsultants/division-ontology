@@ -1040,6 +1040,22 @@ test('nodes new to an arrangement are marked with a class and an "(new)" label u
   } finally { renderer.dispose(); cy.destroy(); }
 });
 
+test('dismissing the marks clears the "(new)" label of a node that was never sent again (#357)', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']], { newToArrangement: ['b', 'c'] }));
+    flush();
+    assert.equal(cy.getElementById('c').data('label'), 'c (new)');
+
+    renderer.render({ ...modelOf(1, 2, [], []), focus: 'a', newToArrangement: [] });
+    flush();
+    for (const id of ['b', 'c']) {
+      assert.equal(cy.getElementById(id).hasClass('new-to-arrangement'), false);
+      assert.equal(cy.getElementById(id).data('label'), id);
+    }
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
 test('the "(new)" mark ends the entity name on the first line, and applies to a node that arrives later', async () => {
   const { cy, renderer, flush } = await headlessRenderer();
   try {

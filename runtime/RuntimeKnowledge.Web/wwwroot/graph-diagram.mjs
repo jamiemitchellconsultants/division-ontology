@@ -351,8 +351,10 @@ export function createRenderer(cy, callbacks, options = {}) {
     for (const id of ids) takeCell(counts, cellKey(positions[id]));
   };
 
+  // A copy: Cytoscape keeps the data object it is given, and the "(new)" label written into it must not reach the model's
+  // own node, or clearing the mark would put the marked label back (#357).
   const addNode = node => {
-    const element = cy.add({ group: 'nodes', data: node, position: { ...positions[node.id] } });
+    const element = cy.add({ group: 'nodes', data: { ...node }, position: { ...positions[node.id] } });
     nodeClasses(element, node);
   };
 
