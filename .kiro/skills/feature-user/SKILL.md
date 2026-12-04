@@ -52,7 +52,12 @@ In lite mode, the build pull request carries the code. So run the deployed-envir
 
 ## Checkpoint
 
-Open the phase pull request, or in lite mode the build pull request, as persona-common describes. Post a handoff that summarises the acceptance results. Then stop and suggest a break. Once the pull request has merged and `node scripts/feature.mjs status --feature <n>` reports that all phases are done, close the parent issue with `gh issue close <n> --comment "All phases done."`.
+Open the phase pull request, or in lite mode the build pull request, as persona-common describes. Post a handoff that summarises the acceptance results. Then stop and suggest a break. Once the pull request has merged and `node scripts/feature.mjs status --feature <n>` reports that all phases are done, post a completion comment and close the parent issue. Replace `<n>` with its issue number.
+
+```sh
+gh api -X POST 'repos/{owner}/{repo}/issues/<n>/comments' -f 'body=All phases done.'
+gh api -X PATCH 'repos/{owner}/{repo}/issues/<n>' -f state=closed
+```
 
 ## Review feedback
 

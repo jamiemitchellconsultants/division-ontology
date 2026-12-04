@@ -113,6 +113,11 @@ This document records what was asked, what was decided, why, and what followed.
 | [103](#entry-fix-stop-a-cached-graph-module-blanking-the-diagram-on-click) | 2026-12-03 | fix: stop a cached graph module blanking the diagram on click | product | The module URL names its content: a build-time hash of `graph-diagram.mjs` goes into the import path. Both Caddy configurations also send `no-cache` for static files, as production does. |
 | [104](#entry-ci-push-narrative-refreshes-with-the-division-writer-app-token) | 2026-12-03 | ci: push narrative refreshes with the division-writer App token | product | Narrative refreshes now push with the division-writer App token, so the push starts the required checks itself. `GITHUB_TOKEN` is kept only as a fallback for repositories where the App isn't configured. |
 | [105](#entry-ci-fall-back-to-github-token-when-the-narrative-refresh-cannot-mint-its) | 2026-12-03 | ci: fall back to GITHUB_TOKEN when the narrative refresh cannot mint its App token | product | The narrative refresh treats a failed App-token mint the same way it treats an unconfigured App: it warns and pushes with `GITHUB_TOKEN`. Keeping proposals up to date matters more than having their checks start on their own. |
+| [106](#entry-docs-feature-rearrange-and-save-graph-layout-behaviours-307) | 2026-12-03 | docs(feature): rearrange and save graph layout behaviours (#307) | product | - An arrangement holds every entity drawn at save time, plus the viewport and direction. Entities are referenced by published identity, never copied, and never matched by label. |
+| [107](#entry-docs-feature-rearrange-and-save-graph-layout-architecture-308) | 2026-12-03 | docs(feature): rearrange and save graph layout architecture (#308) | product | - [ADR 0049](docs/adr/0049-keep-graph-arrangements-in-the-workspace-journal.md): arrangements are workspace journal events with rebuildable projections, so they come back after a rebuild (the user's choice). |
+| [108](#entry-docs-feature-amend-graph-layout-behaviours-for-architect-pushback-307) | 2026-12-03 | docs(feature): amend graph layout behaviours for architect pushback (#307) | product | - The notice appears only when the arrangement's own entities change: a saved entity is no longer available, or a relationship a saved entity has in the arrangement's direction is added or removed, including a link to a newly published… |
+| [109](#entry-docs-feature-amend-graph-layout-architecture-for-b30-and-q9-308) | 2026-12-03 | docs(feature): amend graph layout architecture for B30 and Q9 (#308) | product | - The relationship fingerprint covers every relationship a held entity has in the arrangement's direction, published or contributed, under the default unavailable-endpoint rule. |
+| [110](#entry-docs-feature-rearrange-and-save-graph-layout-implementation-plan-309) | 2026-12-03 | docs(feature): rearrange and save graph layout implementation plan (#309) | product | - **Seven increments.** 1 move and hold (B1, B2, B4–B6); 2 Maximise (B25–B27); 3 save and open (B8–B10, B12, B14, B23); 4 share and defaults (B16–B19); 5 find views (B11, B13, B28); 6 changes since saving (B24, B30); 7 the P2 behaviours… |
 
 ---
 
@@ -2872,3 +2877,164 @@ The narrative refresh treats a failed App-token mint the same way it treats an u
 ## Consequences
 
 Proposals keep being refreshed whatever state the App is in. While the App is missing, a refreshed proposal's checks again have to be started by hand, and each run shows a warning saying why. Restoring the App, or removing the stale `DIVISION_SYNC_APP_*` settings, is a separate decision.
+
+---
+
+<a id="entry-docs-feature-rearrange-and-save-graph-layout-behaviours-307"></a>
+
+## Entry 106 — 2026-12-03 — docs(feature): rearrange and save graph layout behaviours (#307)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The vision for #305 lets readers drag graph entities and save named arrangements, managers share arrangements and mark defaults, arrangements survive graph changes, and the graph fill the window. Its handoff left open several questions: what an arrangement holds, how it relates to direction, what opens when a reader has their own arrangement, how links to personal arrangements behave, and how dragged positions interact with #277's Follow, Back and restarts.
+
+## Decision
+
+- An arrangement holds every entity drawn at save time, plus the viewport and direction. Entities are referenced by published identity, never copied, and never matched by label.
+- Opening an entity picks the reader's own most recently saved arrangement for it, then a manager's default, then automatic placement. An always-visible view picker shows and switches between the views for the current focus.
+- Personal arrangements are unlisted but readable by link to any signed-in reader, who can copy them. Only `ManageKnowledgeGraph` users share arrangements, change shared ones and mark defaults.
+- Held (dragged or restored) positions are never moved by expansion, and they survive Follow, Back and every restart for the life of the open explorer.
+- Moving without dragging, by keyboard or by a select-then-place action, is P1 for WCAG 2.2 2.5.7.
+- Rejected: opening the manager's default ahead of the reader's own arrangement; keeping personal arrangements private to their owner; discarding unsaved positions on restart.
+
+## Consequences
+
+- Readers keep their own picture of an entity even after a manager marks a default; B29 (P2) marks new or changed shared views in the picker.
+- Two of the analyst's calls are deferred to the user phase's walkthroughs (U25, U26). Quick multi-select of related entities is parked as #332. Arrangement retention for departed readers is deferred to #53.
+- Marking entities that are new to a reopened arrangement (B22) stays P2.
+- Storage, and how saved entities are fetched without walking the graph, are for the architect.
+
+---
+
+AI-Fingerprint: sha256:4ce5048d6239
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-docs-feature-rearrange-and-save-graph-layout-architecture-308"></a>
+
+## Entry 107 — 2026-12-03 — docs(feature): rearrange and save graph layout architecture (#308)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The behaviours for #305 let readers drag entities, save personal arrangements, and let managers share them and mark defaults. Arrangements must survive rebuilds and graph changes, reopen quickly by entity, name or link, and keep moved positions across restarts. The explorer from #277 loads only by one-hop traversal, never moves a placed node, and releases everything on each new exploration. Nodes can't be dragged today.
+
+## Decision
+
+- [ADR 0049](docs/adr/0049-keep-graph-arrangements-in-the-workspace-journal.md): arrangements are workspace journal events with rebuildable projections, so they come back after a rebuild (the user's choice). A deleted arrangement leaves its earlier events in the journal. The "new or changed" view marks stay outside the journal.
+- [ADR 0050](docs/adr/0050-open-an-arrangement-as-a-paged-saved-subgraph.md): a new open route resolves saved entities on the server in pages, nearest the focus first, with the relationships between them. On entry by entity, it runs at the same time as the usual first traversal. "Graph has changed" is set only when saved entities have gone or a relationship fingerprint over them differs. The user chose to ignore new snapshots and unrelated contributions.
+- [ADR 0051](docs/adr/0051-keep-held-positions-in-a-layout-memory-for-the-open-explorer.md): a browser layout memory keeps held positions for the life of the explorer page, across explorations. It extends ADR 0046.
+- [ADR 0052](docs/adr/0052-let-readers-move-placed-nodes-and-place-around-them.md): placed nodes become movable through one hold call. ADR 0047's placement goes around them unchanged, and shift-drag box-selects. It extends ADR 0047.
+- Rejected: ordinary tables outside the journal, walking the graph to reach saved entities, storing saved relationships, flagging every new snapshot as a change, fcose and layout-utilities, and keeping positions in browser storage.
+
+## Consequences
+
+- Replay must support four new event types. Saving and the last open page each run a relationships-among-keys query over the saved set.
+- Entities without arrangements open as fast as before. Q1 times only the first open page, so the outer entities of a large arrangement fill in afterwards.
+- Unsaved positions still end when the explorer page closes, as B6 says, and B15's warning is P2.
+- No earlier ADR is retired. 0051 and 0052 extend 0046 and 0047.
+
+---
+
+AI-Fingerprint: sha256:26bbb78783ab
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-docs-feature-amend-graph-layout-behaviours-for-architect-pushback-307"></a>
+
+## Entry 108 — 2026-12-03 — docs(feature): amend graph layout behaviours for architect pushback (#307)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The architecture (ADR 0050) narrowed when "the graph has changed" appears, after the user chose at architect review to ignore new snapshots, which every catalog sync creates. That left B21, B8 and the vision's Outcome 4 measure out of line with what would be built. Separately, a viewport saved as "zoom and pan" can't be restored faithfully at another window size, or when maximised.
+
+## Decision
+
+- The notice appears only when the arrangement's own entities change: a saved entity is no longer available, or a relationship a saved entity has in the arrangement's direction is added or removed, including a link to a newly published neighbour (B30, U31). This is the user's choice. It keeps the vision's Outcome 4 measure as written, so the vision isn't reopened.
+- New snapshots that leave those entities alone, annotations, changes elsewhere, and label or description changes don't trigger it. The reader sees only the notice and the count of saved entities no longer available (U33).
+- A saved viewport is the graph point at the centre and the zoom, restored the same way at any window size (U32, Q9).
+- Rejected: counting only relationships between saved entities, which would have required amending the vision; and listing the affected entities in the notice.
+
+## Consequences
+
+- ADR 0050's relationship fingerprint must widen from relationships between saved entities to every relationship a saved entity has in the arrangement's direction. The architect revisits ADR 0049 (what a save records), ADR 0050 (the change flag), and the traceability rows for B8, B21→B30 and Q2→Q9.
+- Arrangements centred on a busy hub may show the notice often. That's accepted for now.
+- A renamed saved entity raises no notice.
+
+---
+
+AI-Fingerprint: sha256:b0f1a19a0604
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-docs-feature-amend-graph-layout-architecture-for-b30-and-q9-308"></a>
+
+## Entry 109 — 2026-12-03 — docs(feature): amend graph layout architecture for B30 and Q9 (#308)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+B30 shows the change notice when a saved entity is gone or a relationship a saved entity has in the arrangement's direction is added or removed, including links to newly published neighbours. ADR 0050 fingerprinted only relationships between saved entities. Q9 defines a saved viewport as the centre point and zoom, which ADR 0049 and the architecture didn't say. ADR 0050 also claimed it could leave missing entities out of a saved hash, which a single hash can't do.
+
+## Decision
+
+- The relationship fingerprint covers every relationship a held entity has in the arrangement's direction, published or contributed, under the default unavailable-endpoint rule. It's compared on the last open page only when every held entity is still available. Otherwise the change is reported without comparing.
+- A saved viewport is the graph point at the centre and the zoom, restored the same way at any window size, normal or maximised.
+- Rejected: keeping the fingerprint to relationships between held entities, because it misses new neighbours that Outcome 4 requires the notice to report.
+
+## Consequences
+
+- Saving and the last open page run one aggregate over every held entity's relationships. A hub can add thousands. The acceptance harness times both on the large fixture, and the developer may store a fingerprint per entity if either is slow.
+- Hub-centred arrangements may show the change notice often, which is accepted.
+- The plan can now be written against B30 and Q9.
+
+---
+
+AI-Fingerprint: sha256:c1750a32170b
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-docs-feature-rearrange-and-save-graph-layout-implementation-plan-309"></a>
+
+## Entry 110 — 2026-12-03 — docs(feature): rearrange and save graph layout implementation plan (#309)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The vision, behaviours (B1–B30, with B21 retired, and Q1–Q9, with Q2 retired) and architecture (ADRs 0049–0052) for #305 are merged. They need splitting into increments that each deliver behaviours end to end and leave the explorer deployable. `feature-analyze` left three questions for the plan: how B29 detects a newly marked default, where Q1's first page draws from, and what a snapshot change partway through opening does.
+
+## Decision
+
+- **Seven increments.** 1 move and hold (B1, B2, B4–B6); 2 Maximise (B25–B27); 3 save and open (B8–B10, B12, B14, B23); 4 share and defaults (B16–B19); 5 find views (B11, B13, B28); 6 changes since saving (B24, B30); 7 the P2 behaviours (B3, B7, B15, B20, B22, B29). Every behaviour id is in exactly one increment.
+- **Browser-only work ships first.** Moving entities is useful before anything can be saved.
+- **Defaults before the view picker.** Shared arrangements and defaults (increment 4) come first, because B13's open order needs defaults to exist before it can be tested.
+- **One migration with a stable schema.** `010_arrangements.sql` creates every table in increment 3, and the `arrangementSaved` event schema (centre and zoom, snapshot id, fingerprint) is fixed from increment 3, so later increments never change a deployed migration.
+- **The three open questions.** A snapshot change between open pages is a `staleCursor` that marks the exploration out of date and offers **Reload**. B29 compares a `changed_at` column, updated by saves and default changes, with each reader's `seen_at`. Page order stays as ADR 0050 says, so Q1 is measured as specified.
+- **Rejected:** a single save-and-open increment that included sharing (too large to review), and pulling B15 forward from P2.
+
+## Consequences
+
+- Until increment 7, opening another arrangement replaces unsaved positions without B15's warning. This is accepted.
+- Each increment ends with a handoff and a stop. Increments 1, 2 and 7 are browser-only. Increments 3–6 add routes and regenerate `runtime/openapi/workspace-api.json`.
+- New error codes: `arrangementNotFound` (404), `arrangementNameTaken` (409) and `arrangementNotAllowed` (403).
+
+---
+
+AI-Fingerprint: sha256:b221be6d1718
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)

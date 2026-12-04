@@ -50,7 +50,7 @@ Run `node scripts/feature.mjs status --feature <n>` to see which step is current
 
 ### Build step (dev-build)
 
-Build one increment per session. Pencils down at every increment boundary: when an increment is done, stop, even if the next one looks small.
+Build one increment per session. Stop at every increment boundary: when an increment is done, stop, even if the next one looks small.
 
 1. If you are executing the plan, work on `feature/<slug>/dev-build` (or `feature/<slug>/build` in lite mode). Run `node scripts/feature.mjs status --feature <n>` and read the latest handoff to find the next increment that is not done. Execute only that increment's tasks, task by task, test first, with each task ending in its own commit and push. Where superpowers is installed, use its subagent-driven-development or executing-plans skill.
 2. At the end of the increment, check that the tests pass and CI is green. Post a handoff naming the increment that is done, its behaviour ids and the next increment. Then stop and suggest a break; the next session starts at the next increment. If this was the last increment, go on to step 4.
