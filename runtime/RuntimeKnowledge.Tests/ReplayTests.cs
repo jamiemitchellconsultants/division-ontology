@@ -8,6 +8,8 @@ namespace RuntimeKnowledge.Tests;
 public sealed class ReplayTests
 {
     private static readonly CancellationToken None = CancellationToken.None;
+    private static readonly Actor Manager = new("https://issuer.test", "manager");
+    private static readonly Actor Manager2 = new("https://issuer.test", "manager2");
 
     [Fact]
     public async Task EmptyProjectionReplaysLastPublishedProvenanceAndRemovals()
@@ -180,7 +182,6 @@ public sealed class ReplayTests
     [InlineData("fingerprintNotHex")]
     [InlineData("zoomNotPositive")]
     [InlineData("payloadNotAnArrangement")]
-    [InlineData("defaultMarked")]
     [InlineData("ownerFlipped")]
     [InlineData("scopeFlipped")]
     public async Task A_journal_with_an_impossible_arrangement_event_fails_the_rebuild(string mutation)  // ADR 0049, R25
@@ -200,15 +201,9 @@ public sealed class ReplayTests
             "payloadNotAnArrangement" => "jsonb_build_object('arrangementId', 'not an id', 'version', 2)",
             // A later save may not move the arrangement to another owner or scope (R25).
             "ownerFlipped" => "jsonb_set(jsonb_set(payload, '{owner,subject}', '\"someone-else\"'), '{version}', '2')",
-            "scopeFlipped" => "jsonb_set(jsonb_set(payload, '{scope}', '\"shared\"'), '{version}', '2')",
-            _ => "jsonb_build_object('focusKey', 'x', 'arrangementId', $2::uuid)"
+            _ => "jsonb_set(jsonb_set(payload, '{scope}', '\"shared\"'), '{version}', '2')"
         };
-        var type = mutation switch
-        {
-            "unknownDelete" => ArrangementStore.Deleted,
-            "defaultMarked" => ArrangementStore.DefaultMarked,
-            _ => ArrangementStore.Saved
-        };
+        var type = mutation == "unknownDelete" ? ArrangementStore.Deleted : ArrangementStore.Saved;
         var aggregate = mutation == "unknownDelete" ? Guid.NewGuid() : two.Id;
         await Execute(s, $"""
             INSERT INTO workspace_journal.events
@@ -218,6 +213,100 @@ public sealed class ReplayTests
                    occurred_at, snapshot_id, $2, 2, {payload}
               FROM workspace_journal.events WHERE aggregate_id = $3 AND aggregate_revision = 1
             """, type, aggregate, two.Id);
+
+        var replay = new ReplayStore(s.Db, s.Bundles);
+        var live = await replay.DescribeCurrentAsync(None);
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() => replay.RebuildAsync(live.ThroughPosition, None));
+        Assert.Equal("invalidJournal", error.Code);
+        Assert.Equal(live, await replay.DescribeCurrentAsync(None));
+    }
+
+    [Fact]
+    [Trait("Category", "Database")]
+    public async Task A_rebuild_reproduces_shared_arrangements_and_their_defaults()  // B16–B18, ADR 0049, Q7
+    {
+        await using var s = await Scenario.OpenAsync();
+        await s.ActivateTraversalAsync("arrangement");
+        var store = new ArrangementStore(s.Db);
+        var a = await store.CreateAsync(Manager, true, Draft(s, "A", "shared"), None);
+        var b = await store.CreateAsync(Manager2, true, Draft(s, "B", "shared"), None);
+        var c = await store.CreateAsync(Manager, true, Draft(s, "C", "shared") with { Focus = Spoke(0) }, None);
+        var d = await store.CreateAsync(Manager, true, Draft(s, "D", "shared") with { Focus = Spoke(1) }, None);
+        var e = await store.CreateAsync(Manager, true, Draft(s, "E", "shared") with { Focus = Spoke(2) }, None);
+        await store.CreateAsync(s.Actor, false, Draft(s, "A"), None);
+        await store.MarkDefaultAsync(Manager, true, a.Id, 1, None);
+        await store.MarkDefaultAsync(Manager2, true, b.Id, 1, None);       // replaces A
+        await store.MarkDefaultAsync(Manager, true, c.Id, 1, None);
+        await store.MarkDefaultAsync(Manager, true, d.Id, 1, None);
+        await store.MarkDefaultAsync(Manager, true, e.Id, 1, None);
+        await store.SaveAsync(Manager2, true, b.Id, new ArrangementChanges(1, Spoke(3), "both",
+            new ArrangementViewport(0, 0, 1), Positions(s, 20)), None);  // clears the hub's default
+        await store.RenameAsync(Manager, true, c.Id, 1, "C renamed", None);  // keeps it
+        await store.MarkDefaultAsync(Manager, true, a.Id, 1, None);
+        await store.ClearDefaultAsync(Manager, true, Spoke(0), None);
+        await store.MarkDefaultAsync(Manager, true, c.Id, 2, None);
+        await store.DeleteAsync(Manager2, true, d.Id, 1, None);
+        await store.CreateAsync(Manager2, true, Draft(s, "e", "shared", replace: true) with { Focus = Spoke(2) }, None);
+
+        var replay = new ReplayStore(s.Db, s.Bundles);
+        var live = await replay.DescribeCurrentAsync(None);
+        var rebuilt = await replay.RebuildAsync(live.ThroughPosition, None);
+        Assert.Equal(live.StateDigest, rebuilt.StateDigest);
+        var liveDefaults = await DefaultRows(s, live.Generation);
+        Assert.Equal(new[] { $"{a.Id:D} {s.Hub.StorageKey}", $"{c.Id:D} {Spoke(0).StorageKey}" }, liveDefaults);
+        Assert.Equal(liveDefaults, await DefaultRows(s, rebuilt.Generation));
+        Assert.Equal(await ArrangementRows(s, live.Generation), await ArrangementRows(s, rebuilt.Generation));
+    }
+
+    [Theory]
+    [Trait("Category", "Database")]
+    [InlineData("markPersonal")]
+    [InlineData("markUnknown")]
+    [InlineData("markStaleVersion")]
+    [InlineData("markAnotherFocus")]
+    [InlineData("markWhileAnotherIsDefault")]
+    [InlineData("markTheDefaultAgain")]
+    [InlineData("markWithAnAggregate")]
+    [InlineData("clearNotTheDefault")]
+    [InlineData("clearAtAnotherVersion")]
+    [InlineData("refocusTheDefaultWithoutClearing")]
+    public async Task A_journal_with_an_impossible_default_event_fails_the_rebuild(string mutation)  // B18, R29
+    {
+        await using var s = await Scenario.OpenAsync();
+        await s.ActivateTraversalAsync("arrangement");
+        var store = new ArrangementStore(s.Db);
+        var personal = await store.CreateAsync(s.Actor, false, Draft(s, "Personal") with { Focus = Spoke(1) }, None);
+        var shared = await store.CreateAsync(Manager, true, Draft(s, "Shared", "shared"), None);
+        var second = await store.CreateAsync(Manager, true, Draft(s, "Second", "shared"), None);
+        var spare = await store.CreateAsync(Manager, true, Draft(s, "Spare", "shared") with { Focus = Spoke(0) }, None);
+        await store.MarkDefaultAsync(Manager, true, shared.Id, 1, None);
+
+        // Each mutation appends one event, copying the journal row of the shared default's creation. The live store
+        // writes a default event with no aggregate, naming the arrangement, its version and its focus in the payload.
+        var (type, target, version, focusOf, aggregate) = mutation switch
+        {
+            "markPersonal" => (ArrangementStore.DefaultMarked, personal.Id, 1, personal.Id, "NULL, NULL"),
+            "markUnknown" => (ArrangementStore.DefaultMarked, Guid.NewGuid(), 1, spare.Id, "NULL, NULL"),
+            "markStaleVersion" => (ArrangementStore.DefaultMarked, spare.Id, 2, spare.Id, "NULL, NULL"),
+            "markAnotherFocus" => (ArrangementStore.DefaultMarked, spare.Id, 1, personal.Id, "NULL, NULL"),
+            "markWhileAnotherIsDefault" => (ArrangementStore.DefaultMarked, second.Id, 1, second.Id, "NULL, NULL"),
+            "markTheDefaultAgain" => (ArrangementStore.DefaultMarked, shared.Id, 1, shared.Id, "NULL, NULL"),
+            "markWithAnAggregate" => (ArrangementStore.DefaultMarked, spare.Id, 1, spare.Id, "$2, 2"),
+            "clearNotTheDefault" => (ArrangementStore.DefaultCleared, spare.Id, 1, spare.Id, "NULL, NULL"),
+            "clearAtAnotherVersion" => (ArrangementStore.DefaultCleared, shared.Id, 2, shared.Id, "NULL, NULL"),
+            _ => (ArrangementStore.Saved, shared.Id, 2, spare.Id, "$2, 2")
+        };
+        var payload = type == ArrangementStore.Saved
+            ? "jsonb_set(jsonb_set(payload, '{focus}', (SELECT payload->'focus' FROM workspace_journal.events WHERE aggregate_id = $4 AND aggregate_revision = 1)), '{version}', '2')"
+            : "jsonb_build_object('arrangementId', $2::uuid, 'version', $3::int, 'focus', (SELECT payload->'focus' FROM workspace_journal.events WHERE aggregate_id = $4 AND aggregate_revision = 1))";
+        await Execute(s, $"""
+            INSERT INTO workspace_journal.events
+                (position, event_id, event_type, schema_version, actor_issuer, actor_subject, occurred_at, snapshot_id,
+                 aggregate_id, aggregate_revision, payload)
+            SELECT workspace_journal.next_position(), gen_random_uuid(), $1, 1, actor_issuer, actor_subject,
+                   occurred_at, snapshot_id, {aggregate}, {payload}
+              FROM workspace_journal.events WHERE aggregate_id = $5 AND aggregate_revision = 1
+            """, type, target, version, focusOf, shared.Id);
 
         var replay = new ReplayStore(s.Db, s.Bundles);
         var live = await replay.DescribeCurrentAsync(None);
@@ -264,13 +353,24 @@ public sealed class ReplayTests
     private static ArrangementDraft Draft(Scenario scenario, string name, string scope = "personal", bool replace = false) =>
         new(name, scope, scenario.Hub, "outgoing", new ArrangementViewport(10, 20, 1.25), Positions(scenario, 450), replace);
 
-    private static async Task<List<string>> ArrangementRows(Scenario scenario, Guid generation)
-    {
-        await using var connection = await scenario.Db.OpenAsync(None);
-        await using var command = new NpgsqlCommand("""
+    private static PublishedKey Spoke(int index) => Scenario.TraversalKey($"s{index}");
+
+    private static Task<List<string>> DefaultRows(Scenario scenario, Guid generation) =>
+        Rows(scenario, """
+            SELECT concat_ws(' ', arrangement_id, focus_key) FROM workspace_projection.arrangement_defaults
+             WHERE generation = $1 ORDER BY focus_key
+            """, generation);
+
+    private static Task<List<string>> ArrangementRows(Scenario scenario, Guid generation) =>
+        Rows(scenario, """
             SELECT (to_jsonb(a) - 'generation')::text FROM workspace_projection.arrangements a
              WHERE generation = $1 ORDER BY arrangement_id
-            """, connection);
+            """, generation);
+
+    private static async Task<List<string>> Rows(Scenario scenario, string sql, Guid generation)
+    {
+        await using var connection = await scenario.Db.OpenAsync(None);
+        await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue(generation);
         await using var rows = await command.ExecuteReaderAsync(None);
         var result = new List<string>();

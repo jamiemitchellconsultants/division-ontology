@@ -48,7 +48,13 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         ValidContent(draft.Focus, draft.Direction, draft.Viewport, draft.Positions);
         if (draft.Scope == "shared" && !canManage)
             throw NotAllowed("Only a knowledge graph manager can save a shared arrangement.");
-        var prepared = await PrepareAsync(null, draft.Positions, draft.Direction, token);
+        // R32: a clashing name is refused before the lock and the fingerprint; the check under the lock stands.
+        var prepared = await PrepareAsync(async (tx, state) =>
+        {
+            if (!draft.ReplaceExisting &&
+                await SameNameAsync(tx, state, draft.Scope, actor, name, forUpdate: false, token) is not null)
+                throw CreateNameTaken();
+        }, draft.Positions, draft.Direction, token);
 
         await using var connection = await db.OpenAsync(token);
         await using var tx = await connection.BeginTransactionAsync(token);
@@ -57,10 +63,9 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         var snapshot = state.RequireSnapshot();
         var now = Now();
 
-        if (await SameNameAsync(tx, state, draft.Scope, actor, name, token) is { } existing)
+        if (await SameNameAsync(tx, state, draft.Scope, actor, name, forUpdate: true, token) is { } existing)
         {
-            if (!draft.ReplaceExisting)
-                throw new WorkspaceException("arrangementNameTaken", "An arrangement with that name already exists. Choose another name or replace it.");
+            if (!draft.ReplaceExisting) throw CreateNameTaken();
             // Same scope and namespace, so the caller may change it: their own personal one, or a shared one they manage.
             var deleted = new ArrangementDeletedEvent(existing.Id, existing.Version + 1);
             await AppendAsync(tx, Deleted, snapshot, existing.Id, deleted.Version, actor, now, deleted, token);
@@ -97,6 +102,10 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
 
         var version = current.Version + 1;
         var now = Now();
+        // B18: an arrangement is the default only for its own focus, so a save that moves it clears that default first.
+        if (changes.Focus != current.Focus && await ReadDefaultAsync(tx, state, current.Focus, token) is { } old &&
+            old.Id == id)
+            await AppendClearedAsync(tx, state, snapshot, actor, now, new ArrangementDefaultEvent(id, current.Version, current.Focus), token);
         var fingerprint = await FingerprintUnderLockAsync(tx, prepared, state, head, changes.Positions, changes.Direction, token);
         var payload = new ArrangementEvent(id, version, current.Name, current.Scope, current.Owner, changes.Focus,
             changes.Direction, changes.Viewport, changes.Positions, fingerprint);
@@ -123,7 +132,8 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         var state = await ReadWritableAsync(tx, token);
         var snapshot = state.RequireSnapshot();
         var current = await ReadChangeableAsync(tx, state, actor, canManage, id, expectedVersion, forUpdate: true, token);
-        if (await SameNameAsync(tx, state, current.Scope, current.Owner, newName, token) is { } existing && existing.Id != id)
+        if (await SameNameAsync(tx, state, current.Scope, current.Owner, newName, forUpdate: true, token) is { } existing &&
+            existing.Id != id)
             throw new WorkspaceException("arrangementNameTaken", "An arrangement with that name already exists. Choose another name.");
 
         var version = current.Version + 1;
@@ -156,6 +166,54 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         var now = Now();
         await AppendAsync(tx, Deleted, snapshot, id, payload.Version, actor, now, payload, token);
         await ApplyDeletedAsync(tx, state, id, payload.Version, now, token);
+        if (BeforeCommit is { } hook) await hook();
+        await tx.CommitAsync(token);
+    }
+
+    /// <summary>Marks a shared arrangement as the default for its focus entity (B18), clearing any other default for it
+    /// first. Neither event is a revision of the arrangement, so its version is unchanged (R29); marking the default
+    /// again changes nothing (R30).</summary>
+    public async Task MarkDefaultAsync(Actor actor, bool canManage, Guid id, int expectedVersion, CancellationToken token)
+    {
+        RequireActor(actor);
+        RequireManage(canManage);
+        await PrepareAsync((tx, state) => ReadMarkableAsync(tx, state, id, expectedVersion, forUpdate: false, token),
+            null, null, token);
+
+        await using var connection = await db.OpenAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(token);
+        await LockAsync(tx, token);
+        var state = await ReadWritableAsync(tx, token);
+        var snapshot = state.RequireSnapshot();
+        var current = await ReadMarkableAsync(tx, state, id, expectedVersion, forUpdate: true, token);
+
+        var existing = await ReadDefaultAsync(tx, state, current.Focus, token);
+        if (existing?.Id == id) return;
+        var now = Now();
+        if (existing is { } old)
+            await AppendClearedAsync(tx, state, snapshot, actor, now, new ArrangementDefaultEvent(old.Id, old.Version, current.Focus), token);
+        var marked = new ArrangementDefaultEvent(id, current.Version, current.Focus);
+        await AppendAsync(tx, DefaultMarked, snapshot, null, null, actor, now, marked, token);
+        await ApplyDefaultMarkedAsync(tx, state, marked, now, token);
+        if (BeforeCommit is { } hook) await hook();
+        await tx.CommitAsync(token);
+    }
+
+    /// <summary>Leaves an entity with no default arrangement (B18). Clearing a focus that has none changes nothing (R30).</summary>
+    public async Task ClearDefaultAsync(Actor actor, bool canManage, PublishedKey focus, CancellationToken token)
+    {
+        RequireActor(actor);
+        RequireManage(canManage);
+        if (!ValidKey(focus)) throw Invalid("Choose the entity whose default arrangement to clear.");
+        await PrepareAsync(null, null, null, token);
+
+        await using var connection = await db.OpenAsync(token);
+        await using var tx = await connection.BeginTransactionAsync(token);
+        await LockAsync(tx, token);
+        var state = await ReadWritableAsync(tx, token);
+        var snapshot = state.RequireSnapshot();
+        if (await ReadDefaultAsync(tx, state, focus, token) is not { } current) return;
+        await AppendClearedAsync(tx, state, snapshot, actor, Now(), new ArrangementDefaultEvent(current.Id, current.Version, focus), token);
         if (BeforeCommit is { } hook) await hook();
         await tx.CommitAsync(token);
     }
@@ -284,26 +342,37 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
 
     /// <summary>Projects a recorded arrangement event during replay, from its journal row and payload alone. Anything the
     /// live store could not have written, including a broken projection rule, is an invalid journal.</summary>
-    internal static async Task ApplyRecordedAsync(NpgsqlTransaction tx, ProjectionState state, string type, Guid id,
-        int version, Actor actor, DateTimeOffset at, string snapshotId, string payload, CancellationToken token)
+    /// <remarks>A save or deletion is a revision of its arrangement, so its record carries the aggregate. A default event
+    /// carries none (R29) and names the arrangement in its payload.</remarks>
+    internal static async Task ApplyRecordedAsync(NpgsqlTransaction tx, ProjectionState state, string type, Guid? aggregate,
+        int? revision, Actor actor, DateTimeOffset at, string snapshotId, string payload, CancellationToken token)
     {
         try
         {
             switch (type)
             {
+                case Saved or Deleted when aggregate is null || revision is null:
+                    throw InvalidJournal("Arrangement event lacks its aggregate.");
                 case Saved:
                     var saved = ReadPayload<ArrangementEvent>(payload);
-                    RequireIdentity(saved.ArrangementId, saved.Version, id, version);
+                    RequireIdentity(saved.ArrangementId, saved.Version, aggregate.Value, revision.Value);
                     RequireRecordable(saved);
-                    await ApplySavedAsync(tx, state, id, version, actor, at, snapshotId, saved, token);
+                    await ApplySavedAsync(tx, state, aggregate.Value, revision.Value, actor, at, snapshotId, saved, token);
                     return;
                 case Deleted:
                     var deleted = ReadPayload<ArrangementDeletedEvent>(payload);
-                    RequireIdentity(deleted.ArrangementId, deleted.Version, id, version);
-                    await ApplyDeletedAsync(tx, state, id, version, at, token);
+                    RequireIdentity(deleted.ArrangementId, deleted.Version, aggregate.Value, revision.Value);
+                    await ApplyDeletedAsync(tx, state, aggregate.Value, revision.Value, at, token);
                     return;
+                case DefaultMarked or DefaultCleared when aggregate is not null || revision is not null:
+                    throw InvalidJournal("Arrangement default event carries an aggregate.");
                 case DefaultMarked or DefaultCleared:
-                    throw InvalidJournal($"Arrangement event {type} is not supported yet.");
+                    var change = ReadPayload<ArrangementDefaultEvent>(payload);
+                    if (!ValidKey(change.Focus)) throw InvalidJournal("Arrangement default event lacks its focus.");
+                    await (type == DefaultMarked
+                        ? ApplyDefaultMarkedAsync(tx, state, change, at, token)
+                        : ApplyDefaultClearedAsync(tx, state, change, at, token));
+                    return;
                 default:
                     throw InvalidJournal($"Unknown arrangement event {type}.");
             }
@@ -351,6 +420,11 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
                 actor.Issuer, actor.Subject, at) != 1)
             // R25: a later save keeps the arrangement's scope and owner; only the first save sets them.
             throw InvalidJournal("Arrangement save does not follow a live arrangement's previous version with the same scope and owner.");
+        if (await ScalarAsync(tx, """
+                SELECT EXISTS (SELECT FROM workspace_projection.arrangement_defaults
+                                WHERE generation = $1 AND arrangement_id = $2 AND focus_key <> $3)
+                """, token, state.Generation, id, focus.StorageKey) is true)
+            throw InvalidJournal("Arrangement save moves a default arrangement to another focus without clearing the default.");
     }
 
     // A deleted arrangement keeps its row, marked deleted, and loses any default it was for (R12).
@@ -366,6 +440,62 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         await ExecuteAsync(tx, """
             DELETE FROM workspace_projection.arrangement_defaults WHERE generation = $1 AND arrangement_id = $2
             """, token, state.Generation, id);
+    }
+
+    // R29: a default is marked only on a live shared arrangement, at its current version and focus, for a focus that has
+    // no default. Marking touches changed_at and leaves the version alone.
+    private static async Task ApplyDefaultMarkedAsync(NpgsqlTransaction tx, ProjectionState state,
+        ArrangementDefaultEvent change, DateTimeOffset at, CancellationToken token)
+    {
+        if (await TouchAsync(tx, state, change, at, "scope = 'shared'", token) != 1)
+            throw InvalidJournal("Arrangement default marks no live shared arrangement at that version and focus.");
+        if (await ExecuteAsync(tx, """
+                INSERT INTO workspace_projection.arrangement_defaults (generation, focus_key, arrangement_id)
+                VALUES ($1, $2, $3)
+                ON CONFLICT DO NOTHING
+                """, token, state.Generation, change.Focus.StorageKey, change.ArrangementId) != 1)
+            throw InvalidJournal("Arrangement default marks a focus that already has a default.");
+    }
+
+    // R29: only the focus's current default is cleared, at its arrangement's current version.
+    private static async Task ApplyDefaultClearedAsync(NpgsqlTransaction tx, ProjectionState state,
+        ArrangementDefaultEvent change, DateTimeOffset at, CancellationToken token)
+    {
+        if (await ExecuteAsync(tx, """
+                DELETE FROM workspace_projection.arrangement_defaults
+                 WHERE generation = $1 AND focus_key = $2 AND arrangement_id = $3
+                """, token, state.Generation, change.Focus.StorageKey, change.ArrangementId) != 1 ||
+            await TouchAsync(tx, state, change, at, "true", token) != 1)
+            throw InvalidJournal("Arrangement default clears an arrangement that is not its focus's default at that version.");
+    }
+
+    private static Task<int> TouchAsync(NpgsqlTransaction tx, ProjectionState state, ArrangementDefaultEvent change,
+        DateTimeOffset at, string condition, CancellationToken token) =>
+        ExecuteAsync(tx, $"""
+            UPDATE workspace_projection.arrangements SET changed_at = $5
+             WHERE generation = $1 AND arrangement_id = $2 AND version = $3 AND focus_key = $4 AND NOT deleted
+               AND {condition}
+            """, token, state.Generation, change.ArrangementId, change.Version, change.Focus.StorageKey, at);
+
+    private static async Task AppendClearedAsync(NpgsqlTransaction tx, ProjectionState state, string snapshot, Actor actor,
+        DateTimeOffset at, ArrangementDefaultEvent change, CancellationToken token)
+    {
+        await AppendAsync(tx, DefaultCleared, snapshot, null, null, actor, at, change, token);
+        await ApplyDefaultClearedAsync(tx, state, change, at, token);
+    }
+
+    /// <summary>The focus's default arrangement and its version, if it has one.</summary>
+    private static async Task<(Guid Id, int Version)?> ReadDefaultAsync(NpgsqlTransaction tx, ProjectionState state,
+        PublishedKey focus, CancellationToken token)
+    {
+        await using var command = Command(tx, """
+            SELECT d.arrangement_id, a.version
+              FROM workspace_projection.arrangement_defaults d
+              JOIN workspace_projection.arrangements a ON a.generation = d.generation AND a.arrangement_id = d.arrangement_id
+             WHERE d.generation = $1 AND d.focus_key = $2
+            """, state.Generation, focus.StorageKey);
+        await using var row = await command.ExecuteReaderAsync(CommandBehavior.SingleRow, token);
+        return await row.ReadAsync(token) ? (row.GetGuid(0), row.GetInt32(1)) : null;
     }
 
     private static void RequireIdentity(Guid payloadId, int payloadVersion, Guid id, int version)
@@ -416,6 +546,20 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         return current;
     }
 
+    /// <summary>Reads a live arrangement to mark as a default, refusing a missing one, a stale version and a personal
+    /// one, in that order. The caller has already checked that the actor manages the graph.</summary>
+    private static async Task<StoredArrangement> ReadMarkableAsync(NpgsqlTransaction tx, ProjectionState state, Guid id,
+        int expectedVersion, bool forUpdate, CancellationToken token)
+    {
+        var current = await ReadAsync(tx, state, id, forUpdate, token) ??
+            throw new WorkspaceException("arrangementNotFound", "The arrangement was not found.");
+        if (current.Version != expectedVersion)
+            throw new WorkspaceException("versionConflict", "The arrangement was saved since you opened it. Reload it before marking it.");
+        if (current.Scope != "shared")
+            throw Invalid("Only a shared arrangement can be the default for an entity.");
+        return current;
+    }
+
     private sealed record StoredArrangement(int Version, string Name, string Scope, Actor Owner, PublishedKey Focus,
         string Direction, ArrangementViewport Viewport, IReadOnlyList<HeldPosition> Positions, string SnapshotId,
         Actor CreatedBy, Actor SavedBy, DateTimeOffset SavedAt, string Fingerprint);
@@ -442,13 +586,12 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
 
     // The same predicate as the partial unique indexes: one owner's personal names, or all shared names, ignoring case.
     private static async Task<(Guid Id, int Version)?> SameNameAsync(NpgsqlTransaction tx, ProjectionState state, string scope,
-        Actor owner, string name, CancellationToken token)
+        Actor owner, string name, bool forUpdate, CancellationToken token)
     {
-        await using var command = Command(tx, """
+        await using var command = Command(tx, $"""
             SELECT arrangement_id, version FROM workspace_projection.arrangements
              WHERE generation = $1 AND scope = $2 AND NOT deleted AND lower(name) = lower($3)
-               AND ($2 = 'shared' OR (owner_issuer = $4 AND owner_subject = $5))
-             FOR UPDATE
+               AND ($2 = 'shared' OR (owner_issuer = $4 AND owner_subject = $5)){(forUpdate ? " FOR UPDATE" : "")}
             """, state.Generation, scope, name, owner.Issuer, owner.Subject);
         await using var row = await command.ExecuteReaderAsync(token);
         return await row.ReadAsync(token) ? (row.GetGuid(0), row.GetInt32(1)) : null;
@@ -534,6 +677,14 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
 
     private static WorkspaceException NotAllowed(string message) => new("arrangementNotAllowed", message);
 
+    private static void RequireManage(bool canManage)
+    {
+        if (!canManage) throw NotAllowed("Only a knowledge graph manager can mark or clear a default arrangement.");
+    }
+
+    private static WorkspaceException CreateNameTaken() =>
+        new("arrangementNameTaken", "An arrangement with that name already exists. Choose another name or replace it.");
+
     private static WorkspaceException InvalidJournal(string message) => new("invalidJournal", message);
 }
 
@@ -544,6 +695,10 @@ internal sealed record ArrangementEvent(Guid ArrangementId, int Version, string?
 
 /// <summary>The payload of <c>arrangementDeleted</c>: only the id and the version the deletion takes it to.</summary>
 internal sealed record ArrangementDeletedEvent(Guid ArrangementId, int Version);
+
+/// <summary>The payload of <c>arrangementDefaultMarked</c> and <c>arrangementDefaultCleared</c>: the arrangement, its
+/// current version, which neither event changes, and the focus entity it is or was the default for (R29).</summary>
+internal sealed record ArrangementDefaultEvent(Guid ArrangementId, int Version, PublishedKey Focus);
 
 /// <summary>An open cursor, carried as base64url JSON <c>{ v: 1, id, version, page, snapshot }</c>: the arrangement and
 /// the version it was opened at, the index of the page it asks for, and the active snapshot it was issued under.</summary>

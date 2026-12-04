@@ -12,6 +12,14 @@ public sealed class ArrangementStoreTests
 {
     private static readonly CancellationToken None = CancellationToken.None;
     private static readonly Actor Other = new("https://issuer.test", "other");
+    private static readonly Actor Manager = new("https://issuer.test", "manager");
+    private static readonly Actor Manager2 = new("https://issuer.test", "manager2");
+
+    private sealed class SettableClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
 
     private static async Task<(Scenario Scenario, ArrangementStore Store)> OpenAsync()
     {
@@ -28,6 +36,11 @@ public sealed class ArrangementStoreTests
     private static ArrangementDraft Draft(Scenario scenario, string name = "Ordering view", string scope = "personal",
         bool replace = false, string direction = "outgoing", double zoom = 1.25) =>
         new(name, scope, scenario.Hub, direction, new ArrangementViewport(10, 20, zoom), Positions(scenario, 450), replace);
+
+    private static ArrangementChanges Changes(Scenario scenario, int expectedVersion, PublishedKey focus) =>
+        new(expectedVersion, focus, "both", new ArrangementViewport(0, 0, 1), Positions(scenario, 20));
+
+    private static PublishedKey Spoke(int index) => Scenario.TraversalKey($"s{index}");
 
     [Fact]
     public async Task Create_appends_one_event_and_returns_every_position()           // B8
@@ -388,26 +401,232 @@ public sealed class ArrangementStoreTests
     }
 
     [Fact]
-    public async Task Deleting_or_replacing_an_arrangement_removes_its_default_in_the_same_transaction()  // R12
+    public async Task A_manager_shares_an_arrangement_under_a_name_unique_among_shared_ones()  // B16, B19
     {
         var (scenario, store) = await OpenAsync();
         await using var _ = scenario;
-        var deleted = await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Deleted"), None);
-        var replaced = await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Replaced"), None);
-        await MarkDefaultByHand(scenario, "focus-a", deleted.Id);
-        await MarkDefaultByHand(scenario, "focus-b", replaced.Id);
-        Assert.True((await store.GetAsync(scenario.Actor, false, deleted.Id, None))!.IsDefault);
+        var shared = await store.CreateAsync(Manager, true, Draft(scenario, "Team view", "shared"), None);
+        var record = (await store.GetAsync(scenario.Actor, false, shared.Id, None))!;
+        Assert.Equal("shared", record.Scope);
+        Assert.Equal(Manager, record.CreatedBy);
+        Assert.False(record.CanChange);
+        Assert.True((await store.GetAsync(Manager2, true, shared.Id, None))!.CanChange);
+
+        var taken = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.CreateAsync(Manager2, true, Draft(scenario, "team VIEW", "shared"), None));
+        Assert.Equal("arrangementNameTaken", taken.Code);
+        var refused = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            store.CreateAsync(scenario.Actor, false, Draft(scenario, "Reader view", "shared"), None));
+        Assert.Equal("arrangementNotAllowed", refused.Code);
+        // Personal names are another namespace.
+        var personal = await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Team view"), None);
+        Assert.Equal("personal", (await store.GetAsync(scenario.Actor, false, personal.Id, None))!.Scope);
+        Assert.Equal(2L, await EventCount(scenario, ArrangementStore.Saved));
+    }
+
+    [Fact]
+    public async Task Any_manager_saves_renames_and_deletes_a_shared_arrangement_but_not_a_readers_personal_one()  // B17, B19
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var shared = await store.CreateAsync(Manager, true, Draft(scenario, "Team view", "shared"), None);
+        var changes = Changes(scenario, 1, scenario.Hub);
+        var reader = await Assert.ThrowsAsync<WorkspaceException>(() => store.SaveAsync(scenario.Actor, false, shared.Id, changes, None));
+        Assert.Equal("arrangementNotAllowed", reader.Code);
+
+        await store.SaveAsync(Manager2, true, shared.Id, changes, None);
+        Assert.Equal(Manager2, (await store.GetAsync(Manager, true, shared.Id, None))!.LastSavedBy);
+        await store.RenameAsync(Manager2, true, shared.Id, 2, "Release view", None);
+        var renamed = (await store.GetAsync(Manager, true, shared.Id, None))!;
+        Assert.Equal(("Release view", Manager2, Manager), (renamed.Name, renamed.LastSavedBy, renamed.Owner));
+        await store.DeleteAsync(Manager2, true, shared.Id, 3, None);
+        Assert.Null(await store.GetAsync(Manager, true, shared.Id, None));
+        Assert.Equal(Manager2.Subject, await ScalarAsync<string>(scenario,
+            "SELECT actor_subject FROM workspace_journal.events WHERE event_type = $1", ArrangementStore.Deleted));
+
+        var personal = await store.CreateAsync(scenario.Actor, false, Draft(scenario), None);
+        foreach (var attempt in new Func<Task>[]
+                 {
+                     () => store.SaveAsync(Manager, true, personal.Id, changes, None),
+                     () => store.RenameAsync(Manager, true, personal.Id, 1, "Mine now", None),
+                     () => store.DeleteAsync(Manager, true, personal.Id, 1, None)
+                 })
+            Assert.Equal("arrangementNotAllowed", (await Assert.ThrowsAsync<WorkspaceException>(attempt)).Code);
+        Assert.Equal(1, (await store.GetAsync(scenario.Actor, false, personal.Id, None))!.Version);
+    }
+
+    [Fact]
+    public async Task Marking_another_default_replaces_the_old_one_which_stays_shared()  // B18, R29, R30
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var a = await store.CreateAsync(Manager, true, Draft(scenario, "A", "shared"), None);
+        var b = await store.CreateAsync(Manager2, true, Draft(scenario, "B", "shared"), None);
+        await store.MarkDefaultAsync(Manager, true, a.Id, 1, None);
+        Assert.True((await store.GetAsync(scenario.Actor, false, a.Id, None))!.IsDefault);
+
+        await store.MarkDefaultAsync(Manager2, true, b.Id, 1, None);
+        var first = (await store.GetAsync(scenario.Actor, false, a.Id, None))!;
+        var second = (await store.GetAsync(scenario.Actor, false, b.Id, None))!;
+        Assert.True(second.IsDefault);
+        Assert.False(first.IsDefault);
+        Assert.Equal("shared", first.Scope);
+        Assert.Equal((1, 1), (first.Version, second.Version));
+        Assert.Equal(1L, await DefaultCount(scenario));
+        // The old default is cleared first. Neither event is an arrangement's revision, so neither takes its version.
+        Assert.Equal("arrangementDefaultMarked arrangementDefaultCleared arrangementDefaultMarked", await DefaultEvents(scenario));
+        Assert.Equal(0L, await ScalarAsync<long>(scenario,
+            "SELECT count(*) FROM workspace_journal.events WHERE event_type LIKE 'arrangementDefault%' AND aggregate_id IS NOT NULL"));
+        Assert.Equal($"{{\"focus\": {Json(scenario.Hub)}, \"version\": 1, \"arrangementId\": \"{a.Id:D}\"}}",
+            await ScalarAsync<string>(scenario, "SELECT payload::text FROM workspace_journal.events WHERE event_type = $1",
+                ArrangementStore.DefaultCleared));
+
+        // Marking the default again changes nothing.
+        await store.MarkDefaultAsync(Manager, true, b.Id, 1, None);
+        Assert.Equal("arrangementDefaultMarked arrangementDefaultCleared arrangementDefaultMarked", await DefaultEvents(scenario));
+    }
+
+    [Fact]
+    public async Task Only_a_manager_marks_or_clears_and_only_a_live_shared_arrangement_at_its_version()  // B18, B19
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var shared = await store.CreateAsync(Manager, true, Draft(scenario, "Team view", "shared"), None);
+        var personal = await store.CreateAsync(Manager, true, Draft(scenario, "Mine"), None);
+        store.BeforeLock = () => throw new InvalidOperationException("The lock was reached.");
+        foreach (var (attempt, code) in new (Func<Task>, string)[]
+                 {
+                     (() => store.MarkDefaultAsync(scenario.Actor, false, shared.Id, 1, None), "arrangementNotAllowed"),
+                     (() => store.MarkDefaultAsync(Manager, true, Guid.NewGuid(), 1, None), "arrangementNotFound"),
+                     (() => store.MarkDefaultAsync(Manager, true, shared.Id, 2, None), "versionConflict"),
+                     (() => store.MarkDefaultAsync(Manager, true, personal.Id, 1, None), "invalidArrangement"),
+                     (() => store.ClearDefaultAsync(scenario.Actor, false, scenario.Hub, None), "arrangementNotAllowed"),
+                     (() => store.ClearDefaultAsync(Manager, true, new PublishedKey(" ", "node", "x"), None), "invalidArrangement")
+                 })
+            Assert.Equal(code, (await Assert.ThrowsAsync<WorkspaceException>(attempt)).Code);
+        Assert.Equal(0L, await DefaultCount(scenario));
+
+        // Clearing a focus that has no default changes nothing.
+        store.BeforeLock = null;
+        await store.ClearDefaultAsync(Manager, true, scenario.Hub, None);
+        Assert.Equal("", await DefaultEvents(scenario));
+    }
+
+    [Fact]
+    public async Task Clearing_the_default_leaves_its_focus_without_one()  // B18
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var shared = await store.CreateAsync(Manager, true, Draft(scenario, "Team view", "shared"), None);
+        await store.MarkDefaultAsync(Manager, true, shared.Id, 1, None);
+        await store.ClearDefaultAsync(Manager2, true, scenario.Hub, None);
+        var record = (await store.GetAsync(Manager, true, shared.Id, None))!;
+        Assert.False(record.IsDefault);
+        Assert.Equal(("shared", 1), (record.Scope, record.Version));
+        Assert.Equal(0L, await DefaultCount(scenario));
+        Assert.Equal("arrangementDefaultMarked arrangementDefaultCleared", await DefaultEvents(scenario));
+    }
+
+    [Fact]
+    public async Task A_save_that_moves_a_default_to_another_focus_clears_the_old_default_in_the_same_transaction()  // B18
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var shared = await store.CreateAsync(Manager, true, Draft(scenario, "Team view", "shared"), None);
+        await store.MarkDefaultAsync(Manager, true, shared.Id, 1, None);
+        // A save that keeps the focus, and a rename, keep the default.
+        await store.SaveAsync(Manager, true, shared.Id, Changes(scenario, 1, scenario.Hub), None);
+        await store.RenameAsync(Manager, true, shared.Id, 2, "Release view", None);
+        Assert.True((await store.GetAsync(Manager, true, shared.Id, None))!.IsDefault);
 
         store.BeforeCommit = () => throw new InvalidOperationException("interrupted");
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            store.CreateAsync(scenario.Actor, false, Draft(scenario, "Replaced", replace: true), None));
+            store.SaveAsync(Manager, true, shared.Id, Changes(scenario, 3, Spoke(0)), None));
+        Assert.True((await store.GetAsync(Manager, true, shared.Id, None))!.IsDefault);
+        store.BeforeCommit = null;
+
+        var head = await ScalarAsync<long>(scenario, "SELECT max(position) FROM workspace_journal.events");
+        var saved = await store.SaveAsync(Manager2, true, shared.Id, Changes(scenario, 3, Spoke(0)), None);
+        Assert.Equal(4, saved.Version);
+        Assert.False((await store.GetAsync(Manager, true, shared.Id, None))!.IsDefault);
+        Assert.Equal(0L, await DefaultCount(scenario));
+        Assert.Equal(1L, await EventCount(scenario, ArrangementStore.DefaultCleared));
+        Assert.Equal(1L, await ScalarAsync<long>(scenario, """
+            SELECT count(*) FROM workspace_journal.events WHERE event_type = $1 AND position > $2 AND position <= $3
+            """, ArrangementStore.DefaultCleared, head, saved.Position));
+    }
+
+    [Fact]
+    public async Task Deleting_or_replacing_a_default_clears_it_in_the_same_transaction()  // B17, R12
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var deleted = await store.CreateAsync(Manager, true, Draft(scenario, "Deleted", "shared"), None);
+        var replaced = await store.CreateAsync(Manager, true, Draft(scenario, "Replaced", "shared") with { Focus = Spoke(0) }, None);
+        await store.MarkDefaultAsync(Manager, true, deleted.Id, 1, None);
+        await store.MarkDefaultAsync(Manager, true, replaced.Id, 1, None);
+        Assert.Equal(2L, await DefaultCount(scenario));
+
+        store.BeforeCommit = () => throw new InvalidOperationException("interrupted");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.CreateAsync(Manager, true, Draft(scenario, "Replaced", "shared", replace: true) with { Focus = Spoke(0) }, None));
         Assert.Equal(2L, await DefaultCount(scenario));
         store.BeforeCommit = null;
 
-        await store.DeleteAsync(scenario.Actor, false, deleted.Id, 1, None);
+        await store.DeleteAsync(Manager2, true, deleted.Id, 1, None);
         Assert.Equal(1L, await DefaultCount(scenario));
-        await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Replaced", replace: true), None);
+        var replacement = await store.CreateAsync(Manager2, true,
+            Draft(scenario, "Replaced", "shared", replace: true) with { Focus = Spoke(0) }, None);
         Assert.Equal(0L, await DefaultCount(scenario));
+        Assert.False((await store.GetAsync(Manager, true, replacement.Id, None))!.IsDefault);
+        Assert.Equal(0L, await EventCount(scenario, ArrangementStore.DefaultCleared));
+    }
+
+    [Fact]
+    public async Task Marking_or_clearing_sets_changed_at_but_not_the_version()  // B18, R29
+    {
+        await using var scenario = await Scenario.OpenAsync();
+        await scenario.ActivateTraversalAsync("arrangement");
+        var start = DateTimeOffset.Parse("2026-12-01T00:00:00Z");
+        var clock = new SettableClock { Now = start };
+        var store = new ArrangementStore(scenario.Db, clock);
+        var a = await store.CreateAsync(Manager, true, Draft(scenario, "A", "shared"), None);
+        var b = await store.CreateAsync(Manager, true, Draft(scenario, "B", "shared"), None);
+
+        clock.Now = start.AddHours(1);
+        await store.MarkDefaultAsync(Manager, true, a.Id, 1, None);
+        Assert.Equal((start.AddHours(1), start), (await ChangedAt(scenario, a.Id), await ChangedAt(scenario, b.Id)));
+        clock.Now = start.AddHours(2);
+        await store.MarkDefaultAsync(Manager, true, b.Id, 1, None);
+        Assert.Equal((start.AddHours(2), start.AddHours(2)), (await ChangedAt(scenario, a.Id), await ChangedAt(scenario, b.Id)));
+        clock.Now = start.AddHours(3);
+        await store.ClearDefaultAsync(Manager, true, scenario.Hub, None);
+        Assert.Equal((start.AddHours(2), start.AddHours(3)), (await ChangedAt(scenario, a.Id), await ChangedAt(scenario, b.Id)));
+
+        foreach (var id in new[] { a.Id, b.Id })
+        {
+            var record = (await store.GetAsync(Manager, true, id, None))!;
+            Assert.Equal((1, start), (record.Version, record.SavedAt));
+        }
+    }
+
+    // R32: a clashing name is refused by the read before the lock, so it computes no fingerprint.
+    [Fact]
+    public async Task A_create_into_a_taken_name_is_refused_before_any_fingerprint_or_lock()
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Ordering view"), None);
+        await store.CreateAsync(Manager, true, Draft(scenario, "Team view", "shared"), None);
+        Assert.Equal(2, store.Fingerprints);
+        store.BeforeLock = () => throw new InvalidOperationException("The lock was reached.");
+        foreach (var attempt in new Func<Task>[]
+                 {
+                     () => store.CreateAsync(scenario.Actor, false, Draft(scenario, " ordering VIEW"), None),
+                     () => store.CreateAsync(Manager2, true, Draft(scenario, "TEAM view", "shared"), None)
+                 })
+            Assert.Equal("arrangementNameTaken", (await Assert.ThrowsAsync<WorkspaceException>(attempt)).Code);
+        Assert.Equal(2, store.Fingerprints);
     }
 
     // R21, R22: the fingerprint is read before the journal head lock, after the cheap refusals.
@@ -598,17 +817,21 @@ public sealed class ArrangementStoreTests
     private static Task<string> FingerprintColumn(Scenario scenario, Guid id) =>
         ScalarAsync<string>(scenario, "SELECT fingerprint FROM workspace_projection.arrangements WHERE arrangement_id = $1", id);
 
-    // Task 15 adds the default events; until then a default row is planted directly in the live generation.
-    private static Task<int> MarkDefaultByHand(Scenario scenario, string focusKey, Guid id) =>
-        ScalarAsync<int>(scenario, """
-            WITH added AS (
-                INSERT INTO workspace_projection.arrangement_defaults (generation, focus_key, arrangement_id)
-                SELECT generation, $1, $2 FROM workspace_projection.state WHERE singleton RETURNING 1)
-            SELECT count(*)::int FROM added
-            """, focusKey, id);
-
     private static Task<long> DefaultCount(Scenario scenario) =>
         ScalarAsync<long>(scenario, "SELECT count(*) FROM workspace_projection.arrangement_defaults");
+
+    private static Task<string> DefaultEvents(Scenario scenario) =>
+        ScalarAsync<string>(scenario, """
+            SELECT coalesce(string_agg(event_type, ' ' ORDER BY position), '')
+              FROM workspace_journal.events WHERE event_type LIKE 'arrangementDefault%'
+            """);
+
+    private static async Task<DateTimeOffset> ChangedAt(Scenario scenario, Guid id) =>
+        new(await ScalarAsync<DateTime>(scenario,
+            "SELECT changed_at FROM workspace_projection.arrangements WHERE arrangement_id = $1", id));
+
+    private static string Json(PublishedKey key) =>
+        $"{{\"kind\": \"{key.Kind}\", \"sourceId\": \"{key.SourceId}\", \"identifier\": \"{key.Identifier}\"}}";
 
     private static Task<long> EventCount(Scenario scenario, string type) =>
         ScalarAsync<long>(scenario, "SELECT count(*) FROM workspace_journal.events WHERE event_type = $1", type);

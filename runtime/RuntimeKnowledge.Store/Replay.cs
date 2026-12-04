@@ -149,11 +149,11 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
             if (entry.Type is ArrangementStore.Saved or ArrangementStore.Deleted or ArrangementStore.DefaultMarked or
                 ArrangementStore.DefaultCleared)
             {
-                if (entry.ContributionId is not { } arrangementId || entry.Revision is not { } version ||
-                    entry.SnapshotId is not { } snapshotId)
-                    throw InvalidJournal("Arrangement event lacks its aggregate or recorded snapshot.");
-                await ArrangementStore.ApplyRecordedAsync(tx, candidate, entry.Type, arrangementId, version, entry.Actor,
-                    entry.OccurredAt, snapshotId, entry.Payload, token);
+                // The store checks the aggregate: a save or deletion has one, and a default event has none (R29).
+                if (entry.SnapshotId is not { } snapshotId)
+                    throw InvalidJournal("Arrangement event lacks its recorded snapshot.");
+                await ArrangementStore.ApplyRecordedAsync(tx, candidate, entry.Type, entry.ContributionId, entry.Revision,
+                    entry.Actor, entry.OccurredAt, snapshotId, entry.Payload, token);
                 continue;
             }
             var change = ReadJson<ContributionChange>(entry.Payload);
