@@ -60,10 +60,10 @@ else
         }
     </div>
 
-    @if (frame is not null)
+    @if (ViewFocus is { } viewFocus)
     {
-        var viewsShown = arrangements.ViewsFocus == frame.Focus;
-        <ViewPicker @ref="viewPicker" Views="arrangements.Views" Focus="frame.Focus" Loading="@(!viewsShown)" More="@(viewsShown && arrangements.MoreViews)"
+        var viewsShown = arrangements.ViewsFocus == viewFocus;
+        <ViewPicker @ref="viewPicker" Views="arrangements.Views" Focus="viewFocus" Loading="@(!viewsShown)" More="@(viewsShown && arrangements.MoreViews)"
             Unknown="@(viewsShown && arrangements.ViewsUnknown)" OpenId="arrangements.Open?.Id" OpenName="@arrangements.Open?.Name"
             OnChoose="ChooseView" OnAutomatic="StartAutomatic" OnRetry="ListViewsAgain" />
         @* B9: an arrangement whose paging was cut short or went stale is not all drawn, so saving it now would drop the
@@ -77,6 +77,16 @@ else
         }
     }
     <p role="status" aria-live="polite" data-graph-arrangement-notice>@arrangementNotice</p>
+    @* B30, R53: whether the open arrangement's own entities changed since it was saved, said once its last page has
+       merged. A line of its own, so it and the notice above never replace each other. *@
+    <p role="status" aria-live="polite" data-graph-arrangement-change>@changeNotice</p>
+    @if (focusUnavailable is not null)
+    {
+        @* B24: the arrangement opened, but its focus is gone, so no graph is drawn. Its controls stay, so whoever may
+           change it can delete it, and search is offered as after an error. *@
+        <p role="alert" data-graph-focus-unavailable>This arrangement's focus is no longer available.</p>
+        <a href="./">Back to search</a>
+    }
 
     @if (lastSaved is { } saved)
     {
@@ -258,14 +268,25 @@ else
     // entity's views could not be loaded, so it opened on automatic placement.
     private string? arrangementNotice;
     private const string DeletedKept = "This arrangement was deleted. Your view is kept.";
+    // B30, R53: said after the last page of an arrangement whose own entities changed since it was saved, until the next
+    // open, Reload, follow, Back, direction change, automatic placement or save.
+    private string? changeNotice;
+    private const string EntitiesChanged = "This arrangement's entities have changed since it was saved.";
+    // B24: the focus and direction of an arrangement opened with its focus no longer available, which draws no graph.
+    // They stand in for the frame's in the picker, the controls and the address until a graph is drawn again.
+    private (PublishedKey Focus, string Direction)? focusUnavailable;
     private ViewPicker? viewPicker;
     // The address Save as or Delete put the view in, while it is still the address (ReplaceAddress).
     private string? replacedAddress;
 
+    // The focus whose views the picker offers and whose graph the address names: the frame's, or an unavailable focus's.
+    private PublishedKey? ViewFocus => frame?.Focus ?? focusUnavailable?.Focus;
+    private string? ViewDirection => frame?.View.Direction ?? focusUnavailable?.Direction;
+
     // The open arrangement's exploration whose later pages have not all merged: a stale page or a failed one cut it short.
     private bool ArrangementUnfinished => frame is not null && frame.View.Generation == arrangementGeneration && !arrangementPaged;
 
-    private string Heading => frame is null ? "Knowledge graph" : Name(frame.Focus);
+    private string Heading => ViewFocus is { } focus ? Name(focus) : "Knowledge graph";
     private string DiagramModulePath => GraphDiagramModule.Path(diagramAttempt);
     private string Name(PublishedKey key) => $"{frame?.View.Nodes.GetValueOrDefault(key)?.Label ?? key.Identifier} · {key.SourceId}";
 
@@ -400,6 +421,8 @@ else
     {
         if (disposed) return;
         arrangements.Opened(record);
+        // What was saved is what is on screen now, so it has not changed since.
+        changeNotice = null;
         memory.Hold(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
         // R19: the address names the arrangement that is open now, so a refresh or a copied address opens it, not the
         // graph or arrangement the reader started from. The route entry is the new address already, so arriving there
@@ -423,6 +446,7 @@ else
     {
         if (disposed) return;
         arrangements.Closed();
+        changeNotice = null;
         ReplaceWithGraphAddress();
         ListViewsAgain();
     }
@@ -430,10 +454,9 @@ else
     // Names the graph on screen, at its focus and direction, in the address in place of an arrangement that is gone.
     private void ReplaceWithGraphAddress()
     {
-        if (frame is not { } current || !WorkspaceLinks.CanGraph(current.Focus)) return;
-        var direction = current.View.Direction;
-        ReplaceAddress((WorkspaceLinks.Encode(current.Focus), null, direction, null, null),
-            $"{WorkspaceLinks.Graph(current.Focus)}?direction={direction}");
+        if (ViewFocus is not { } focus || ViewDirection is not { } direction || !WorkspaceLinks.CanGraph(focus)) return;
+        ReplaceAddress((WorkspaceLinks.Encode(focus), null, direction, null, null),
+            $"{WorkspaceLinks.Graph(focus)}?direction={direction}");
     }
 
     // Puts the view on screen in the address without opening it again: the route entry is the new address already. Until
@@ -481,6 +504,8 @@ else
         entry = route;
         routeEntry++;
         arrangementNotice = null;
+        changeNotice = null;
+        focusUnavailable = null;
         CancelRead();
         scheduler.Cancel();
         history.Clear();
@@ -528,6 +553,7 @@ else
         frame = before with { Focus = key, SelectedId = id, InspectorOpen = false, InspectedFromList = false,
             ResumeEditor = null, DetachedRelationshipId = null, FocusRequest = 0 };
         refreshed = false;
+        changeNotice = null;
         awaitingFlight = diagram is not null && !diagramFailed;
         scheduler.SetFocus(key);
         _ = scheduler.Expand(key);
@@ -627,6 +653,7 @@ else
         if (!(OpensArrangement(failed) && !arrangementPaged && current.View.Generation == arrangementGeneration))
             DismissError();
         refreshed = false;
+        changeNotice = null;
         frame = current with { Focus = previous.Focus, SelectedId = previous.SelectedId, InspectorOpen = previous.InspectorOpen,
             InspectedFromList = false, ResumeEditor = null, FocusRequest = 0 };
         scheduler.SetFocus(previous.Focus);
@@ -686,7 +713,7 @@ else
             // A later read owns the current view.
         }
         catch (WorkspaceApiException problem) when (id == requestId && read.Picked && openedRequest != id &&
-            problem.Status == System.Net.HttpStatusCode.NotFound && frame is not null)
+            problem.Status == System.Net.HttpStatusCode.NotFound && ViewFocus is not null)
         {
             // R49: the view chosen in the picker was deleted after the picker listed it. Nothing on screen was replaced
             // yet, so the frame, its explorer history, the held positions, the open arrangement and the address stay as
@@ -801,6 +828,13 @@ else
     {
         var page = first ?? await Api.OpenArrangement(arrangementId, null, token);
         if (id != requestId) return;
+        if (page.FocusUnavailable)
+        {
+            ShowUnavailableFocus(page, picked);
+            openedRequest = id;
+            if (picked) ReplaceAddress(("", arrangementId, null, null, null), $"graph/arrangement/{arrangementId:D}");
+            return;
+        }
         var view = ApplyArrangement(page, keepHeld, entry: first is not null, picked);
         openedRequest = id;
         if (picked) ReplaceAddress(("", arrangementId, null, null, null), $"graph/arrangement/{arrangementId:D}");
@@ -825,7 +859,41 @@ else
             }
         }
         arrangementPaged = true;
+        changeNotice = ChangeNotice(page.Change);
         _ = scheduler.Start(view, frame?.View == view ? frame.Focus : view.Entry);
+    }
+
+    // B30, R53: the last page says whether the arrangement's own entities changed since the save, and how many saved
+    // entities are no longer available.
+    private static string? ChangeNotice(ArrangementChange? change) => change switch
+    {
+        null or { Changed: false } => null,
+        { UnavailableCount: <= 0 } => EntitiesChanged,
+        { UnavailableCount: 1 } => $"{EntitiesChanged} 1 saved entity is no longer available.",
+        { UnavailableCount: var count } => $"{EntitiesChanged} {count} saved entities are no longer available."
+    };
+
+    // B24: the arrangement's focus is no longer available, so page one has nothing to draw. The arrangement is open, so
+    // its controls offer what needs no graph (Delete, for whoever may change it), and the picker lists the views of its
+    // focus. Whatever graph was on screen goes, with its explorer history, as when a link names an arrangement that is gone
+    // (B12). Held positions stay as they were: nothing of this arrangement was drawn.
+    private void ShowUnavailableFocus(ArrangementOpenPage page, bool picked)
+    {
+        var record = page.Arrangement ?? throw new WorkspaceApiException(System.Net.HttpStatusCode.BadGateway,
+            detail: "The arrangement's first page did not describe the arrangement.");
+        arrangements.Opened(record);
+        arrangementNotice = null;
+        changeNotice = null;
+        scheduler.Cancel();
+        frame = null;
+        history.Clear();
+        moveStatus = null;
+        diagramAvailable = false;
+        diagramFailed = false;
+        if (maximised) Restore();
+        focusUnavailable = (record.Focus, WorkspaceLinks.IsGraphDirection(record.Direction) ? record.Direction : "both");
+        if (picked) ListViewsAgain();
+        else ListViews(record.Focus);
     }
 
     private GraphExploration ApplyArrangement(ArrangementOpenPage page, bool keepHeld, bool entry, bool picked = false)
@@ -839,12 +907,14 @@ else
             memory.Replace(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
         arrangements.Opened(record);
         arrangementNotice = null;
+        changeNotice = null;
+        focusUnavailable = null;
         scheduler.Cancel();
         var direction = WorkspaceLinks.IsGraphDirection(record.Direction) ? record.Direction : "both";
         var view = new GraphExploration(record.Focus, direction, ++generation);
         view.MergeSaved(page);
-        // Page one leads with the focus only when the focus is still available. Until B24 says what to show instead
-        // (increment 6), the other saved entities are drawn and expansion grows from them rather than the focus.
+        // Page one leads with the focus only when the focus is still available. A page one without it that does not say
+        // its focus is unavailable (B24) still draws the other saved entities, and expansion grows from them.
         if (!view.Nodes.ContainsKey(record.Focus)) view.MarkFailed(record.Focus);
         diagramFailed = false;
         arrangementGeneration = view.Generation;
@@ -861,6 +931,8 @@ else
     {
         var focus = read.Query!.Focus;
         var selection = WorkspaceLinks.GraphNodeId(focus);
+        changeNotice = null;
+        focusUnavailable = null;
         if (read.Kind == ReadKind.Back)
         {
             history.Pop();

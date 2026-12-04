@@ -2257,6 +2257,239 @@ public sealed class GraphExplorerArrangementTests
         Assert.All(calls.Skip(1), call => Assert.Equal(HttpMethod.Get, call.Method));
     }
 
+    // ---- Task 22: the change notice and an unavailable focus (B24, B30, R53) ----
+
+    private const string EntitiesChanged = "This arrangement's entities have changed since it was saved.";
+    private const string FocusGone = "This arrangement's focus is no longer available.";
+
+    private static string ChangeNotice(IRenderedComponent<GraphExplorer> graph) =>
+        graph.Find("[data-graph-arrangement-change]").TextContent.Trim();
+
+    private static ArrangementOpenPage LastPage(ArrangementChange? change) => PageTwo() with { Change = change };
+
+    // Page one of an arrangement whose focus is gone: the record, nothing to draw, and no later page (B24).
+    private static ArrangementOpenPage FocusUnavailablePage(ArrangementRecord? record = null) =>
+        new("snapshot", record ?? Record, [], [], [], null, Change: new(true, 1), FocusUnavailable: true);
+
+    [Theory]
+    [InlineData(true, 2, EntitiesChanged + " 2 saved entities are no longer available.")]
+    [InlineData(true, 1, EntitiesChanged + " 1 saved entity is no longer available.")]
+    [InlineData(true, 0, EntitiesChanged)]
+    [InlineData(false, 0, "")]
+    public void TheLastPageSaysWhetherTheArrangementsEntitiesChanged(bool changed, int unavailable, string expected) // B30, R53
+    {
+        var lastPage = new ManualResetEventSlim();
+        var api = new ArrangementHandler(_ => Json(PageOne() with { Change = null }), _ =>
+        {
+            lastPage.Wait(TimeSpan.FromSeconds(10));
+            return Json(LastPage(new(changed, unavailable)));
+        }, Traverse);
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderArrangement(context);
+
+        // Page one is drawn, but only the last page says what changed.
+        graph.WaitForAssertion(() => Assert.NotEmpty(graph.FindAll("[data-graph-diagram]")));
+        Assert.Equal("", ChangeNotice(graph));
+        lastPage.Set();
+        WaitUntilOpened(graph);
+        graph.WaitForAssertion(() => Assert.Equal(expected, ChangeNotice(graph)));
+        var notice = graph.Find("[data-graph-arrangement-change]");
+        Assert.Equal("status", notice.GetAttribute("role"));
+        Assert.Equal("polite", notice.GetAttribute("aria-live"));
+        // Its own line: the arrangement notice beside it is untouched.
+        Assert.Equal("", graph.Find("[data-graph-arrangement-notice]").TextContent.Trim());
+        Assert.Empty(graph.FindAll("[data-graph-focus-unavailable]"));
+    }
+
+    [Fact]
+    public void AnEntitysBestViewAndAPickedViewEachSayWhetherTheyChanged()                     // B30, R53
+    {
+        var other = Record with { Id = SavedId, Name = "Other view" };
+        var api = new ArrangementHandler(_ => Json(PageOne(null, other) with { Change = new(true, 1) }),
+            _ => throw new InvalidOperationException("No later page"), TraverseHub)
+        {
+            OpenBest = Choose(Chosen(Record, next: null) with { Views = [Summary(Record), Summary(other)], Change = new(true, 3) }),
+            List = ListOf(Summary(Record), Summary(other))
+        };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderEntity(context);
+
+        graph.WaitForAssertion(() => Assert.Equal($"{EntitiesChanged} 3 saved entities are no longer available.", ChangeNotice(graph)));
+        graph.WaitForAssertion(() => Assert.Equal("Ordering view · 2 views", graph.Find("details[data-view-picker] > summary").TextContent.Trim()));
+        graph.Find("details[data-view-picker] > summary").Click();
+        PickerEntry(graph, "Other view").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(SavedId, OpenRecord(graph)?.Id));
+        graph.WaitForAssertion(() => Assert.Equal($"{EntitiesChanged} 1 saved entity is no longer available.", ChangeNotice(graph)));
+    }
+
+    [Fact]
+    public void ReloadOpensTheArrangementAgainAndSaysAfreshWhetherItChanged()                   // B30, R53
+    {
+        var opened = 0;
+        var api = new ArrangementHandler(
+            _ => Json(PageOne(null) with { Change = Interlocked.Increment(ref opened) == 1 ? new(true, 2) : new(false, 0) }),
+            _ => throw new InvalidOperationException("No later page"), StaleAtTheHub);
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal($"{EntitiesChanged} 2 saved entities are no longer available.", ChangeNotice(graph)));
+        graph.WaitForAssertion(() => Assert.Equal("These graph results have changed.", Status(graph)));
+
+        Button(graph, "Reload").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Opens.Count));
+        graph.WaitForAssertion(() => Assert.Equal("", ChangeNotice(graph)));
+    }
+
+    [Theory]
+    [InlineData("follow")]
+    [InlineData("direction")]
+    [InlineData("automatic")]
+    [InlineData("save")]
+    public async Task TheChangeNoticeStaysUntilTheReaderLeavesTheSavedView(string leave)          // B30, R53
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne(null) with { Change = new(true, 2) }),
+            _ => throw new InvalidOperationException("No later page"), Traverse) { List = ListOf(Summary(Record)) };
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        FakeDrawing(canvas, (Hub, 0, 0), (A, 10, 0));
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal($"{EntitiesChanged} 2 saved entities are no longer available.", ChangeNotice(graph)));
+        graph.WaitForAssertion(() => Assert.NotNull(OpenRecord(graph)));
+
+        switch (leave)
+        {
+            case "follow":
+                await Follow(graph, A);
+                break;
+            case "direction":
+                graph.Find("select[aria-label=Direction]").Change("incoming");
+                break;
+            case "automatic":
+                graph.Find("details[data-view-picker] > summary").Click();
+                PickerEntry(graph, "Automatic placement").Click();
+                break;
+            case "save":
+                Button(graph, "Save").Click();
+                break;
+        }
+
+        graph.WaitForAssertion(() => Assert.Equal("", ChangeNotice(graph)));
+    }
+
+    [Fact]
+    public void AnArrangementWhoseFocusIsGoneSaysSoDrawsNothingAndOffersDelete()                // B24
+    {
+        var api = new ArrangementHandler(_ => Json(FocusUnavailablePage()), _ => throw new InvalidOperationException("No later page"))
+            { List = ListOf(Summary(Record)) };
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderArrangement(context);
+
+        graph.WaitForAssertion(() => Assert.Equal(FocusGone, graph.Find("[data-graph-focus-unavailable]").TextContent.Trim()));
+        Assert.Equal("alert", graph.Find("[data-graph-focus-unavailable]").GetAttribute("role"));
+        Assert.Empty(graph.FindAll("[data-graph-diagram]"));
+        Assert.Empty(canvas.Invocations["render"]);
+        Assert.Empty(api.Requests);
+        Assert.Single(api.Opens);
+        // The focus message covers it: no change notice as well.
+        Assert.Equal("", ChangeNotice(graph));
+        Assert.NotNull(graph.Find("a[href='./']"));
+        Assert.Empty(graph.FindAll("button[data-graph-retry]"));
+        // The arrangement is open, so whoever may change it can delete it; there is no graph to save.
+        Assert.Equal(ArrangementId, OpenRecord(graph)?.Id);
+        var offered = Offered(graph);
+        Assert.Contains("Delete", offered);
+        Assert.DoesNotContain("Save", offered);
+        Assert.DoesNotContain("Save as", offered);
+        Assert.DoesNotContain("Reload", offered);
+        Assert.False(graph.Find("button[data-arrangement-delete]").HasAttribute("disabled"));
+        // The picker still lists the views of its focus.
+        graph.WaitForAssertion(() => Assert.Equal("Ordering view · 1 view", graph.Find("details[data-view-picker] > summary").TextContent.Trim()));
+        Assert.Equal(new[] { Hub }, ListedFocuses(api));
+
+        Button(graph, "Delete").Click();
+        graph.WaitForElement("button[data-arrangement-confirm-delete]").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("Deleted “Ordering view”.", ArrangementStatus(graph)));
+        Assert.Equal($"/api/arrangements/{ArrangementId:D}/delete", Assert.Single(api.Deletes).Path);
+        Assert.Null(OpenRecord(graph));
+        Assert.Empty(canvas.Invocations["render"]);
+    }
+
+    [Fact]
+    public void AnArrangementWhoseFocusIsGoneOnlyOffersDeleteToWhoeverMayChangeIt()            // B24
+    {
+        var api = new ArrangementHandler(_ => Json(FocusUnavailablePage(SharedRecord with { CanChange = false })),
+            _ => throw new InvalidOperationException("No later page"));
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderArrangement(context);
+
+        graph.WaitForAssertion(() => Assert.Equal(FocusGone, graph.Find("[data-graph-focus-unavailable]").TextContent.Trim()));
+        Assert.DoesNotContain("Delete", Offered(graph));
+        Assert.DoesNotContain("Save as", Offered(graph));
+    }
+
+    [Fact]
+    public void AViewGoneWhenPickedBesideAnUnavailableFocusKeepsThatArrangementOpen()          // B24, R49
+    {
+        var gone = Summary(Record with { Id = SavedId, Name = "Gone view" });
+        var opened = 0;
+        var api = new ArrangementHandler(
+            _ => Interlocked.Increment(ref opened) == 1 ? Json(FocusUnavailablePage()) : Problem(HttpStatusCode.NotFound, "arrangementNotFound"),
+            _ => throw new InvalidOperationException("No later page")) { List = ListOf(Summary(Record), gone) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal("Ordering view · 2 views", graph.Find("details[data-view-picker] > summary").TextContent.Trim()));
+        graph.Find("details[data-view-picker] > summary").Click();
+
+        PickerEntry(graph, "Gone view").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("That view no longer exists.", graph.Find("[data-graph-arrangement-notice]").TextContent.Trim()));
+        Assert.Equal(ArrangementId, OpenRecord(graph)?.Id);
+        Assert.Equal(FocusGone, graph.Find("[data-graph-focus-unavailable]").TextContent.Trim());
+        Assert.DoesNotContain("This arrangement no longer exists.", graph.Markup);
+        Assert.Contains("Delete", Offered(graph));
+        Assert.Empty(Navigation(context).History);
+    }
+
+    [Fact]
+    public async Task ReloadingAnArrangementWhoseFocusHasGoneClearsTheGraphAndKeepsTheHeldPositions() // B24
+    {
+        var opened = 0;
+        var api = new ArrangementHandler(
+            _ => Json(Interlocked.Increment(ref opened) == 1 ? PageOne(null) with { Change = new(true, 2) } : FocusUnavailablePage()),
+            _ => throw new InvalidOperationException("No later page"), StaleAtTheHub);
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal("These graph results have changed.", Status(graph)));
+        await Move(graph, A, 99, 98);
+        var renders = canvas.Invocations["render"].Count;
+
+        Button(graph, "Reload").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(FocusGone, graph.Find("[data-graph-focus-unavailable]").TextContent.Trim()));
+        Assert.Empty(graph.FindAll("[data-graph-diagram]"));
+        Assert.Equal(renders, canvas.Invocations["render"].Count);
+        Assert.Equal("", ChangeNotice(graph));
+        Assert.Contains("Delete", Offered(graph));
+        Assert.DoesNotContain("Back", Offered(graph));
+        var memory = (LayoutMemory)typeof(GraphExplorer).GetField("memory",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(graph.Instance)!;
+        Assert.Equal(new HeldPoint(99, 98), memory.Held[A]);
+        Assert.Equal(new HeldPoint(0, 0), memory.Held[Hub]);
+    }
+
     private static string[] Offered(IRenderedComponent<GraphExplorer> graph) =>
         graph.FindAll("button").Select(button => button.TextContent.Trim()).ToArray();
 

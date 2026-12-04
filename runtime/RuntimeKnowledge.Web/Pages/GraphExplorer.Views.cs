@@ -37,7 +37,7 @@ public partial class GraphExplorer
 
     private void ListViewsAgain()
     {
-        if (frame is { } current) ListViewsOf(current.Focus);
+        if (ViewFocus is { } focus) ListViewsOf(focus);
     }
 
     private void ListViewsOf(PublishedKey focus)
@@ -47,7 +47,7 @@ public partial class GraphExplorer
 
         async Task Listed()
         {
-            if (!await arrangements.RefreshViews(Api, focus, key => !disposed && routeEntry == entered && frame?.Focus == key))
+            if (!await arrangements.RefreshViews(Api, focus, key => !disposed && routeEntry == entered && ViewFocus == key))
                 return;
             // The views of the focus on screen are known now, so a notice that they couldn't be loaded is out of date.
             if (!arrangements.ViewsUnknown && arrangementNotice == ViewsUnavailable) arrangementNotice = null;
@@ -62,7 +62,7 @@ public partial class GraphExplorer
     // (ArrangementControls).
     private Task ChooseView(Guid id)
     {
-        if (disposed || frame is null) return Task.CompletedTask;
+        if (disposed || ViewFocus is null) return Task.CompletedTask;
         NewViewEntry();
         return Read(new(null, ReadKind.Arrangement, id, Picked: true));
     }
@@ -72,12 +72,13 @@ public partial class GraphExplorer
     // best view again.
     private Task StartAutomatic()
     {
-        if (disposed || frame is not { } current) return Task.CompletedTask;
+        if (disposed || ViewFocus is not { } focus || ViewDirection is not { } direction) return Task.CompletedTask;
         NewViewEntry();
         arrangements.Closed();
+        changeNotice = null;
         memory.Replace([]);
         ReplaceWithGraphAddress();
-        return Read(new(new GraphQuery(current.Focus, current.View.Direction), ReadKind.First));
+        return Read(new(new GraphQuery(focus, direction), ReadKind.First));
     }
 
     // Leaving one view for another moves the route entry on, which drops a views list still running for the focus. That
