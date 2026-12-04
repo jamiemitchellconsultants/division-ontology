@@ -36,7 +36,8 @@ All GitHub work goes through `node scripts/feature.mjs`. It exits 0 when all is 
 
 1. Run `node scripts/feature.mjs status` to list the open features. Ask which one if there is more than one.
 2. Run `node scripts/feature.mjs status --feature <n>`.
-3. Read the latest handoff comment on the parent issue with `gh issue view <n> --comments`. Summarise it in three lines: what was decided, what was passed on, and what the next role should challenge.
+3. Read the parent issue's comments with `gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments'`.
+   Find the latest handoff and summarise in three lines what was decided, what was passed on, and what the next role should challenge.
 4. Name the next skill. If the gate is closed, show the reasons and say what would meet each one.
 5. If the next skill is feature-dev or a later one, mention that feature-analyze can check the artefacts so far against each other. It only reports, so it is optional.
 

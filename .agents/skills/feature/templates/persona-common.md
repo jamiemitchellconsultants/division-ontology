@@ -48,12 +48,25 @@ When something outside this phase's job comes up, park it with the feature-park 
 **Full mode.**
 1. Work on a branch named `feature/<slug>/<phase>`.
 2. Run `node scripts/feature.mjs check-frontmatter --feature <n>` and fix what it reports by regenerating. Then commit the artefact, following the repo's AGENTS.md (its ontology checks run before every commit).
-3. Push, then open the pull request with `gh pr create --body-file <file>`. The body:
+3. Push, then open the pull request with the GitHub REST API. Use the pushed branch for `head`
+   and the repository's default branch for `base` so GitHub honors the closing reference.
+   Put the pull request body in a scratch file.
+
+   ```sh
+   gh api -X POST 'repos/{owner}/{repo}/pulls' \
+     -f "title=$pr_title" -f "head=$head_branch" -f "base=$base_branch" -F "body=@$pr_body_file"
+   ```
+
+   The body follows these rules.
    - starts with `Closes #<sub-issue>`;
    - carries the three Narrative sections, and the pull request gets the narrative-required label, whenever the phase made a decision (the vision, behaviours, architecture and plan phases always do);
    - ends with the AI-Fingerprint footer, computed as AGENTS.md describes, and recomputed after every push.
 
-**Lite mode.** Lite pull requests close nothing: the parent issue's checklist carries the status.
+   When the narrative-required label applies, use the new pull request's `number` in
+   `gh api -X POST 'repos/{owner}/{repo}/issues/<pr>/labels' -f 'labels[]=narrative-required'`.
+
+**Lite mode.** Use the same REST command, Narrative rules and fingerprint for lite pull requests.
+Omit the closing reference because the parent issue's checklist carries the status.
 - The product owner, analyst and architect write their sections of `docs/features/<slug>/feature.md` on one branch, `feature/<slug>/design`. The architect opens the design pull request.
 - The developer's plan step opens the plan pull request from `feature/<slug>/plan`. The plan criteria are ticked only after that pull request has been reviewed and merged.
 - The developer's build step and the user share `feature/<slug>/build`. The user opens the build pull request.
@@ -71,10 +84,17 @@ After the handoff, stop. Tell the user plainly that this is a checkpoint: the ph
 ## Review feedback
 
 Reviewers write their comments as steering, not as changes to files. To apply them:
-1. Read the pull request's review comments: `gh pr view <pr> --comments` for the review summaries and conversation, and `gh api repos/{owner}/{repo}/pulls/<pr>/comments` for the inline comments on lines.
+1. Read the review summaries, conversation and inline comments with these paginated REST calls. Replace `<pr>` with the pull request number.
+
+   ```sh
+   gh api --paginate 'repos/{owner}/{repo}/pulls/<pr>/reviews'
+   gh api --paginate 'repos/{owner}/{repo}/issues/<pr>/comments'
+   gh api --paginate 'repos/{owner}/{repo}/pulls/<pr>/comments'
+   ```
 2. Regenerate the affected parts of the artefact from them.
 3. Commit and push to the same branch, and recompute the fingerprint.
-4. Reply on the pull request saying what changed.
+4. Reply on the pull request saying what changed. To post a conversation comment, use
+   `gh api -X POST 'repos/{owner}/{repo}/issues/<pr>/comments' -F "body=@$reply_file"` with the reply in a scratch file.
 
 Nobody changes an artefact directly: every change comes from re-running a skill.
 

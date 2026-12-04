@@ -4,7 +4,7 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
 :_meta a owl:Ontology ;
-    owl:versionInfo "0.5.1" .
+    owl:versionInfo "0.6.0" .
 
 # Scope and source evidence for the following traversal paging concepts:
 # docs/features/traversal-cursor-pagination/01-vision.md, outcomes 1, 4 and 6;
@@ -103,3 +103,12 @@
 :AssessmentGap a owl:Class ;
     rdfs:label "AssessmentGap" ;
     rdfs:comment "A recorded limit on what a search, impact path trace or impact assessment could establish, with a code and a reason, such as an unlisted relationship, an unlinked term, a missing mapping, unavailable evidence text or a snapshot coverage gap. A gap never states that something is unaffected." .
+
+# Scope and source evidence for the following graph arrangement concept:
+# docs/features/rearrange-and-save-graph-layout/01-vision.md, outcomes 2–4;
+# docs/features/rearrange-and-save-graph-layout/02-behaviours.md, Terms and B8–B24.
+# This definition adds no equivalence links and changes no existing term meaning.
+
+:GraphArrangement a owl:Class ;
+    rdfs:label "GraphArrangement" ;
+    rdfs:comment "A named, saved picture of the knowledge graph around a focus entity: its traversal direction, viewport, and the position of every entity drawn when it was saved, referenced by published identity rather than copied. It is personal to the reader who saved it, or shared by a workspace manager; one shared arrangement may be marked as the default for its focus entity. Reopening it restores saved positions, places newer entities around them and leaves out entities no longer available." .
