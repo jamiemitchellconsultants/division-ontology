@@ -116,7 +116,7 @@ public sealed class GraphInspectorTests
             Assert.Contains("The selected node.", panel.TextContent);
             Assert.Contains(panel.QuerySelectorAll("button"), button => button.TextContent.Trim() == "Follow");
             Assert.Single(api.Traversals);
-            Assert.Single(context.JSInterop.Invocations["Blazor._internal.domWrapper.focus"]);
+            Assert.Single(GraphTestContext.Invocations(context, "Blazor._internal.domWrapper.focus"));
         });
         graph.Find("button[data-graph-load-more]").Click();
         graph.WaitForAssertion(() => Assert.Equal(2, api.Traversals.Count));
@@ -162,6 +162,10 @@ public sealed class GraphInspectorTests
             {
                 case "/api/session":
                     return Json(new WorkspaceSession(true, false));
+                case "/api/arrangements/open":
+                    return Json(ReadHandler.NoViews);
+                case "/api/arrangements":
+                    return Json(new ArrangementPage([], null));
                 case "/api/traverse":
                     var query = (await request.Content!.ReadFromJsonAsync<TraversalRequest>(WorkspaceJson.Options, token))!;
                     Traversals.Enqueue(query);

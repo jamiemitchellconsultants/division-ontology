@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.OpenApi;
@@ -65,15 +66,26 @@ internal static class WorkspaceOpenApi
         AgentDecorations(operation, context);
 
         var codes = context.Description.ActionDescriptor.EndpointMetadata.OfType<WorkspaceErrorCodes>().SelectMany(c => c.Codes);
+        // Only contribution and assessment conflicts return the current record; an arrangement's 409 does not.
+        var carriesCurrent = !context.Description.ActionDescriptor.EndpointMetadata.OfType<ITagsMetadata>()
+            .Any(tags => tags.Tags.Contains("Arrangements"));
         foreach (var group in codes.Distinct().GroupBy(ProblemResponses.StatusFor))
         {
-            var sorted = group.Order(StringComparer.Ordinal).ToArray();
+            // A declared code with the status of a protected operation's 401 or 403 refusal (arrangementNotAllowed is a
+            // 403) is listed beside that refusal, which the operation still returns before it runs (ADR 0018).
+            var refusal = role is not null && group.Key is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden
+                ? ProblemResponses.Refusals[group.Key] : null;
+            var sorted = group.Append(refusal?.Code).OfType<string>().Order(StringComparer.Ordinal).ToArray();
+            var reason = ReasonPhrases.GetReasonPhrase(group.Key) + (refusal is null ? "." : $". {refusal.Title}");
+            // A 403 that also lists a declared code is not only about the role: say what that code means too.
+            if (refusal is not null && group.Key == StatusCodes.Status403Forbidden && group.Contains("arrangementNotAllowed"))
+                reason += " Or you may not change this arrangement: it is another user's personal arrangement, or a shared one that needs the manage role (arrangementNotAllowed).";
             operation.Responses[group.Key.ToString()] = new OpenApiResponse
             {
-                Description = $"{ReasonPhrases.GetReasonPhrase(group.Key)}. Codes: {string.Join(", ", sorted)}",
+                Description = $"{reason} Codes: {string.Join(", ", sorted)}",
                 Content = new Dictionary<string, OpenApiMediaType>
                 {
-                    [ProblemJson] = new() { Schema = new OpenApiSchemaReference(ProblemSchemaFor(sorted), document) }
+                    [ProblemJson] = new() { Schema = new OpenApiSchemaReference(ProblemSchemaFor(sorted, carriesCurrent), document) }
                 },
                 Extensions = new Dictionary<string, IOpenApiExtension>
                 {
@@ -190,6 +202,52 @@ internal static class WorkspaceOpenApi
             ["PUT api/assessments/{id}"] = new("editAssessment", "workspace_edit_assessment", "updates-assessment", false, false,
                 "Revises a saved assessment on the snapshot it was saved on, keeping every earlier version with its editor and time. Optimistic concurrency: expectedVersion must match the current version, or it fails 409 versionConflict; reload and reapply your changes. An assessment saved on an earlier snapshot fails 409 snapshotMismatch: start a new assessment from it instead.",
                 [Link("assessment", "getAssessment", "Read back the edited assessment.", new Dictionary<string, string> { ["id"] = "$request.path.id" })]),
+            ["POST api/arrangements"] = new("createArrangement", "workspace_create_arrangement", "creates-arrangement", false, false,
+                "Saves a new graph arrangement as version 1: a name, a scope, the focus entity, the direction, the viewport and every held entity's position in graph coordinates. Any reader may save a personal arrangement, which only they can change; a shared arrangement needs ManageKnowledgeGraph, or it fails 403 arrangementNotAllowed. Names are trimmed, 1 to 100 characters and unique ignoring case among one owner's personal arrangements, and separately among shared ones: a clash fails 409 arrangementNameTaken unless replaceExisting is true, which deletes the other arrangement in the same save. Not idempotent: retrying saves another arrangement or clashes with the first, so read back the returned id instead of retrying blindly.",
+                [Link("getArrangement", "getArrangement", "Read back the saved arrangement.", new Dictionary<string, string> { ["id"] = "$response.body#/id" }),
+                 Link("openArrangement", "openArrangement", "Open it as a paged subgraph.", new Dictionary<string, string> { ["id"] = "$response.body#/id" }),
+                 Link("saveArrangement", "saveArrangement", "Save over it; supply the returned version as expectedVersion.", new Dictionary<string, string> { ["id"] = "$response.body#/id" })]),
+            ["GET api/arrangements/{id}"] = new("getArrangement", "workspace_get_arrangement", "none", true, true,
+                "Returns a saved arrangement with every held position, whoever owns it. canChange says whether the caller may save over, rename or delete it: only the owner may change a personal arrangement, and only a manager a shared one. A deleted or unknown id fails 404 arrangementNotFound.",
+                [Link("openArrangement", "openArrangement", "Open it as a paged subgraph.", new Dictionary<string, string> { ["id"] = "$request.path.id" }),
+                 Link("saveArrangement", "saveArrangement", "Save over it when canChange is true; supply its version as expectedVersion.", new Dictionary<string, string> { ["id"] = "$request.path.id" }),
+                 Link("renameArrangement", "renameArrangement", "Rename it when canChange is true; supply its version as expectedVersion.", new Dictionary<string, string> { ["id"] = "$request.path.id" }),
+                 Link("deleteArrangement", "deleteArrangement", "Delete it when canChange is true; supply its version as expectedVersion.", new Dictionary<string, string> { ["id"] = "$request.path.id" })]),
+            ["PUT api/arrangements/{id}"] = new("saveArrangement", "workspace_save_arrangement", "updates-arrangement", false, false,
+                "Replaces an arrangement's focus, direction, viewport and held positions, keeping its name, scope and owner. Optimistic concurrency: expectedVersion must match the current version, or it fails 409 versionConflict and nothing changes; read the arrangement again and reapply your changes. A caller who may not change it fails 403 arrangementNotAllowed, even with ManageKnowledgeGraph on someone else's personal arrangement.",
+                [Link("getArrangement", "getArrangement", "Read back the saved arrangement.", new Dictionary<string, string> { ["id"] = "$request.path.id" }),
+                 Link("saveArrangement", "saveArrangement", "Save over it again; supply the returned version as expectedVersion.", new Dictionary<string, string> { ["id"] = "$request.path.id" })]),
+            ["POST api/arrangements/{id}/rename"] = new("renameArrangement", "workspace_rename_arrangement", "updates-arrangement", false, false,
+                "Renames an arrangement at expectedVersion, keeping its id and content. The same name rules as createArrangement apply, and a clash fails 409 arrangementNameTaken. A stale expectedVersion fails 409 versionConflict, and a caller who may not change it fails 403 arrangementNotAllowed.",
+                [Link("getArrangement", "getArrangement", "Read back the renamed arrangement.", new Dictionary<string, string> { ["id"] = "$request.path.id" })]),
+            ["POST api/arrangements/{id}/delete"] = new("deleteArrangement", "workspace_delete_arrangement", "deletes-arrangement", false, false,
+                "Deletes an arrangement at expectedVersion and returns 204 with no body. Its name can then be reused, and its id fails 404 arrangementNotFound from then on, so a retry after success fails 404 rather than deleting anything else. A stale expectedVersion fails 409 versionConflict, and a caller who may not change it fails 403 arrangementNotAllowed.",
+                [Link("createArrangement", "createArrangement", "Save a new arrangement, for example under the freed name.")]),
+            ["POST api/arrangements/{id}/default"] = new("markDefaultArrangement", "workspace_mark_default_arrangement", "updates-arrangement", true, true,
+                "Makes a shared arrangement the default for its focus entity at expectedVersion and returns 204 with no body, clearing any other default for that entity first. Needs ManageKnowledgeGraph. It is not a revision: the arrangement's version is unchanged, and marking the current default again succeeds and changes nothing, so a retry is safe. A personal arrangement fails 422 invalidArrangement, an unknown or deleted id fails 404 arrangementNotFound, a stale expectedVersion fails 409 versionConflict, and a caller without the manage role fails 403 roleRequired.",
+                [Link("getArrangement", "getArrangement", "Read it back; isDefault is true.", new Dictionary<string, string> { ["id"] = "$request.path.id" }),
+                 Link("clearDefaultArrangement", "clearDefaultArrangement", "Undo it by clearing the default for its focus entity.")]),
+            ["POST api/arrangements/defaults/clear"] = new("clearDefaultArrangement", "workspace_clear_default_arrangement", "updates-arrangement", true, true,
+                "Leaves the focus entity with no default arrangement when its default is still arrangementId, the arrangement the caller saw as the default, and returns 204 with no body. Needs ManageKnowledgeGraph. The arrangement that was the default stays saved as an ordinary shared arrangement. A focus with no default, or whose default is now another arrangement, succeeds and changes nothing, so a retry is safe and another manager's newer default is never cleared; read the arrangement back to see whether it is still the default. A malformed focus or a missing arrangementId fails 422 invalidArrangement, and a caller without the manage role fails 403 roleRequired.",
+                [Link("createArrangement", "createArrangement", "Save a new arrangement, for example a shared one to make the default.")]),
+            ["POST api/arrangements/{id}/open"] = new("openArrangement", "workspace_open_arrangement", "none", true, true,
+                "Read-only despite POST. Opens an arrangement as a paged saved subgraph on the active snapshot: up to 200 held entities per page, nearest the focus first, with the relationships among the entities of this and earlier pages, and the held keys that are no longer available. The first page also carries the arrangement. The last page carries change: unavailableCount is how many held keys are no longer available across every page, and changed is true when any is, or when the relationships the held entities have in the arrangement's direction differ from those at the save; label changes and annotations do not count. When the focus is no longer available, the first page is the last: focusUnavailable is true, it holds no entities, relationships or nextCursor, and change is {changed: true, unavailableCount: 1}, so show no graph. Pass nextCursor back as cursor for the next page and stop when it is null; never invent a cursor. A malformed cursor fails 422 invalidCursor, and a cursor issued before a new snapshot or a later save fails 409 staleCursor: open the arrangement again from its first page. A page whose serialized response would exceed the 5 MiB response budget fails 422 responseBudgetExceeded and returns nothing, so its cursor does not advance.",
+                [Link("next", "openArrangement", "Fetch the next page using this page's nextCursor.",
+                    new Dictionary<string, string> { ["id"] = "$request.path.id", ["cursor"] = "$response.body#/nextCursor" }),
+                 Link("getArrangement", "getArrangement", "Read the arrangement.", new Dictionary<string, string> { ["id"] = "$request.path.id" })]),
+            ["GET api/arrangements"] = new("listArrangements", "workspace_list_arrangements", "none", true, true,
+                "Cursor-paginated list of the saved arrangements the caller can see: their own personal ones and every shared one, never another user's personal one. Defaults come first, then the caller's own newest first, then the other shared ones by name. q keeps those whose name or focus entity's label contains it, ignoring case. focus keeps those of one entity: its key as the JSON array [sourceId, kind, identifier], percent-encoded; a malformed focus fails 422 invalidArrangement. focusLabel falls back to the key's identifier, and focusAvailable is false, when the active snapshot no longer holds the focus. limit is 1 to 100, default 50, or it fails 422 invalidLimit. Pass the previous page's nextCursor as cursor with the same q, focus and limit; never invent a cursor. Treat nextCursor=null as the end.",
+                [Link("next", "listArrangements", "Fetch the next page using this page's nextCursor, keeping the same q, focus and limit.",
+                    new Dictionary<string, string> { ["cursor"] = "$response.body#/nextCursor", ["q"] = "$request.query.q",
+                        ["focus"] = "$request.query.focus", ["limit"] = "$request.query.limit" }),
+                 Link("getArrangement", "getArrangement", "Read a listed arrangement; supply its id."),
+                 Link("openArrangement", "openArrangement", "Open a listed arrangement; supply its id.")]),
+            ["POST api/arrangements/open"] = new("openArrangementForEntity", "workspace_open_arrangement_for_entity", "none", true, true,
+                "Read-only despite POST. Opens an entity on its best saved arrangement: the caller's newest personal arrangement for it, else the entity's default, and returns that arrangement's first page as openArrangement does, with chosen naming it, and change when that page is the last. An arrangement whose focus is unavailable is never chosen. views lists up to 100 of the entity's arrangements the caller can see, in listArrangements order. When the entity has neither, chosen and arrangement are null and the page holds no entities, so lay the entity out automatically. Continue a chosen arrangement's later pages with openArrangement and nextCursor. A malformed focus fails 422 invalidArrangement, and a first page over the 5 MiB response budget fails 422 responseBudgetExceeded.",
+                [Link("next", "openArrangement", "Fetch the chosen arrangement's next page using this page's nextCursor.",
+                    new Dictionary<string, string> { ["id"] = "$response.body#/chosen", ["cursor"] = "$response.body#/nextCursor" }),
+                 Link("getArrangement", "getArrangement", "Read the chosen arrangement.", new Dictionary<string, string> { ["id"] = "$response.body#/chosen" }),
+                 Link("listArrangements", "listArrangements", "List every arrangement of the entity, with the same focus as a query parameter.")]),
             ["GET api/history"] = new("listHistory", "workspace_list_history", "none", true, true,
                 "Cursor-paginated contribution history, ordered oldest first by journal position. Filter with contributionId to follow one contribution's revisions; pass nextCursor for the next page. Entries are historical revisions, so there is deliberately no edit follow-on here: edit only from a current contribution record (for example a create/edit response).",
                 [Link("next", "listHistory", "Fetch the next page using this page's nextCursor, keeping the same contributionId filter and limit.",
@@ -298,8 +356,8 @@ internal static class WorkspaceOpenApi
     }
 
     /// <summary>The problem schema for a status's codes: a version conflict also returns the current record.</summary>
-    public static string ProblemSchemaFor(IEnumerable<string> codes) =>
-        codes.Contains("versionConflict") ? "WorkspaceConflictProblem" : "WorkspaceProblem";
+    public static string ProblemSchemaFor(IEnumerable<string> codes, bool carriesCurrent = true) =>
+        carriesCurrent && codes.Contains("versionConflict") ? "WorkspaceConflictProblem" : "WorkspaceProblem";
 
     private static Task DocumentDescriptions(OpenApiDocument document, OpenApiDocumentTransformerContext context,
         CancellationToken cancellationToken)
@@ -323,7 +381,8 @@ internal static class WorkspaceOpenApi
             new() { Name = "Reading", Description = "Read-only queries over the published snapshot and contribution history (ReadKnowledgeGraph)." },
             new() { Name = "Impact", Description = "Read-only impact search, path traces and C4 views over the active snapshot's impact model (ReadKnowledgeGraph)." },
             new() { Name = "Assessments", Description = "Impact assessments: preview and read (ReadKnowledgeGraph), save and edit (ManageKnowledgeGraph)." },
-            new() { Name = "Contributions", Description = "Writes that create, edit, remove or codify runtime contributions (ManageKnowledgeGraph)." }
+            new() { Name = "Contributions", Description = "Writes that create, edit, remove or codify runtime contributions (ManageKnowledgeGraph)." },
+            new() { Name = "Arrangements", Description = "Saved graph arrangements: any reader saves, reads, lists and opens them; only the owner changes a personal one, and only a manager a shared one (ReadKnowledgeGraph)." }
         };
         document.Extensions ??= new Dictionary<string, IOpenApiExtension>();
         document.Extensions["x-agent-discovery"] = new JsonNodeExtension(new JsonObject
@@ -336,12 +395,12 @@ internal static class WorkspaceOpenApi
                 ["scope"] = "internal only: the public ingress forwards only /api/*, so use the /api/* URLs above from the public origin"
             },
             ["auth"] = "bearer JWT; the required role is each operation's x-workspace-role",
-            ["pagination"] = "cursor: pass nextCursor as cursor and keep the original contributionId and limit, stop when null",
+            ["pagination"] = "cursor: pass nextCursor as cursor and keep the original filters (such as contributionId, q or focus) and limit, stop when null",
             ["errors"] = "application/problem+json with a stable code per operation's x-workspace-codes",
             ["hateoas"] = "follow each success response's links and the runtime Link response headers",
             ["linkRelations"] = new JsonObject
             {
-                ["next"] = "listInventory, listHistory, assessmentList, assessmentRevisions, traverseGraph or searchImpact: the next page of the same listing, walk or search (registered relation)",
+                ["next"] = "listInventory, listHistory, assessmentList, assessmentRevisions, traverseGraph, searchImpact, listArrangements or openArrangement: the next page of the same listing, walk, search or arrangement (registered relation)",
                 ["service-desc"] = "this OpenAPI document at /api/openapi/v1.json (registered relation)",
                 ["service-doc"] = "the interactive docs at /api/docs (registered relation)",
                 [WorkspaceLinks.RelationBase + "session"] = "getSession",
@@ -359,7 +418,8 @@ internal static class WorkspaceOpenApi
                 [WorkspaceLinks.RelationBase + "viewC4"] = "viewC4",
                 [WorkspaceLinks.RelationBase + "saveAssessment"] = "saveAssessment",
                 [WorkspaceLinks.RelationBase + "assessment"] = "getAssessment",
-                [WorkspaceLinks.RelationBase + "assessmentMarkdown"] = "getAssessmentMarkdown"
+                [WorkspaceLinks.RelationBase + "assessmentMarkdown"] = "getAssessmentMarkdown",
+                [WorkspaceLinks.RelationBase + "arrangement"] = "getArrangement"
             }
         });
         document.Components ??= new OpenApiComponents();

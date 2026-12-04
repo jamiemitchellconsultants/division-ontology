@@ -15,7 +15,7 @@ internal static class ContributionReadRoutes
     private const int PageSize = 50;
     private const int CursorVersion = 1;
     private const int MaxTokenLength = 32768;
-    private static readonly JsonSerializerOptions WireOptions = new(new Microsoft.AspNetCore.Http.Json.JsonOptions().SerializerOptions)
+    internal static readonly JsonSerializerOptions WireOptions = new(new Microsoft.AspNetCore.Http.Json.JsonOptions().SerializerOptions)
     {
         Converters = { new InlineContributionConverter() }
     };
@@ -188,7 +188,9 @@ internal static class ContributionReadRoutes
         return BoundedJson(body, context, route);
     }
 
-    private static IResult BoundedJson(byte[] body, HttpContext context, string route)
+    /// <summary>Writes a serialized 2xx body if it fits the response budget (ADR 0042), and marks it covered so the Lambda
+    /// adapter checks the final envelope too; otherwise refuses it whole with <c>responseBudgetExceeded</c>.</summary>
+    internal static IResult BoundedJson(byte[] body, HttpContext context, string route)
     {
         if (!ContributionResponseBudget.Fits(body, context.Response.Headers, StatusCodes.Status200OK)) throw BudgetExceeded();
         ContributionResponseBudget.MarkCovered(context, route);

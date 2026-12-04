@@ -52,6 +52,8 @@ internal sealed class Scenario : IAsyncDisposable
 
     public static PublishedKey TraversalKey(string name) => new("fixture/T", "node", $"https://fixture.test/t#{name}");
     public PublishedKey Hub => TraversalKey("hub");
+    public static PublishedKey TraversalEdgeKey(string id) => new("fixture/T", "assertion", $"https://fixture.test/t#{id}");
+    public static readonly PublishedKey TraversalType = new("fixture/T", "relationshipType", "https://fixture.test/t#uses");
 
     public async Task<string> ActivateTraversalAsync(string kind)
     {
@@ -147,7 +149,7 @@ internal sealed class MemoryBundles : IBundleObjects
                 [new Evidence("docs/source.md", 1, 2, new string('e', 40), "implementation")]);
             edges.Add(new PublishedEdge(key, Scenario.TraversalKey(from), Scenario.TraversalKey(to), "uses", typeKey, provenance));
         }
-        Entity("hub");
+        if (kind != "arrangement-hubless") Entity("hub");
         switch (kind)
         {
             case "busy":
@@ -177,8 +179,29 @@ internal sealed class MemoryBundles : IBundleObjects
                     for (var l = 0; l < 150; l++) { Entity($"mid{m:00}-leaf{l:000}"); Edge($"m{m:00}-l{l:000}", $"mid{m:00}", $"mid{m:00}-leaf{l:000}"); }
                 }
                 break;
+            // #305 arrangements: a hub with 449 spokes and two cross edges. "same" differs only in its division
+            // commit, so it is a new snapshot id; "grown" adds a neighbour of s0; "shrunk" loses s5; "relabelled"
+            // renames s3; "hubless" loses the hub and its relationships.
+            case "arrangement" or "arrangement-same" or "arrangement-grown" or "arrangement-shrunk" or
+                "arrangement-relabelled" or "arrangement-hubless":
+                var hub = kind != "arrangement-hubless";
+                for (var i = 0; i < 449; i++)
+                {
+                    if (kind == "arrangement-shrunk" && i == 5) continue;
+                    if (kind == "arrangement-relabelled" && i == 3)
+                        entities.Add(new PublishedEntity(Scenario.TraversalKey("s3"), "s3 renamed", null, [],
+                            Prov(Scenario.TraversalKey("s3"), commit)));
+                    else
+                        Entity($"s{i}");
+                    if (hub) Edge($"hub-s{i}", "hub", $"s{i}");
+                }
+                Edge("s0-s1", "s0", "s1");
+                if (hub) Edge("s2-hub", "s2", "hub");
+                if (kind == "arrangement-grown") { Entity("fresh"); Edge("s0-fresh", "s0", "fresh"); }
+                break;
             default: throw new ArgumentOutOfRangeException(nameof(kind), kind, null);
         }
+        var divisionCommit = new string(kind == "arrangement-same" ? '8' : '9', 40);
         var files = new[]
         {
             AddFile("catalog", "dist/catalog.json", JsonSerializer.SerializeToUtf8Bytes(new { schemaVersion = 1 })),
@@ -188,7 +211,7 @@ internal sealed class MemoryBundles : IBundleObjects
                 new PublishedProjection(entities,
                     [new RelationshipType(typeKey, "uses", null, null, null, Prov(typeKey, commit))], edges, []), WorkspaceJson.Options))
         };
-        var manifest = new BundleManifest(1, new string('9', 40), files[0].Sha256,
+        var manifest = new BundleManifest(1, divisionCommit, files[0].Sha256,
             [new("fixture/T", commit, 1, "available")], null, files);
         var body = JsonSerializer.SerializeToUtf8Bytes(manifest, WorkspaceJson.Options);
         var id = Digest(body);

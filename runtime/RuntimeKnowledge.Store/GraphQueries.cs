@@ -154,8 +154,7 @@ public sealed class GraphQueries(Db db)
                         var raw = await ReadPublishedAsync(tx, state, edgeKey, cancellationToken) ??
                             throw new InvalidOperationException("AGE edge lacks a published record.");
                         var edge = ReadJson<PublishedEdge>(raw);
-                        step = new TraversalStep(edge.Key, null, edge.From, edge.To, edge.Label,
-                            DirectionOf(edge.From, active.At), "published", edge.Provenance, Context: edge.Context);
+                        step = PublishedStep(edge, DirectionOf(edge.From, active.At));
                         reference = "p:" + edge.Key.StorageKey;
                     }
                     else
@@ -169,10 +168,7 @@ public sealed class GraphQueries(Db db)
                             throw new InvalidOperationException("Missing recorded runtime endpoint.");
                         var unavailable = !from.Available || !to.Available;
                         if (unavailable && !request.IncludeUnavailable) continue;
-                        step = new TraversalStep(null, runtime.Id, relationship.From, relationship.To,
-                            relationship.Label, DirectionOf(relationship.From, active.At), "runtime", null, unavailable,
-                            !from.Available ? from.Provenance.SnapshotId : !to.Available ? to.Provenance.SnapshotId : null,
-                            Contribution: runtime, FromEndpoint: from, ToEndpoint: to);
+                        step = RuntimeStep(runtime, relationship, from, to, DirectionOf(relationship.From, active.At));
                         reference = "r:" + runtime.Id.ToString("D");
                     }
                     var steps = active.Steps.Append(step).ToArray();
@@ -269,8 +265,7 @@ public sealed class GraphQueries(Db db)
                     var raw = await ReadPublishedAsync(tx, state, edgeKey, cancellationToken) ??
                         throw InvalidResume();
                     var edge = ReadJson<PublishedEdge>(raw);
-                    step = new TraversalStep(edge.Key, null, edge.From, edge.To, edge.Label,
-                        DirectionOf(edge.From, at), "published", edge.Provenance, Context: edge.Context);
+                    step = PublishedStep(edge, DirectionOf(edge.From, at));
                 }
                 else
                 {
@@ -281,10 +276,7 @@ public sealed class GraphQueries(Db db)
                     var to = await ResolveAsync(relationship.To) ?? throw InvalidResume();
                     var unavailable = !from.Available || !to.Available;
                     if (unavailable && !request.IncludeUnavailable) throw InvalidResume();
-                    step = new TraversalStep(null, runtime.Id, relationship.From, relationship.To,
-                        relationship.Label, DirectionOf(relationship.From, at), "runtime", null, unavailable,
-                        !from.Available ? from.Provenance.SnapshotId : !to.Available ? to.Provenance.SnapshotId : null,
-                        Contribution: runtime, FromEndpoint: from, ToEndpoint: to);
+                    step = RuntimeStep(runtime, relationship, from, to, DirectionOf(relationship.From, at));
                 }
                 var outgoing = step.From.StorageKey == at;
                 var incoming = step.To.StorageKey == at;
@@ -301,13 +293,44 @@ public sealed class GraphQueries(Db db)
         static WorkspaceException InvalidResume() =>
             new("invalidCursor", "The traversal cursor is not valid. Restart the traversal from the first page.");
 
-        async Task<EndpointContext?> ResolveAsync(PublishedKey key)
-        {
-            var entity = await ContributionStore.ResolveEndpointAsync(tx, state, key, cancellationToken);
-            return entity is null ? null : new EndpointContext(key, entity.Label, entity.Provenance,
-                entity.Provenance.SnapshotId == snapshot);
-        }
+        Task<EndpointContext?> ResolveAsync(PublishedKey key) => EndpointAsync(tx, state, key, cancellationToken);
     }
+
+    /// <summary>Resolves an entity as traversal does: available when its record comes from the active snapshot.</summary>
+    internal static async Task<EndpointContext?> EndpointAsync(NpgsqlTransaction tx, ProjectionState state,
+        PublishedKey key, CancellationToken token)
+    {
+        var entity = await ContributionStore.ResolveEndpointAsync(tx, state, key, token);
+        return entity is null ? null : new EndpointContext(key, entity.Label, entity.Provenance,
+            entity.Provenance.SnapshotId == state.RequireSnapshot());
+    }
+
+    /// <summary><see cref="EndpointAsync"/> for many keys in at most two round trips, keyed by storage key; a key that
+    /// does not resolve maps to null.</summary>
+    internal static async Task<Dictionary<string, EndpointContext?>> EndpointsAsync(NpgsqlTransaction tx,
+        ProjectionState state, IReadOnlyCollection<PublishedKey> keys, CancellationToken token)
+    {
+        var snapshot = state.RequireSnapshot();
+        var entities = await ContributionStore.ResolveEndpointsAsync(tx, state, keys, token);
+        var endpoints = new Dictionary<string, EndpointContext?>(StringComparer.Ordinal);
+        foreach (var key in keys)
+            endpoints[key.StorageKey] = entities.TryGetValue(key.StorageKey, out var entity)
+                ? new EndpointContext(key, entity.Label, entity.Provenance, entity.Provenance.SnapshotId == snapshot)
+                : null;
+        return endpoints;
+    }
+
+    /// <summary>A published relationship as a traversal step, with its direction relative to the node walked from.</summary>
+    internal static TraversalStep PublishedStep(PublishedEdge edge, string direction) =>
+        new(edge.Key, null, edge.From, edge.To, edge.Label, direction, "published", edge.Provenance, Context: edge.Context);
+
+    /// <summary>A runtime relationship as a traversal step, marking it when either endpoint is unavailable.</summary>
+    internal static TraversalStep RuntimeStep(RuntimeContribution runtime, RelationshipData relationship,
+        EndpointContext from, EndpointContext to, string direction) =>
+        new(null, runtime.Id, relationship.From, relationship.To, relationship.Label, direction, "runtime", null,
+            !from.Available || !to.Available,
+            !from.Available ? from.Provenance.SnapshotId : !to.Available ? to.Provenance.SnapshotId : null,
+            Contribution: runtime, FromEndpoint: from, ToEndpoint: to);
 
     private sealed class WalkNode(string at, IReadOnlyList<TraversalStep> steps, IReadOnlyList<string> refs, HashSet<string> visited)
     {
@@ -353,10 +376,7 @@ public sealed class GraphQueries(Db db)
                 throw new WorkspaceException("relationshipNotFound", "Runtime relationship was not found.");
             var from = await EndpointAsync(relationship.From);
             var to = await EndpointAsync(relationship.To);
-            return new RelationshipDetail(snapshot, new TraversalStep(null, runtimeId, relationship.From,
-                relationship.To, relationship.Label, "outgoing", "runtime", null, !from.Available || !to.Available,
-                !from.Available ? from.Provenance.SnapshotId : !to.Available ? to.Provenance.SnapshotId : null,
-                Contribution: current, FromEndpoint: from, ToEndpoint: to));
+            return new RelationshipDetail(snapshot, RuntimeStep(current, relationship, from, to, "outgoing"));
         }
 
         var key = request.Key!;
@@ -367,12 +387,9 @@ public sealed class GraphQueries(Db db)
         return new RelationshipDetail(snapshot, new TraversalStep(edge.Key, null, edge.From, edge.To,
             edge.Label, "outgoing", "published", edge.Provenance, Context: edge.Context, CodificationPage: ContributionPage.Empty));
 
-        async Task<EndpointContext> EndpointAsync(PublishedKey endpoint)
-        {
-            var entity = await ContributionStore.ResolveEndpointAsync(tx, state, endpoint, token) ??
+        async Task<EndpointContext> EndpointAsync(PublishedKey endpoint) =>
+            await GraphQueries.EndpointAsync(tx, state, endpoint, token) ??
                 throw new InvalidOperationException("Missing recorded runtime endpoint.");
-            return new EndpointContext(endpoint, entity.Label, entity.Provenance, entity.Provenance.SnapshotId == snapshot);
-        }
     }
 
     internal static async Task<long> ReadJournalPositionAsync(NpgsqlTransaction tx, CancellationToken token) =>
@@ -384,6 +401,22 @@ public sealed class GraphQueries(Db db)
             SELECT body::text FROM workspace_projection.published_records
                 WHERE generation = $1 AND snapshot_id = $2 AND record_key = $3
             """, token, state.Generation, state.RequireSnapshot(), key);
+
+    /// <summary><see cref="ReadPublishedAsync"/> for many keys in one round trip, keyed by record key; keys without a
+    /// record in the active snapshot are absent.</summary>
+    internal static async Task<Dictionary<string, string>> ReadPublishedManyAsync(NpgsqlTransaction tx,
+        ProjectionState state, IReadOnlyCollection<string> keys, CancellationToken token)
+    {
+        var bodies = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (keys.Count == 0) return bodies;
+        await using var command = Command(tx, """
+            SELECT record_key, body::text FROM workspace_projection.published_records
+                WHERE generation = $1 AND snapshot_id = $2 AND record_key = ANY($3::text[])
+            """, state.Generation, state.RequireSnapshot(), keys.Distinct(StringComparer.Ordinal).ToArray());
+        await using var rows = await command.ExecuteReaderAsync(token);
+        while (await rows.ReadAsync(token)) bodies[rows.GetString(0)] = rows.GetString(1);
+        return bodies;
+    }
 
     private static string DecodeCursor(PageRequest request, string snapshot)
     {

@@ -48,6 +48,7 @@ public sealed class ContributionStore(Db db, TimeProvider? clock = null)
                    aggregate_id, aggregate_revision, payload::text, snapshot_id
               FROM workspace_journal.events
               WHERE position > $1 AND aggregate_id IS NOT NULL AND event_type NOT LIKE 'assessment%'
+                AND event_type NOT LIKE 'arrangement%'
                 AND ($2::uuid IS NULL OR aggregate_id = $2)
               ORDER BY position LIMIT $3
             """, after, contributionId, request.Limit + 1);
@@ -187,7 +188,41 @@ public sealed class ContributionStore(Db db, TimeProvider? clock = null)
                 ORDER BY e.position DESC LIMIT 1
                 """, token, state.Generation, key.StorageKey, state.ActivationPosition);
         }
-        if (raw is null) return null;
+        return raw is null ? null : EndpointEntity(key, raw);
+    }
+
+    /// <summary>
+    /// <see cref="ResolveEndpointAsync"/> for many keys in at most two round trips: the active snapshot's records, then,
+    /// for the keys it lacks, each key's record from the latest snapshot activated up to the current activation.
+    /// Keys that resolve neither way are absent from the result, which is keyed by storage key.
+    /// </summary>
+    internal static async Task<Dictionary<string, PublishedEntity>> ResolveEndpointsAsync(NpgsqlTransaction tx,
+        ProjectionState state, IReadOnlyCollection<PublishedKey> keys, CancellationToken token)
+    {
+        var distinct = keys.DistinctBy(key => key.StorageKey, StringComparer.Ordinal).ToArray();
+        var raw = await GraphQueries.ReadPublishedManyAsync(tx, state, distinct.Select(key => key.StorageKey).ToArray(), token);
+        var missing = distinct.Select(key => key.StorageKey).Where(key => !raw.ContainsKey(key)).ToArray();
+        if (missing.Length > 0)
+        {
+            await using var command = Command(tx, """
+                SELECT DISTINCT ON (p.record_key) p.record_key, p.body::text FROM workspace_journal.events e
+                JOIN workspace_projection.published_records p
+                  ON p.snapshot_id = e.snapshot_id AND p.generation = $1 AND p.record_key = ANY($2::text[])
+                WHERE e.event_type = 'snapshotActivated' AND e.position <= $3
+                ORDER BY p.record_key, e.position DESC
+                """, state.Generation, missing, state.ActivationPosition);
+            await using var rows = await command.ExecuteReaderAsync(token);
+            while (await rows.ReadAsync(token)) raw[rows.GetString(0)] = rows.GetString(1);
+        }
+        var entities = new Dictionary<string, PublishedEntity>(StringComparer.Ordinal);
+        foreach (var key in distinct)
+            if (raw.TryGetValue(key.StorageKey, out var body))
+                entities[key.StorageKey] = EndpointEntity(key, body);
+        return entities;
+    }
+
+    private static PublishedEntity EndpointEntity(PublishedKey key, string raw)
+    {
         if (key.Kind != "relationshipType") return ReadJson<PublishedEntity>(raw);
         var type = ReadJson<RelationshipType>(raw);
         return new PublishedEntity(type.Key, type.Label, type.Description, [], type.Provenance);
@@ -206,6 +241,21 @@ public sealed class ContributionStore(Db db, TimeProvider? clock = null)
             SELECT body::text FROM workspace_projection.contributions WHERE generation = $1 AND contribution_id = $2
             """, token, state.Generation, id);
         return body is null ? null : ReadJson<RuntimeContribution>(body);
+    }
+
+    /// <summary><see cref="FindAsync"/> for many ids in one round trip, keyed by id; unknown ids are absent.</summary>
+    internal static async Task<Dictionary<Guid, RuntimeContribution>> FindManyAsync(NpgsqlTransaction tx,
+        ProjectionState state, IReadOnlyCollection<Guid> ids, CancellationToken token)
+    {
+        var found = new Dictionary<Guid, RuntimeContribution>();
+        if (ids.Count == 0) return found;
+        await using var command = Command(tx, """
+            SELECT contribution_id, body::text FROM workspace_projection.contributions
+             WHERE generation = $1 AND contribution_id = ANY($2::uuid[])
+            """, state.Generation, ids.Distinct().ToArray());
+        await using var rows = await command.ExecuteReaderAsync(token);
+        while (await rows.ReadAsync(token)) found[rows.GetGuid(0)] = ReadJson<RuntimeContribution>(rows.GetString(1));
+        return found;
     }
 
     internal static async Task ApplyRecordedAsync(NpgsqlTransaction tx, ProjectionState state,

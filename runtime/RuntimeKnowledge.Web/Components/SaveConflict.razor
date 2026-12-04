@@ -1,0 +1,67 @@
+@* B20, Q5: a save refused because the arrangement was saved again since it was opened, by someone else or in another
+   window. A native modal dialog, as the other arrangement dialogs are: it stays inside the explorer frame, so the page
+   script leaves Escape to it, and Escape keeps the layout as Cancel does. Cancel takes focus first, so Enter never loses
+   anything. Replace asks again before it saves over the newer version. ArrangementControls owns what each choice does;
+   this only shows them. *@
+<dialog @ref="dialog" class="graph-arrangement-dialog" data-arrangement-conflict-dialog aria-labelledby="arrangement-conflict-title"
+    aria-describedby="arrangement-conflict-detail" data-arrangement-busy="@(Busy ? "true" : null)" @onclose="OnClose">
+    @if (Name is { } name)
+    {
+        @if (Confirming)
+        {
+            <h2 id="arrangement-conflict-title">Replace the newer version with your layout?</h2>
+            <p id="arrangement-conflict-detail">Whatever was saved in “@name” since you opened it will be lost.</p>
+            <p role="status" aria-live="polite" data-arrangement-dialog-status>@Status</p>
+            <div class="actions">
+                <button type="button" data-arrangement-confirm-replace aria-disabled="@BusyFlag" @onclick="OnConfirmReplace">Replace</button>
+                <button type="button" data-arrangement-cancel @ref="cancel" @onclick="OnCancel">Cancel</button>
+            </div>
+        }
+        else
+        {
+            <h2 id="arrangement-conflict-title">This arrangement has changed since you opened it.</h2>
+            <p id="arrangement-conflict-detail">“@name” was saved again, by someone else or in another window, so your layout was not
+                saved. Save as keeps your layout as a new arrangement. Open newer shows the newer version in place of your layout.
+                Replace saves your layout over the newer version.</p>
+            <p role="status" aria-live="polite" data-arrangement-dialog-status>@Status</p>
+            <div class="actions">
+                <button type="button" data-arrangement-conflict-save-as aria-disabled="@BusyFlag" @onclick="OnSaveAs">Save as</button>
+                <button type="button" data-arrangement-conflict-open-newer aria-disabled="@BusyFlag" @onclick="OnOpenNewer">Open newer</button>
+                <button type="button" data-arrangement-conflict-replace aria-disabled="@BusyFlag" @onclick="OnReplace">Replace</button>
+                <button type="button" data-arrangement-cancel autofocus @ref="cancel" @onclick="OnCancel">Cancel</button>
+            </div>
+        }
+    }
+</dialog>
+
+@code {
+    /// <summary>The arrangement whose save was refused, or null while no conflict is shown.</summary>
+    [Parameter] public string? Name { get; set; }
+    /// <summary>Whether Replace was chosen and is waiting to be confirmed.</summary>
+    [Parameter] public bool Confirming { get; set; }
+    /// <summary>Whether a request runs, so the choices refuse clicks and the page script refuses Escape.</summary>
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public string? Status { get; set; }
+    [Parameter] public EventCallback OnSaveAs { get; set; }
+    [Parameter] public EventCallback OnOpenNewer { get; set; }
+    [Parameter] public EventCallback OnReplace { get; set; }
+    [Parameter] public EventCallback OnConfirmReplace { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+    /// <summary>The dialog closed, by Escape, Cancel or a finished choice.</summary>
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference dialog, cancel;
+
+    // Q5: a button that refuses clicks while a request runs stays focusable and says it is unavailable.
+    private string? BusyFlag => Busy ? "true" : null;
+
+    /// <summary>The dialog element, which the page script shows and closes.</summary>
+    public ElementReference Element => dialog;
+
+    /// <summary>Puts focus on Cancel, when the choices shown changed under the button that had it.</summary>
+    public async Task FocusCancelAsync()
+    {
+        try { await cancel.FocusAsync(); }
+        catch (Exception problem) when (problem is Microsoft.JSInterop.JSException or InvalidOperationException) { }
+    }
+}

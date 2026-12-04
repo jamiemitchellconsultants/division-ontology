@@ -1,10 +1,17 @@
 @page "/graph/{Key}"
+@page "/graph/arrangement/{Id:guid}"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize]
-@implements IDisposable
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
 @inject WorkspaceClient Api
 @inject GraphExpansionOptions ExpansionOptions
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
 
 <PageTitle>Knowledge graph</PageTitle>
+<div class="graph-explorer" data-graph-maximised="@(maximised ? "true" : "false")">
+@* The stage is what a maximised frame shows in one window: the heading, toolbar, statuses and diagram. *@
+<div class="graph-stage">
 <h1>@Heading</h1>
 
 @if (invalidEntry)
@@ -22,7 +29,7 @@ else
         @if (frame is not null)
         {
             <label>Direction
-                <select aria-label="Direction" value="@(pending?.Query.Direction ?? frame.View.Direction)" @onchange="ChangeDirection">
+                <select aria-label="Direction" value="@(pending?.Query?.Direction ?? frame.View.Direction)" @onchange="ChangeDirection">
                     <option value="both">Both</option>
                     <option value="incoming">Incoming</option>
                     <option value="outgoing">Outgoing</option>
@@ -46,8 +53,65 @@ else
                 <button type="button" @onclick="() => ZoomBy(0.8)">Zoom out</button>
                 <button type="button" @onclick="ResetZoom">Reset zoom</button>
             }
+            @* B7: Reset layout is offered while something is held; Undo reset only until the reader moves, saves or leaves. *@
+            @if (memory.Held.Count > 0)
+            {
+                <button type="button" data-graph-reset-layout @ref="resetButton" @onclick="ResetLayout">Reset layout</button>
+            }
+            @if (memory.CanUndoReset)
+            {
+                <button type="button" data-graph-undo-reset @ref="undoButton" @onclick="UndoResetLayout">Undo reset</button>
+            }
+            @* B22: offered only while entities are marked as new to the reopened arrangement. *@
+            @if (NewToArrangement.Count > 0)
+            {
+                <button type="button" data-graph-dismiss-marks aria-describedby="graph-new-marks" @onclick="DismissNewMarks">Dismiss marks</button>
+            }
+            @if (diagramAvailable || maximised)
+            {
+                <button type="button" @ref="maximiseButton" @onclick="ToggleMaximise">@(maximised ? "Restore" : "Maximise")</button>
+            }
         }
     </div>
+    @if (NewToArrangement.Count > 0)
+    {
+        @* Q5: what the marks mean, which Dismiss marks names as its description. *@
+        <p id="graph-new-marks" data-graph-new-marks>Entities marked (new) are new to this arrangement.</p>
+    }
+
+    @if (ViewFocus is { } viewFocus)
+    {
+        var viewsShown = arrangements.ViewsFocus == viewFocus;
+        <ViewPicker @ref="viewPicker" Views="arrangements.Views" Focus="viewFocus" Loading="@(!viewsShown)" More="@(viewsShown && arrangements.MoreViews)"
+            Unknown="@(viewsShown && arrangements.ViewsUnknown)" OpenId="arrangements.Open?.Id" OpenName="@arrangements.Open?.Name"
+            OnChoose="ChooseView" OnAutomatic="StartAutomatic" CanAutomatic="@(frame is not null)" OnRetry="ListViewsAgain" />
+        @* B9: an arrangement whose paging was cut short or went stale is not all drawn, so saving it now would drop the
+           entities it has not merged yet. Save waits until Reload or Retry has finished opening it. *@
+        <ArrangementControls Open="arrangements.Open" CanManage="@(session?.CanManage == true)" CanSave="diagramAvailable"
+            Loading="@(pending is not null || ArrangementUnfinished)" Capture="CaptureArrangement" Entry="routeEntry" Label="Name"
+            OnSaved="ArrangementSaved" OnChanged="ArrangementChanged" OnDeleted="ArrangementDeleted" OnFocusElsewhere="FocusPicker"
+            OnOpenNewer="OpenNewer" @ref="arrangementControls" />
+        @if (pending is null && ArrangementUnfinished)
+        {
+            <p role="status" data-arrangement-unfinished>@(frame.View.OutOfDate ? "Reload" : "Retry") to finish opening the arrangement before saving.</p>
+        }
+    }
+    <p role="status" aria-live="polite" data-graph-arrangement-notice>@arrangementNotice</p>
+    @* B30, R53: whether the open arrangement's own entities changed since it was saved, said once its last page has
+       merged. A line of its own, so it and the notice above never replace each other. *@
+    <p role="status" aria-live="polite" data-graph-arrangement-change>@arrangements.ChangeNotice</p>
+    @* B15: said once when the layout comes to differ from the open arrangement, or to hold positions none holds. *@
+    <p role="status" aria-live="polite" data-graph-unsaved>@(Unsaved ? "Unsaved changes" : null)</p>
+    @if (arrangements.UnavailableFocus is not null)
+    {
+        @* B24: the arrangement opened, but its focus is gone, so no graph is drawn. Its controls stay, so whoever may
+           change it can delete it, and search is offered as after an error. Once it is deleted, only search stays. *@
+        @if (arrangements.Open is not null)
+        {
+            <p role="alert" data-graph-focus-unavailable>This arrangement's focus is no longer available.</p>
+        }
+        <a href="./">Back to search</a>
+    }
 
     @if (lastSaved is { } saved)
     {
@@ -61,10 +125,13 @@ else
         </div>
     }
 
+    <p role="status" aria-live="polite" class="visually-hidden" data-graph-frame-status>@frameStatus</p>
+
     <div role="status">
         @if (pending is { } loading)
         {
-            <p>Loading @Name(loading.Query.Focus)…</p>
+            @* An entity's entry that chose an arrangement is loading that arrangement's later pages, as its link would. *@
+            <p>@(loading.Query is { } query && !(loading.BestView && ArrangementUnfinished) ? $"Loading {Name(query.Focus)}…" : "Loading the arrangement…")</p>
         }
         @if (refreshed)
         {
@@ -75,6 +142,7 @@ else
     @if (frame is not null)
     {
         <p role="status" aria-live="polite" data-graph-expansion>@ExpansionStatus</p>
+        <p role="status" aria-live="polite" data-graph-move-status>@moveStatus</p>
         @if (diagramFailed is false && frame.View.OutOfDate is false && scheduler.Stop == ExpansionStop.Failed)
         {
             <button type="button" data-graph-expansion-retry @onclick="RetryExpansion">Retry</button>
@@ -83,19 +151,29 @@ else
 
     @if (error is not null && failed is { } attempted)
     {
-        <p>Could not load the graph for @Name(attempted.Query.Focus).</p>
-        <ApiError Error="error" />
-        @if (error.Status == System.Net.HttpStatusCode.NotFound)
+        @if (attempted.Kind == ReadKind.Arrangement && error.Status == System.Net.HttpStatusCode.NotFound)
         {
+            @* B12: a deleted arrangement's link offers search, and no other graph opens in its place. *@
+            <p role="alert">This arrangement no longer exists.</p>
             <a href="./">Back to search</a>
         }
         else
         {
-            <button type="button" data-graph-retry @onclick="() => Read(attempted)">Retry</button>
-        }
-        @if (frame is not null && attempted.Query != new GraphQuery(frame.Focus, frame.View.Direction))
-        {
-            <button type="button" @onclick="DismissError">Return to current view</button>
+            <p>@FailedReadMessage(attempted)</p>
+            <ApiError Error="error" />
+            @if (error.Status == System.Net.HttpStatusCode.NotFound)
+            {
+                <a href="./">Back to search</a>
+            }
+            else
+            {
+                @* A retry starts again from the same place, so an arrangement already open keeps the reader's moves (R18). *@
+                <button type="button" data-graph-retry @onclick="() => RetryRead(attempted)">@RetryLabel(attempted)</button>
+            }
+            @if (frame is not null && attempted.Query is { } other && other != new GraphQuery(frame.Focus, frame.View.Direction))
+            {
+                <button type="button" @onclick="DismissError">Return to current view</button>
+            }
         }
     }
 
@@ -128,18 +206,24 @@ else
             }
         }
 
-        <div class="graph-stage @(current.InspectorOpen ? "inspecting" : null)">
-            <GraphDiagram @key="diagramAttempt" @ref="diagram" Exploration="view" Focus="focus" SelectedId="@current.SelectedId"
+        @* Details open beside the diagram on wide screens and directly under it on narrow ones, inside the stage, so a
+           maximised frame keeps them in view too. *@
+        <div class="graph-workbench @(current.InspectorOpen ? "inspecting" : null)">
+            @* OnHeld does nothing itself: an EventCallback with this page as receiver re-renders it, so Reset layout appears after a drop. *@
+            <GraphDiagram @key="diagramAttempt" @ref="diagram" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" Inspecting="current.InspectorOpen"
                 ModulePath="@DiagramModulePath" OnRetry="RetryDiagram" OnFollow="FollowFromDiagram" OnInspect="Inspect"
-                OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; }"
-                OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()" />
+                OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; if (!available) moveStatus = null; }"
+                NewToArrangement="NewToArrangement"
+                Memory="memory" OnMoved="Moved" OnHeld="() => { }" OnMoveCancelled="() => moveStatus = null" OnRendered="DiagramRendered" OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()"
+                View="@(view.Generation == arrangementGeneration ? arrangementView : null)" />
             @if (current.InspectorOpen)
             {
                 <div class="graph-details">
-                    <GraphInspector Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnClose="CloseInspector"
+                    <GraphInspector Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnClose="CloseInspector" OnMove="ArmMove"
                         OnSnapshotObserved="snapshot => ObserveSnapshot(view, current.SelectedId, snapshot)"
                         CanManage="@(session?.CanManage == true)" ResumeEditor="current.ResumeEditor" FocusRequest="current.FocusRequest"
-                        DetachedRelationshipId="current.DetachedRelationshipId" OnSaved="result => Saved(focus, result)" />
+                        DetachedRelationshipId="current.DetachedRelationshipId" OnSaved="result => Saved(focus, result)"
+                        NewToArrangement="NewToArrangement" />
                     @if (SelectedBusyNode(current) is { } busy)
                     {
                         <button type="button" data-graph-load-more-node="@current.SelectedId" @onclick="() => LoadMoreNode(busy)">Load more connections for @Name(busy)</button>
@@ -147,24 +231,42 @@ else
                 </div>
             }
         </div>
-        <GraphNeighbourList @ref="neighbours" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" OnFollow="Follow" OnInspect="InspectNeighbour" />
     }
 }
+<UnsavedChangesDialog @ref="unsavedDialog" />
+</div>
+@* The neighbour list follows the stage, so a maximised frame scrolls down to it. *@
+@if (!invalidEntry && frame is { View: var listView, Focus: var listFocus } shown)
+{
+    <GraphNeighbourList @ref="neighbours" Exploration="listView" Focus="listFocus" SelectedId="@shown.SelectedId" OnFollow="Follow" OnInspect="InspectNeighbour"
+        NewToArrangement="NewToArrangement" />
+}
+</div>
 
 @code {
     [Parameter] public string Key { get; set; } = "";
+    [Parameter] public Guid? Id { get; set; }
     [Parameter, SupplyParameterFromQuery(Name = "direction")] public string? ResumeDirection { get; set; }
     [Parameter, SupplyParameterFromQuery(Name = "editor")] public string? ResumeAction { get; set; }
     [Parameter, SupplyParameterFromQuery(Name = "contributionId")] public string? ResumeId { get; set; }
 
-    private enum ReadKind { First, Direction, Back, Reload }
-    private sealed record GraphRead(GraphQuery Query, ReadKind Kind);
+    private enum ReadKind { First, Direction, Back, Reload, Arrangement }
+    // An arrangement read has no query until its first page names the focus and direction. KeepHeld marks a restart of the
+    // arrangement already open (Reload, a save's refresh or Retry), which keeps what the reader has moved since (R16, R18).
+    // BestView marks the First read of a fresh entity route entry, which opens the entity on its best view (B13, R42).
+    // Picked marks an arrangement chosen in the view picker, which only replaces the view on screen once it opens (R49).
+    private sealed record GraphRead(GraphQuery? Query, ReadKind Kind, Guid? Arrangement = null, bool KeepHeld = false,
+        bool BestView = false, bool Picked = false);
     private sealed record Frame(GraphExploration View, PublishedKey Focus, string SelectedId, bool InspectorOpen = false,
         bool InspectedFromList = false, GraphEditorRequest? ResumeEditor = null, Guid? DetachedRelationshipId = null, long FocusRequest = 0);
     private sealed record BackEntry(PublishedKey Focus, string Direction, long Generation,
         GraphDiagram.GraphViewport? Viewport, string SelectedId, bool InspectorOpen);
 
     private readonly Stack<BackEntry> history = new();
+    private readonly LayoutMemory memory = new();
+    private readonly ArrangementSession arrangements = new();
+    private GraphDiagram.GraphViewport? restartViewport;
+    private long restartGeneration = -1;
     private GraphExpansionScheduler scheduler = default!;
     private long generation;
     private bool diagramFailed;
@@ -182,13 +284,16 @@ else
     private long requestId;
     private long focusRequest;
     private int diagramAttempt;
-    private (string Key, string? Direction, string? Action, string? Id)? entry;
+    private (string Key, Guid? Arrangement, string? Direction, string? Action, string? Id)? entry;
     private GraphEditorRequest? entryResume;
     private GraphContributionSaved? lastSaved;
     private PublishedKey? savedFocus;
     private bool invalidEntry, refreshed, diagramAvailable;
-
-    private string Heading => frame is null ? "Knowledge graph" : Name(frame.Focus);
+    // Counts route entries, so a save that started under one entry is not applied under the next (ArrangementControls).
+    private long routeEntry;
+    private bool disposed;
+    private ViewPicker? viewPicker;
+    private string Heading => ViewFocus is { } focus ? Name(focus) : "Knowledge graph";
     private string DiagramModulePath => GraphDiagramModule.Path(diagramAttempt);
     private string Name(PublishedKey key) => $"{frame?.View.Nodes.GetValueOrDefault(key)?.Label ?? key.Identifier} · {key.SourceId}";
 
@@ -196,12 +301,13 @@ else
     {
         scheduler = new GraphExpansionScheduler(ExpansionOptions, (request, token) => Api.Traverse(request, token));
         scheduler.Changed += OnExpansionChanged;
+        GuardLocations();
     }
 
     private void OnExpansionChanged(ExpansionStop stop) => _ = InvokeAsync(StateHasChanged);
 
     private string ExpansionStatus => diagramFailed ? "The diagram is unavailable. Use the list of connections."
-        : frame?.View.OutOfDate == true ? "These graph results have changed."
+        : frame?.View.OutOfDate == true ? (frame.View.Generation == interruptedGeneration ? PickInterrupted : "These graph results have changed.")
         : scheduler.Stop switch
         {
             ExpansionStop.Covered when awaitingFlight => "Filling in the graph…",
@@ -213,11 +319,113 @@ else
             _ => "Filling in the graph…"
         };
 
+    private string? moveStatus;
+
+    private bool maximised, afterRestore;
+    // What the page script was last told, so it is told again only when the frame changes, and released on dispose.
+    private bool pageMaximised;
+    private DotNetObjectReference<GraphExplorer>? frameCallbacks;
+    private double scrollBeforeMaximise;
+    private string? frameStatus;
+    private ElementReference maximiseButton;
+
+    private async Task ToggleMaximise()
+    {
+        if (maximised)
+        {
+            Restore();
+            return;
+        }
+        scrollBeforeMaximise = await JS.InvokeAsync<double>("graphExplorer.scrollY");
+        maximised = true;
+        frameStatus = "Graph maximised";
+    }
+
+    private void Restore()
+    {
+        maximised = false;
+        afterRestore = true;
+        frameStatus = "Graph restored";
+    }
+
+    // What the page script saw when Escape went down anywhere in the document while maximised.
+    public sealed record EscapeContext(bool MoveArmed, bool DialogOpen, bool FormFocused, bool PickerOpen = false);
+
+    // One key, one action: an armed Move takes Escape (R8), and so do an open dialog and a form holding focus, before
+    // anything else. Then an open view picker takes it and closes, even with focus outside it; the picker closes itself
+    // when it holds focus, so whichever comes first closes it and the other finds it closed. Only the next Escape restores.
+    [JSInvokable]
+    public Task EscapePressed(EscapeContext context) => InvokeAsync(() =>
+    {
+        if (context.MoveArmed || context.DialogOpen || context.FormFocused) return;
+        if (context.PickerOpen)
+        {
+            viewPicker?.Dismiss();
+            return;
+        }
+        if (!maximised) return;
+        Restore();
+        StateHasChanged();
+    });
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await GuardUnload(!disposed && Unsaved);
+        // Q5: while maximised the page behind the frame is inert, so focus cannot reach controls hidden under it.
+        if (maximised != pageMaximised)
+        {
+            pageMaximised = maximised;
+            frameCallbacks ??= DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("graphExplorer.setMaximised", maximised, frameCallbacks);
+        }
+        if (focusAfterReset is { } target)
+        {
+            focusAfterReset = null;
+            try { await (target ? undoButton : resetButton).FocusAsync(); }
+            catch (Exception problem) when (problem is JSException or InvalidOperationException) { }
+        }
+        if (focusPicker)
+        {
+            focusPicker = false;
+            await FocusPicker();
+        }
+        if (focusAfterDismiss)
+        {
+            focusAfterDismiss = false;
+            try { await focusDetails.FocusAsync(); }
+            catch (Exception problem) when (problem is JSException or InvalidOperationException) { }
+        }
+        if (!afterRestore) return;
+        afterRestore = false;
+        await JS.InvokeVoidAsync("graphExplorer.scrollTo", scrollBeforeMaximise);
+        try { await maximiseButton.FocusAsync(); }
+        catch (Exception problem) when (problem is JSException or InvalidOperationException) { }
+    }
+
+    private void Moved(PublishedKey key) => moveStatus = $"Moved {Name(key)}";
+
+    private async Task ArmMove()
+    {
+        if (frame is not { } current || diagram is null || diagramFailed) return;
+        var key = current.View.Nodes.Keys.FirstOrDefault(node => WorkspaceLinks.GraphNodeId(node) == current.SelectedId);
+        if (key is null) return;
+        moveStatus = $"Click where to put {Name(key)}, or press Escape to cancel.";
+        await diagram.ArmMoveAsync(current.SelectedId);
+    }
+
     private Task OfferCandidates(GraphDiagram.GraphCandidates candidates)
     {
         if (frame?.View.Generation != candidates.Generation) return Task.CompletedTask;
         awaitingFlight = false;
         return scheduler.OfferCandidates(candidates.Generation, candidates.Revision, candidates.Nodes, candidates.FullyDrawn);
+    }
+
+    private async Task DiagramRendered(long renderedGeneration)
+    {
+        if (restartViewport is not { } viewport || renderedGeneration != restartGeneration || diagram is null) return;
+        restartViewport = null;
+        restartGeneration = -1;
+        await diagram.RestoreViewportAsync(viewport);
     }
 
     private Task LoadMoreNode(PublishedKey node) => scheduler.LoadMore(node);
@@ -228,15 +436,44 @@ else
         node != current.Focus && current.View.Expansion[node] == NodeExpansion.Busy && !current.View.OutOfDate
             ? node : null;
 
+    // The two routes share this page. When the router moves between them it supplies only the new route's values, so the
+    // other route's parameter is cleared here rather than left over from before.
+    public override Task SetParametersAsync(ParameterView parameters)
+    {
+        Key = "";
+        Id = null;
+        return base.SetParametersAsync(parameters);
+    }
+
     protected override Task OnParametersSetAsync()
     {
-        var route = (Key, ResumeDirection, ResumeAction, ResumeId);
+        var route = (Key, Id, ResumeDirection, ResumeAction, ResumeId);
+        if (replacedAddress is not null)
+        {
+            if (Navigation.ToAbsoluteUri(Navigation.Uri).AbsoluteUri == replacedAddress)
+            {
+                entry = route;
+                return Task.CompletedTask;
+            }
+            replacedAddress = null;
+        }
         if (entry == route) return Task.CompletedTask;
         entry = route;
+        routeEntry++;
+        // B6: held positions last only while the reader stays in this view of the explorer. Another route entry (a link to
+        // another entity's graph, say, which the router gives to this same page) leaves it, after the reader was asked
+        // about anything unsaved (B15), so nothing held carries over to show as unsaved there. Replacing forgets the undo.
+        memory.Replace([]);
+        arrangementNotice = null;
+        arrangements.ForgetChanges();
+        arrangements.ForgetUnavailableFocus();
         CancelRead();
         scheduler.Cancel();
         history.Clear();
         frame = null;
+        moveStatus = null;
+        maximised = false;
+        frameStatus = null;
         diagramAvailable = false;
         diagramFailed = false;
         session = null;
@@ -244,12 +481,21 @@ else
         savedFocus = null;
         refreshed = false;
         DismissError();
+        // A new route entry opens afresh: an arrangement reached again through its link replaces the held positions (B14).
+        arrangements.Closed();
+        arrangements.ForgetViews();
+        if (Id is { } arrangement)
+        {
+            invalidEntry = false;
+            entryResume = null;
+            return Read(new(null, ReadKind.Arrangement, arrangement));
+        }
         var key = WorkspaceLinks.Decode(Key);
         invalidEntry = key is null || !WorkspaceLinks.CanGraph(key);
         var direction = WorkspaceLinks.IsGraphDirection(ResumeDirection) ? ResumeDirection! : "both";
         entryResume = ResumeDirection is null || WorkspaceLinks.IsGraphDirection(ResumeDirection)
             ? GraphEditorRequest.Parse(ResumeAction, ResumeId) : null;
-        return invalidEntry ? Task.CompletedTask : Read(new(new(key!, direction), ReadKind.First));
+        return invalidEntry ? Task.CompletedTask : Read(new(new(key!, direction), ReadKind.First, BestView: true));
     }
 
     private Task ChangeDirection(ChangeEventArgs args) =>
@@ -273,9 +519,11 @@ else
         frame = before with { Focus = key, SelectedId = id, InspectorOpen = inspect, InspectedFromList = false,
             ResumeEditor = null, DetachedRelationshipId = null, FocusRequest = 0 };
         refreshed = false;
+        arrangements.ForgetChanges();
         awaitingFlight = diagram is not null && !diagramFailed;
         scheduler.SetFocus(key);
         _ = scheduler.Expand(key);
+        ListViews(key);
         if (diagram is not null) await diagram.FlyToAsync(id);
     }
 
@@ -334,14 +582,24 @@ else
             return Task.CompletedTask;
 
         MarkStale();
-        return pending is { } active ? Read(active) : Task.CompletedTask;
+        return pending is { } active ? Read(active with { KeepHeld = true }) : Task.CompletedTask;
     }
 
     private Task LoadMore() => pending is null && frame is { View.OutOfDate: false } current && current.View.BusyCursors.ContainsKey(current.Focus)
         ? scheduler.LoadMore(current.Focus)
         : Task.CompletedTask;
 
-    private Task Reload() => frame is null ? Task.CompletedTask : Read(new(new GraphQuery(frame.Focus, frame.View.Direction), ReadKind.Reload));
+    // R18: Reload opens the arrangement again from its first page while the reader is at its focus, or when its paging was
+    // cut short or went stale (Review focus 3). After a Follow it reloads the followed focus, as any restart does (B6).
+    // Held positions survive either way.
+    private Task Reload()
+    {
+        if (frame is null) return Task.CompletedTask;
+        if (frame.View.Generation == arrangementGeneration && arrangements.Open is { } open &&
+            (frame.Focus == open.Focus || !arrangementPaged))
+            return Read(new(null, ReadKind.Arrangement, open.Id, KeepHeld: true));
+        return Read(new(new GraphQuery(frame.Focus, frame.View.Direction), ReadKind.Reload));
+    }
 
     private async Task Back()
     {
@@ -353,17 +611,25 @@ else
             return;
         }
         history.Pop();
-        CancelRead();
-        DismissError();
+        // The arrangement's later pages belong to this exploration, not to a focus, so they carry on loading across Back
+        // and expansion still starts after the last one.
+        if (!(OpensArrangement(pending) && !arrangementPaged && current.View.Generation == arrangementGeneration))
+            CancelRead();
+        // A later page's failure still describes this exploration, so its Retry stays to finish opening the arrangement.
+        if (!(OpensArrangement(failed) && !arrangementPaged && current.View.Generation == arrangementGeneration))
+            DismissError();
         refreshed = false;
+        arrangements.ForgetChanges();
         frame = current with { Focus = previous.Focus, SelectedId = previous.SelectedId, InspectorOpen = previous.InspectorOpen,
             InspectedFromList = false, ResumeEditor = null, FocusRequest = 0 };
         scheduler.SetFocus(previous.Focus);
+        ListViews(previous.Focus);
         if (diagram is not null && previous.Viewport is { } viewport) await diagram.RestoreViewportAsync(viewport);
     }
 
     private async Task Read(GraphRead read)
     {
+        GraphRead? fallback = null;
         CancelRead();
         var id = requestId;
         using var cancellation = new CancellationTokenSource();
@@ -372,6 +638,14 @@ else
         refreshed = false;
         awaitingFlight = false;
         DismissError();
+        restartViewport = null;
+        restartGeneration = -1;
+        if (read.Kind is ReadKind.Direction or ReadKind.Reload && read.Query is { } query && frame?.Focus == query.Focus && diagram is not null)
+        {
+            var captured = await diagram.CaptureViewportAsync();
+            if (id != requestId) return;
+            restartViewport = captured;
+        }
         try
         {
             if (session is null)
@@ -383,7 +657,17 @@ else
                 session = capability;
             }
 
-            var page = await Api.Traverse(read.Query.ToRequest(), cancellation.Token);
+            if (read.Kind == ReadKind.Arrangement)
+            {
+                await OpenArrangement(read.Arrangement!.Value, read.KeepHeld, id, cancellation.Token, picked: read.Picked);
+                return;
+            }
+            if (read.BestView)
+            {
+                await OpenBestView(read, id, cancellation.Token);
+                return;
+            }
+            var page = await Api.Traverse(read.Query!.ToRequest(), cancellation.Token);
             if (id != requestId) return;
             ApplyPage(read, page);
         }
@@ -391,10 +675,46 @@ else
         {
             // A later read owns the current view.
         }
+        catch (WorkspaceApiException problem) when (id == requestId && read.Picked && openedRequest != id &&
+            problem.Status == System.Net.HttpStatusCode.NotFound && ViewFocus is not null)
+        {
+            // R49: the view chosen in the picker was deleted after the picker listed it. Nothing on screen was replaced
+            // yet, so the frame, its explorer history, the held positions, the open arrangement and the address stay as
+            // they are, and the views are listed again without it.
+            arrangementNotice = "That view no longer exists.";
+            KeepUnfinishedArrangement();
+            ListViewsAgain();
+        }
+        catch (WorkspaceApiException problem) when (id == requestId && problem.Status == System.Net.HttpStatusCode.NotFound &&
+            frame is not null && (read is { Kind: ReadKind.Arrangement, KeepHeld: true } ||
+                openedRequest == id && (read.BestView || read.Picked)))
+        {
+            // R24: the open arrangement was deleted elsewhere while the reader had it on screen. Restarting it (Reload,
+            // Retry, a save's refresh or a new snapshot) keeps the view: nothing is open any more, and the graph reloads at
+            // the current focus and direction with the held positions as they are. As after a delete here (B10), the
+            // address names that graph rather than the deleted arrangement, and arriving there keeps the view.
+            // R49: so does a later page of a view the reader picked, or that an entity's entry chose: only a fresh route
+            // open by link clears the view (B12).
+            arrangements.Closed();
+            arrangements.ForgetChanges();
+            arrangementNotice = DeletedKept;
+            fallback = new(new GraphQuery(frame.Focus, frame.View.Direction), ReadKind.Reload);
+            ReplaceWithGraphAddress();
+            ListViewsAgain();
+        }
         catch (WorkspaceApiException problem) when (id == requestId)
         {
             error = problem;
             failed = read;
+            if (read.Picked && openedRequest != id) KeepUnfinishedArrangement();
+            else if (read.Kind == ReadKind.Arrangement && problem.Status == System.Net.HttpStatusCode.NotFound)
+            {
+                // The arrangement's link names one that is gone, so nothing of it stays on screen (B12), and there is no
+                // earlier focus of it to go back to.
+                scheduler.Cancel();
+                frame = null;
+                history.Clear();
+            }
         }
         catch (WorkspaceApiException)
         {
@@ -408,12 +728,15 @@ else
                 request = null;
             }
         }
+        if (fallback is not null) await Read(fallback);
     }
 
     private void ApplyPage(GraphRead read, TraversalResult page)
     {
-        var focus = read.Query.Focus;
+        var focus = read.Query!.Focus;
         var selection = WorkspaceLinks.GraphNodeId(focus);
+        arrangements.ForgetChanges();
+        arrangements.ForgetUnavailableFocus();
         if (read.Kind == ReadKind.Back)
         {
             history.Pop();
@@ -424,6 +747,7 @@ else
         view.MarkExpanding(focus);
         view.Merge(focus, page);
         diagramFailed = false;
+        restartGeneration = restartViewport is null ? -1 : view.Generation;
         if (read.Kind == ReadKind.Reload && frame is { InspectorOpen: true } current &&
             (current.DetachedRelationshipId is not null || view.Edges.Any(edge => edge.Id == current.SelectedId) ||
              view.Nodes.Keys.Any(key => WorkspaceLinks.GraphNodeId(key) == current.SelectedId)))
@@ -432,18 +756,20 @@ else
             _ = scheduler.Start(view, focus);
             return;
         }
-        if (read.Kind == ReadKind.First && session?.CanManage == true && entryResume is { } resume)
-        {
-            entryResume = null;
-            var relationshipId = resume.IsRelationship ? resume.ContributionId : null;
-            var selected = relationshipId is { } runtime ? WorkspaceLinks.GraphRuntimeId(runtime) : selection;
-            frame = new(view, focus, selected, InspectorOpen: true, ResumeEditor: resume, DetachedRelationshipId: relationshipId);
-        }
-        else
-        {
-            frame = new(view, focus, selection);
-        }
+        frame = read.Kind == ReadKind.First ? EntryFrame(view, focus) : new(view, focus, selection);
         _ = scheduler.Start(view, focus);
+        ListViews(focus);
+    }
+
+    // A route entry's first frame reopens the editor a sign-in interrupted, whichever view the entity opened on.
+    private Frame EntryFrame(GraphExploration view, PublishedKey focus)
+    {
+        var selection = WorkspaceLinks.GraphNodeId(focus);
+        if (session?.CanManage != true || entryResume is not { } resume) return new(view, focus, selection);
+        entryResume = null;
+        var relationshipId = resume.IsRelationship ? resume.ContributionId : null;
+        var selected = relationshipId is { } runtime ? WorkspaceLinks.GraphRuntimeId(runtime) : selection;
+        return new(view, focus, selected, InspectorOpen: true, ResumeEditor: resume, DetachedRelationshipId: relationshipId);
     }
 
     private void MarkStale()
@@ -474,11 +800,22 @@ else
         pending = null;
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
+        disposed = true;
         CancelRead();
+        arrangements.ForgetViews();
         scheduler.Changed -= OnExpansionChanged;
+        memory.ForgetUndo();
         scheduler.Cancel();
         history.Clear();
+        await ReleaseLeavingGuards();
+        if (pageMaximised)
+        {
+            pageMaximised = false;
+            try { await JS.InvokeVoidAsync("graphExplorer.setMaximised", false, null); }
+            catch (Exception problem) when (problem is JSException or JSDisconnectedException or TaskCanceledException) { }
+        }
+        frameCallbacks?.Dispose();
     }
 }

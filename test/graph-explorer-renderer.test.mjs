@@ -150,11 +150,12 @@ async function headlessRenderer(options = {}) {
   const cy = cytoscape({ headless: true });
   const frames = [];
   const reports = [];
-  const renderer = createRenderer(cy, { candidates: (...report) => reports.push(report) }, {
+  const { callbacks = {}, ...rendererOptions } = options;
+  const renderer = createRenderer(cy, { candidates: (...report) => reports.push(report), ...callbacks }, {
     requestFrame: callback => { frames.push(callback); return frames.length; },
     cancelFrame: handle => { frames[handle - 1] = null; },
     extent: () => ({ x1: -10000, y1: -10000, w: 20000, h: 20000 }),
-    ...options
+    ...rendererOptions
   });
   const flush = () => { while (frames.some(Boolean)) frames.splice(0).forEach(callback => callback?.()); };
   return { cy, renderer, frames, reports, flush };
@@ -380,6 +381,22 @@ test('restoring a viewport sets pan and zoom and offers no candidates', async ()
   }
 });
 
+test('a restore after a new generation render is not followed by a fit', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    renderer.render(modelOf(2, 1, ['a', 'b'], [['a', 'b']]));
+    renderer.restoreViewport({ pan: { x: 30, y: 50 }, zoom: 1.5 });
+    flush();
+    assert.deepEqual(cy.pan(), { x: 30, y: 50 });
+    assert.equal(cy.zoom(), 1.5);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
 test('metrics include the earliest pending input and first completed page', async () => {
   const { createGraphMetrics } = await import(new URL('graph-diagram.mjs', web));
   const frames = [];
@@ -487,4 +504,584 @@ test('a fly always ends with one report after the view settles, even when nothin
     renderer.dispose();
     cy.destroy();
   }
+});
+
+test('a held node arrives at its held spot and placement goes around it', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']], { held: { b: { x: 900, y: 40 } } }));
+    flush();
+    assert.deepEqual(cy.getElementById('b').position(), { x: 900, y: 40 });
+    const { cellKey } = await import(new URL('graph-diagram.mjs', web));
+    assert.notEqual(cellKey(cy.getElementById('c').position()), cellKey({ x: 900, y: 40 }));
+    renderer.render(modelOf(2, 1, ['a', 'b'], [['a', 'b']], { held: { b: { x: 900, y: 40 } } }));
+    flush();
+    assert.deepEqual(cy.getElementById('b').position(), { x: 900, y: 40 });
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('holdNode frees the old cell only when no other node is in it, and takes the new one', async () => {
+  const { holdNode, cellKey } = await import(new URL('graph-diagram.mjs', web));
+  const state = { positions: {}, occupancy: new Set() };
+  holdNode(state, 'b', 10, 10);
+  holdNode(state, 'd', 20, 20);
+  assert.equal(state.occupancy.size, 1);
+  holdNode(state, 'b', 0, 300);
+  assert.ok(state.occupancy.has(cellKey({ x: 10, y: 10 })));
+  assert.ok(state.occupancy.has(cellKey({ x: 0, y: 300 })));
+  assert.deepEqual(state.positions.b, { x: 0, y: 300 });
+  holdNode(state, 'd', 500, 500);
+  assert.equal(state.occupancy.has(cellKey({ x: 10, y: 10 })), false);
+});
+
+test('a held delta moves an already drawn node and nothing else, without reporting a move', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']]));
+    flush();
+    const before = { a: cy.getElementById('a').position(), c: cy.getElementById('c').position() };
+    renderer.render(modelOf(1, 2, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']], { held: { b: { x: -700, y: 55 } } }));
+    flush();
+    assert.deepEqual(cy.getElementById('b').position(), { x: -700, y: 55 });
+    assert.deepEqual(cy.getElementById('a').position(), before.a);
+    assert.deepEqual(cy.getElementById('c').position(), before.c);
+    assert.deepEqual(renderer.positions.b, { x: -700, y: 55 });
+    assert.deepEqual(moves, []);
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('dragfree reports each node that moved as { id, x, y }', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    cy.getElementById('b').position({ x: 321, y: 123 });
+    cy.getElementById('b').emit('dragfree');
+    assert.deepEqual(moves, [[{ id: 'b', x: 321, y: 123 }]]);
+    assert.deepEqual(renderer.positions.b, { x: 321, y: 123 });
+    cy.getElementById('b').emit('dragfree');
+    assert.equal(moves.length, 1);
+    renderer.hold('a', 5, 6);
+    assert.deepEqual(moves[1], [{ id: 'a', x: 5, y: 6 }]);
+    assert.deepEqual(cy.getElementById('a').position(), { x: 5, y: 6 });
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('a group drag holds every selected node and keeps their offsets', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']]));
+    flush();
+    const [a, b, c] = ['a', 'b', 'c'].map(id => cy.getElementById(id));
+    const before = { a: { ...a.position() }, b: { ...b.position() }, c: { ...c.position() } };
+    b.select(); c.select();
+    // Cytoscape moves the whole selection when one selected node is dragged.
+    b.position({ x: before.b.x + 100, y: before.b.y + 50 });
+    c.position({ x: before.c.x + 100, y: before.c.y + 50 });
+    b.emit('dragfree');
+    assert.equal(moves.length, 1);
+    assert.deepEqual(moves[0].map(m => m.id).sort(), ['b', 'c']);
+    const [mb, mc] = ['b', 'c'].map(id => moves[0].find(m => m.id === id));
+    assert.deepEqual({ x: mc.x - mb.x, y: mc.y - mb.y }, { x: before.c.x - before.b.x, y: before.c.y - before.b.y });
+    assert.deepEqual(renderer.positions.c, { x: mc.x, y: mc.y });
+    assert.deepEqual(a.position(), before.a);
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('after a plain click selects another node only that node is selected and a drag reports only it', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']]));
+    flush();
+    const [a, b, c] = ['a', 'b', 'c'].map(id => cy.getElementById(id));
+    a.select(); b.select();
+    // Cytoscape's 'single' selection replaces the selection on a plain click: unselect the rest, select the target.
+    cy.$(':selected').unmerge(c).unselect(); c.select();
+    assert.deepEqual(cy.$(':selected').map(n => n.id()), ['c']);
+    const before = { ...b.position() };
+    c.position({ x: c.position().x + 40, y: c.position().y + 20 });
+    c.emit('dragfree');
+    assert.deepEqual(moves[0].map(m => m.id), ['c']);
+    assert.deepEqual(b.position(), before);
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('the diagram selects with shift and a box, pans on a plain drag, and a background tap clears the selection', async () => {
+  const { interactionOptions, bindGraphActions } = await import(new URL('graph-diagram.mjs', web));
+  assert.equal(interactionOptions.boxSelectionEnabled, true);
+  assert.equal(interactionOptions.selectionType, 'single');
+  assert.equal(interactionOptions.autounselectify, false);
+  assert.equal(interactionOptions.autoungrabify, false);
+  assert.notEqual(interactionOptions.userPanningEnabled, false);
+  const { default: cytoscape } = await import(new URL('cytoscape.esm.min.mjs', vendor));
+  const cy = cytoscape({ headless: true, elements: [{ data: { id: 'a' } }, { data: { id: 'b' } }] });
+  try {
+    bindGraphActions(cy, { inspect: () => {}, follow: () => {} });
+    cy.nodes().select();
+    assert.equal(cy.$(':selected').length, 2);
+    cy.emit({ type: 'tap', position: { x: 0, y: 0 } });
+    assert.equal(cy.$(':selected').length, 0);
+    assert.equal(cy.userPanningEnabled(), true);
+  } finally { cy.destroy(); }
+});
+
+test('metrics record the longest drag gap separately from input', async () => {
+  const { createGraphMetrics } = await import(new URL('graph-diagram.mjs', web));
+  const frames = [];
+  let now = 0;
+  const m = createGraphMetrics(() => now, callback => frames.push(callback));
+  m.open(0);
+  m.drag(100);
+  now = 220;
+  frames.splice(0).forEach(fn => fn());
+  const view = m.snapshot();
+  assert.equal(view.longestDragGapMs, 120);
+  assert.equal(view.longestInputGapMs, 0);
+});
+
+test('a held position applies to a node that arrives in a later render of the generation', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    const { cellKey } = await import(new URL('graph-diagram.mjs', web));
+    renderer.render(modelOf(1, 1, ['a'], [], { held: { b: { x: 900, y: 40 } } }));
+    flush();
+    renderer.render(modelOf(1, 2, ['a', 'b'], [['a', 'b']]));
+    flush();
+    assert.deepEqual(cy.getElementById('b').position(), { x: 900, y: 40 });
+    renderer.render(modelOf(1, 3, ['a', 'b', 'c'], [['b', 'c']]));
+    flush();
+    assert.notEqual(cellKey(cy.getElementById('c').position()), cellKey({ x: 900, y: 40 }));
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('held nodes arriving together still add at most 60 elements a frame', async () => {
+  const { cy, renderer, frames } = await headlessRenderer();
+  try {
+    const ids = ['a', ...Array.from({ length: 100 }, (_, i) => 'h' + i)];
+    const held = Object.fromEntries(ids.map((id, i) => [id, { x: i * 200, y: 5000 }]));
+    renderer.render(modelOf(1, 1, ids, ids.slice(1).map(id => ['a', id]), { held }));
+    const sizes = [];
+    let previous = 0;
+    while (frames.some(Boolean)) {
+      frames.splice(0).forEach(callback => callback?.());
+      sizes.push(cy.elements().length - previous);
+      previous = cy.elements().length;
+    }
+    assert.ok(sizes.length > 1 && sizes.every(size => size <= 60), sizes.join());
+    assert.equal(cy.nodes().length, 101);
+    assert.deepEqual(cy.getElementById('h7').position(), { x: 1600, y: 5000 });
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('holding an id the renderer does not know does nothing', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    renderer.hold('ghost', 5, 6);
+    assert.equal(moves.length, 0);
+    assert.equal(Object.hasOwn(renderer.positions, 'ghost'), false);
+    renderer.render(modelOf(1, 2, ['a', 'b', 'ghost'], [['a', 'b']]));
+    flush();
+    assert.equal(cy.getElementById('ghost').empty(), false);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('moveBy shifts a node and reports the new spot', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    const { x, y } = cy.getElementById('b').position();
+    renderer.moveBy('b', 10, -50);
+    assert.deepEqual(moves, [[{ id: 'b', x: x + 10, y: y - 50 }]]);
+    assert.deepEqual(cy.getElementById('b').position(), { x: x + 10, y: y - 50 });
+    renderer.moveBy('ghost', 10, 0);
+    assert.equal(moves.length, 1);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('armMove then a background tap places the node exactly there, once', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    assert.equal(renderer.tapBackground({ x: 1, y: 1 }), false);
+    renderer.armMove('b');
+    assert.equal(renderer.tapBackground({ x: 333.5, y: -42 }), true);
+    assert.deepEqual(cy.getElementById('b').position(), { x: 333.5, y: -42 });
+    assert.deepEqual(moves, [[{ id: 'b', x: 333.5, y: -42 }]]);
+    assert.equal(renderer.tapBackground({ x: 9, y: 9 }), false);
+    assert.equal(moves.length, 1);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('disarm makes the next background tap do nothing', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    renderer.armMove('b');
+    renderer.disarm();
+    assert.equal(renderer.tapBackground({ x: 9, y: 9 }), false);
+    assert.equal(moves.length, 0);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('a move or drag of the armed node disarms it so the next background tap does nothing', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']]));
+    flush();
+    renderer.armMove('b');
+    renderer.moveBy('b', 10, 0);
+    assert.equal(moves.length, 1);
+    assert.equal(renderer.tapBackground({ x: 9, y: 9 }), false);
+    assert.equal(moves.length, 1);
+    renderer.armMove('b');
+    cy.getElementById('b').position({ x: 77, y: 88 });
+    cy.getElementById('b').emit('dragfree');
+    assert.equal(moves.length, 2);
+    assert.equal(renderer.tapBackground({ x: 9, y: 9 }), false);
+    renderer.armMove('b');
+    renderer.moveBy('c', 1, 1);
+    assert.equal(renderer.tapBackground({ x: 5, y: 6 }), false);
+  } finally {
+    renderer.dispose();
+    cy.destroy();
+  }
+});
+
+test('a new exploration keeps the unheld focus at the origin and places unheld neighbours around it', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a'], []));
+    flush();
+    renderer.render(modelOf(2, 1, ['a', 'b', 'c', 'd'], [['a', 'b'], ['a', 'c'], ['a', 'd']], { held: { b: { x: 2000, y: 1500 } } }));
+    flush();
+    assert.deepEqual(cy.getElementById('a').position(), { x: 0, y: 0 });
+    assert.deepEqual(cy.getElementById('b').position(), { x: 2000, y: 1500 });
+    for (const id of ['c', 'd']) {
+      const { x, y } = cy.getElementById(id).position();
+      assert.ok(Math.hypot(x, y) <= 181, `${id} at ${x},${y} is not around the focus`);
+    }
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('a node that is held before it is drawn is drawn at the held spot and the renderer goes idle', async () => {
+  let idle = 0;
+  const { cy, renderer, frames } = await headlessRenderer({ callbacks: { idle: () => idle++ } });
+  try {
+    const ids = ['a', ...Array.from({ length: 100 }, (_, i) => 'n' + i)];
+    renderer.render(modelOf(1, 1, ids, ids.slice(1).map(id => ['a', id])));
+    frames.splice(0).forEach(callback => callback?.());
+    assert.equal(cy.getElementById('n90').empty(), true);
+    renderer.hold('n90', 4321, -1234);
+    let rounds = 0;
+    while (frames.some(Boolean) && rounds++ < 20) frames.splice(0).forEach(callback => callback?.());
+    assert.ok(rounds < 20, 'the renderer kept asking for frames');
+    assert.deepEqual(cy.getElementById('n90').position(), { x: 4321, y: -1234 });
+    assert.equal(renderer.pending, 0);
+    assert.ok(idle > 0);
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('an echo of the current held spot does not snap a node that is being dragged', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    renderer.hold('b', 300, 40);
+    cy.getElementById('b').position({ x: 350, y: 90 });   // mid-drag: no dragfree yet
+    renderer.render(modelOf(1, 2, ['a', 'b'], [['a', 'b']], { held: { b: { x: 300, y: 40 } } }));
+    flush();
+    assert.deepEqual(cy.getElementById('b').position(), { x: 350, y: 90 });
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('a held delta does not move a node the reader is holding with the pointer', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    const node = cy.getElementById('b');
+    node.position({ x: 350, y: 90 });
+    node._private.grabbed = true;
+    assert.equal(node.grabbed(), true);
+    renderer.render(modelOf(1, 2, ['a', 'b'], [['a', 'b']], { held: { b: { x: -500, y: -500 } } }));
+    flush();
+    assert.deepEqual(node.position(), { x: 350, y: 90 });
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('a keyboard move of another node cancels Move, so a later background tap moves nothing', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'x', 'y'], [['a', 'x'], ['a', 'y']]));
+    flush();
+    const before = cy.getElementById('x').position();
+    renderer.armMove('x');
+    renderer.moveBy('y', 10, 0);
+    assert.equal(renderer.tapBackground({ x: 999, y: 999 }), false);
+    assert.deepEqual(cy.getElementById('x').position(), before);
+    assert.deepEqual(moves.map(list => list[0].id), ['y']);
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('arrow keys are claimed only without Alt, Ctrl or Meta, on the host, while a node is inspected', async () => {
+  const { claimsArrowKey } = await import(new URL('graph-diagram.mjs', web));
+  const host = { dataset: { graphInspecting: 'true' } };
+  const key = (extra = {}) => ({ target: host, key: 'ArrowLeft', altKey: false, ctrlKey: false, metaKey: false, ...extra });
+  assert.equal(claimsArrowKey(key(), host), true);
+  assert.equal(claimsArrowKey(key({ shiftKey: true }), host), true);
+  assert.equal(claimsArrowKey(key({ altKey: true }), host), false);
+  assert.equal(claimsArrowKey(key({ ctrlKey: true }), host), false);
+  assert.equal(claimsArrowKey(key({ metaKey: true }), host), false);
+  assert.equal(claimsArrowKey(key({ key: 'a' }), host), false);
+  assert.equal(claimsArrowKey(key({ target: {} }), host), false);
+  assert.equal(claimsArrowKey(key(), { dataset: {} }), false);
+});
+
+async function sizedCy() {
+  const { default: cytoscape } = await import(new URL('cytoscape.esm.min.mjs', vendor));
+  const cy = cytoscape({ headless: true });
+  const size = { w: 800, h: 600 };
+  cy.width = () => size.w; cy.height = () => size.h; cy.resize = () => cy;
+  return { cy, size };
+}
+
+test('a resize keeps the same graph point at the centre and the zoom', async () => {
+  const { keepCentre } = await import(new URL('graph-diagram.mjs', web));
+  const { cy, size } = await sizedCy();
+  try {
+    cy.zoom(1.5); cy.pan({ x: 100, y: -40 });
+    const centre = () => ({ x: (size.w / 2 - cy.pan().x) / cy.zoom(), y: (size.h / 2 - cy.pan().y) / cy.zoom() });
+    const before = centre();
+    keepCentre(cy, () => { size.w = 1600; size.h = 1000; });
+    assert.ok(Math.abs(centre().x - before.x) <= 1 && Math.abs(centre().y - before.y) <= 1);
+    assert.equal(cy.zoom(), 1.5);
+  } finally {
+    cy.destroy();
+  }
+});
+
+test('restoring a view captured at another size puts the same point at the centre', async () => {
+  const { captureView, restoreView } = await import(new URL('graph-diagram.mjs', web));
+  const { cy, size } = await sizedCy();
+  try {
+    cy.zoom(0.8); cy.pan({ x: 55, y: 20 });
+    const view = captureView(cy);
+    size.w = 375; size.h = 812;
+    cy.zoom(2); cy.pan({ x: 0, y: 0 });
+    restoreView(cy, view);
+    const after = captureView(cy);
+    assert.ok(Math.abs(after.centreX - view.centreX) <= 1 && Math.abs(after.centreY - view.centreY) <= 1);
+    assert.ok(Math.abs(after.zoom - view.zoom) <= view.zoom * 0.01);
+  } finally {
+    cy.destroy();
+  }
+});
+
+test('restoring a view whose zoom is outside the allowed range clamps it first and still centres the point', async () => {
+  const { default: cytoscape } = await import(new URL('cytoscape.esm.min.mjs', vendor));
+  const { captureView, restoreView } = await import(new URL('graph-diagram.mjs', web));
+  for (const [zoom, expected] of [[10, 3], [0.01, 0.08]]) {
+    const cy = cytoscape({ headless: true, minZoom: 0.08, maxZoom: 3 });
+    cy.width = () => 800; cy.height = () => 600;
+    try {
+      restoreView(cy, { centreX: 120, centreY: -45, zoom });
+      const after = captureView(cy);
+      assert.equal(cy.zoom(), expected);
+      assert.ok(Math.abs(after.centreX - 120) <= 1e-9 && Math.abs(after.centreY + 45) <= 1e-9,
+        `zoom ${zoom}: centre ${after.centreX}, ${after.centreY}`);
+    } finally {
+      cy.destroy();
+    }
+  }
+});
+
+test('a resize observed after teardown leaves a destroyed Cytoscape alone', async () => {
+  const { followResize } = await import(new URL('graph-diagram.mjs', web));
+  const { cy } = await sizedCy();
+  let resized = 0;
+  cy.resize = () => { resized++; return cy; };
+  followResize(cy, false);
+  assert.equal(resized, 1);
+  followResize(cy, true);
+  assert.equal(resized, 1);
+  cy.destroy();
+  assert.doesNotThrow(() => followResize(cy, false));
+  assert.equal(resized, 1);
+});
+
+test('a new generation with a saved view centres that point at its zoom instead of fitting', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    cy.width = () => 800; cy.height = () => 600;
+    let fits = 0;
+    const fit = cy.fit.bind(cy);
+    cy.fit = (...args) => { fits++; return fit(...args); };
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']], { view: { centreX: 50, centreY: 60, zoom: 2 } }));
+    flush();
+    assert.equal(cy.zoom(), 2);
+    assert.deepEqual(cy.pan(), { x: 400 - 50 * 2, y: 300 - 60 * 2 });
+    assert.equal(fits, 0);
+    renderer.render(modelOf(2, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    assert.equal(fits, 1, 'a later generation without a view fits as before');
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('1,500 held nodes of a saved arrangement are drawn at their spots within the frame budget', async () => {
+  const { cy, renderer, frames } = await headlessRenderer();
+  try {
+    const ids = ['focus', ...Array.from({ length: 1499 }, (_, i) => 's' + i)];
+    const held = Object.fromEntries(ids.map((id, i) => [id, { x: i * 10, y: 0 }]));
+    renderer.render(modelOf(1, 1, ids, ids.slice(1).map(id => ['focus', id]), { held }));
+    const sizes = [];
+    let previous = 0;
+    while (frames.some(Boolean)) {
+      frames.splice(0).forEach(callback => callback?.());
+      sizes.push(cy.elements().length - previous);
+      previous = cy.elements().length;
+    }
+    assert.ok(sizes.every(size => size <= 60), sizes.join());
+    assert.equal(cy.nodes().length, 1500);
+    assert.equal(cy.edges().length, 1499);
+    for (const [id, spot] of Object.entries(held)) assert.deepEqual(cy.getElementById(id).position(), spot);
+    assert.equal(renderer.pending, 0);
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('holdNode keeps a count per cell, so a hold frees and takes cells without scanning every position', async () => {
+  const { holdNode, cellKey } = await import(new URL('graph-diagram.mjs', web));
+  const spots = {};
+  // Reading or writing one position is allowed; listing them all is the scan a hold must not do.
+  const positions = new Proxy(spots, { ownKeys: () => { throw new Error('holdNode scanned every position'); } });
+  const state = { positions, occupancy: new Set(), counts: new Map() };
+  const shared = cellKey({ x: 10, y: 10 });
+  holdNode(state, 'b', 10, 10);
+  holdNode(state, 'd', 20, 20);
+  assert.equal(state.counts.get(shared), 2);
+  holdNode(state, 'b', 0, 300);
+  assert.equal(state.counts.get(shared), 1);
+  assert.ok(state.occupancy.has(shared), 'd still sits in the shared cell');
+  assert.equal(state.counts.get(cellKey({ x: 0, y: 300 })), 1);
+  holdNode(state, 'd', 500, 500);
+  assert.equal(state.occupancy.has(shared), false);
+  assert.equal(state.counts.has(shared), false);
+  holdNode(state, 'd', 510, 510);
+  assert.equal(state.counts.get(cellKey({ x: 500, y: 500 })), 1, 'a move within a cell keeps one count');
+  assert.deepEqual(spots.d, { x: 510, y: 510 });
+});
+
+test('moving a held node out of a cell an automatically placed node shares keeps that cell taken', async () => {
+  const { cellKey } = await import(new URL('graph-diagram.mjs', web));
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b'], [['a', 'b']]));
+    flush();
+    const spot = cy.getElementById('b').position();
+    renderer.render(modelOf(1, 2, ['a', 'b', 'c'], [['a', 'b'], ['b', 'c']], { held: { c: { x: spot.x + 1, y: spot.y + 1 } } }));
+    flush();
+    renderer.hold('c', 5000, 5000);
+    renderer.render(modelOf(1, 3, ['a', 'b', 'c', 'd'], [['a', 'b'], ['b', 'c'], ['a', 'd']]));
+    flush();
+    assert.notEqual(cellKey(cy.getElementById('d').position()), cellKey(spot));
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('nodes new to an arrangement are marked with a class and an "(new)" label until a later list leaves them out', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']], { newToArrangement: ['c'] }));
+    flush();
+    const c = cy.getElementById('c');
+    assert.equal(c.hasClass('new-to-arrangement'), true);
+    assert.equal(c.data('label'), 'c (new)');
+    assert.equal(cy.getElementById('b').hasClass('new-to-arrangement'), false);
+    assert.equal(cy.getElementById('b').data('label'), 'b');
+
+    // A model without the list leaves the marks as they are, even when it resends the node.
+    renderer.render({ ...modelOf(1, 2, ['c'], []), focus: 'a' });
+    flush();
+    assert.equal(c.hasClass('new-to-arrangement'), true);
+    assert.equal(c.data('label'), 'c (new)');
+
+    renderer.render({ ...modelOf(1, 3, [], []), focus: 'a', newToArrangement: [] });
+    flush();
+    assert.equal(c.hasClass('new-to-arrangement'), false);
+    assert.equal(c.data('label'), 'c');
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('the "(new)" mark ends the entity name on the first line, and applies to a node that arrives later', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a'], [], { newToArrangement: ['d'] }));
+    flush();
+    const later = modelOf(1, 2, ['a', 'd'], [['a', 'd']]);
+    later.nodes[1].label = 'Order\nfixture/sales';
+    renderer.render(later);
+    flush();
+    const d = cy.getElementById('d');
+    assert.equal(d.hasClass('new-to-arrangement'), true);
+    assert.equal(d.data('label'), 'Order (new)\nfixture/sales');
+    // A new exploration starts without marks.
+    renderer.render(modelOf(2, 1, ['a', 'd'], [['a', 'd']]));
+    flush();
+    assert.equal(cy.getElementById('d').hasClass('new-to-arrangement'), false);
+    assert.equal(cy.getElementById('d').data('label'), 'd');
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('an entity new to an arrangement has a 3px dotted outline in the ink colour, not a colour of its own', async () => {
+  const { diagramStyles } = await import(new URL('graph-diagram.mjs', web));
+  const styles = diagramStyles('#111111', '#ffffff');
+  const mark = styles.find(rule => rule.selector === 'node.new-to-arrangement');
+  // An outline, outside the border, so the border keeps the cues it carries (failed, inspected).
+  assert.deepEqual(mark?.style, { 'outline-style': 'dotted', 'outline-width': 3, 'outline-color': '#111111' });
+});
+
+test('an entity that failed and is new to an arrangement keeps both its dashed border and its dotted mark', async () => {
+  const { default: cytoscape } = await import(new URL('cytoscape.esm.min.mjs', vendor));
+  const { diagramStyles } = await import(new URL('graph-diagram.mjs', web));
+  const cy = cytoscape({ headless: true, styleEnabled: true, style: diagramStyles('#111111', '#ffffff'), elements: [
+    { group: 'nodes', data: { id: 'a', label: 'A' }, classes: 'failed new-to-arrangement inspected' },
+    { group: 'nodes', data: { id: 'b', label: 'B' }, classes: 'failed' }
+  ] });
+  try {
+    const a = cy.getElementById('a');
+    assert.equal(a.style('border-style'), 'dashed');
+    assert.equal(a.style('outline-style'), 'dotted');
+    assert.equal(a.style('outline-width'), '3px');
+    // The inspected border still wins its colour and width.
+    assert.equal(a.style('border-width'), '4px');
+    assert.equal(cy.getElementById('b').style('outline-width'), '0px');
+  } finally { cy.destroy(); }
 });

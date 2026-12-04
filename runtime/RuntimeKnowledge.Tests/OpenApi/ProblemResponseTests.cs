@@ -16,6 +16,8 @@ public sealed class ProblemResponseTests
     [InlineData("versionConflict", 409)] [InlineData("staleCursor", 409)]
     [InlineData("snapshotUnavailable", 503)] [InlineData("writesPaused", 503)] [InlineData("searchUnavailable", 503)]
     [InlineData("invalidLimit", 422)] [InlineData("invalidCommand", 422)] [InlineData("invalidBundle", 422)]
+    [InlineData("arrangementNotFound", 404)] [InlineData("arrangementNameTaken", 409)] [InlineData("arrangementNotAllowed", 403)]
+    [InlineData("invalidArrangement", 422)]
     public void StatusForKeepsTheExistingMap(string code, int status) => Assert.Equal(status, ProblemResponses.StatusFor(code));
 
     [Theory]

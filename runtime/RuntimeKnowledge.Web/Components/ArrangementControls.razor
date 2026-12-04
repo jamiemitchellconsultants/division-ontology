@@ -1,0 +1,777 @@
+@using Microsoft.JSInterop
+@inject WorkspaceClient Api
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@implements IDisposable
+
+@* B8-B10, B12, B16-B20: save, save as, save as shared, rename, delete, default marking and copy link for the explorer's
+   graph, and what a save refused for a newer version offers (ArrangementControls.Conflicts.cs). The dialogs stay inside
+   the explorer frame, so the page script sees an open one and leaves Escape to it rather than restoring a maximised graph.
+   No button is disabled while a request runs: a disabled button cannot take focus back from a closing dialog (Q5), so
+   each handler refuses to start a second request instead, and the buttons that refuse say so with aria-disabled. *@
+<div class="actions" role="group" aria-label="Arrangement" data-arrangement-controls>
+    @if (CanSave)
+    {
+        @if (Changeable)
+        {
+            <button type="button" data-arrangement-save @ref="saveButton" disabled="@Loading" aria-disabled="@Busy" @onclick="Save">Save</button>
+        }
+        <button type="button" data-arrangement-save-as @ref="saveAsButton" disabled="@Loading" aria-disabled="@Busy" @onclick="() => Ask(Prompt.SaveAs)">Save as</button>
+        @if (Manages)
+        {
+            <button type="button" data-arrangement-save-as-shared @ref="saveAsSharedButton" disabled="@Loading" aria-disabled="@Busy" @onclick="() => Ask(Prompt.SaveAsShared)">Save as shared</button>
+        }
+    }
+    @if (Changeable)
+    {
+        <button type="button" data-arrangement-rename @ref="renameButton" aria-disabled="@Busy" @onclick="() => Ask(Prompt.Rename)">Rename</button>
+        @* R32: a delete while later pages still load would close an arrangement that is still being opened. *@
+        <button type="button" data-arrangement-delete @ref="deleteButton" disabled="@Loading" aria-disabled="@Busy" @onclick="() => Ask(Prompt.Delete)">Delete</button>
+    }
+    @if (Markable is { } markable)
+    {
+        @* One button that changes its action, so focus stays on it when marking or clearing switches it over (Q5). *@
+        <button type="button" data-arrangement-default="@(markable.IsDefault ? "clear" : "mark")" @ref="defaultButton" disabled="@Loading"
+            aria-disabled="@Busy" @onclick="ToggleDefault">@(markable.IsDefault ? "Clear default" : "Mark as default")</button>
+    }
+    @if (Open is not null)
+    {
+        <button type="button" data-arrangement-copy-link @onclick="CopyLink">Copy link</button>
+    }
+</div>
+<p role="status" aria-live="polite" data-arrangement-status>@status</p>
+@if (StaleOffer is not null)
+{
+    @* R64: a rename, delete or default marking refused for a newer version offers the way on. *@
+    <button type="button" data-arrangement-open-newer @ref="openNewerButton" aria-disabled="@Busy" @onclick="OpenStaleNewer">Open newer</button>
+}
+
+<dialog @ref="nameDialog" class="graph-arrangement-dialog" data-arrangement-name-dialog aria-labelledby="arrangement-name-title"
+    data-arrangement-busy="@(busy ? "true" : null)" @onclose="() => Closed(nameDialog)">
+    @if (prompt is Prompt.SaveAs or Prompt.SaveAsShared or Prompt.Rename)
+    {
+        <form @onsubmit="SubmitName">
+            <h2 id="arrangement-name-title">@(prompt switch
+            {
+                Prompt.Rename => "Rename the arrangement",
+                Prompt.SaveAsShared => "Save as a new shared arrangement",
+                _ => "Save as a new arrangement"
+            })</h2>
+            <label>Name
+                <input @ref="nameInput" @bind="name" maxlength="100" autofocus autocomplete="off" aria-describedby="arrangement-name-status" />
+            </label>
+            <p id="arrangement-name-status" role="status" aria-live="polite" data-arrangement-dialog-status>@dialogStatus</p>
+            <div class="actions">
+                @if (clash)
+                {
+                    <button type="button" data-arrangement-pick-another @ref="pickAnotherButton" aria-disabled="@Busy" @onclick="PickAnother">Pick another name</button>
+                    @if (prompt is Prompt.SaveAs or Prompt.SaveAsShared)
+                    {
+                        <button type="button" data-arrangement-replace aria-disabled="@Busy" @onclick="Replace">Replace</button>
+                    }
+                }
+                else
+                {
+                    <button type="submit" aria-disabled="@Busy">@(prompt == Prompt.Rename ? "Rename arrangement" : "Save arrangement")</button>
+                }
+                <button type="button" data-arrangement-cancel @onclick="ClosePrompt">Cancel</button>
+            </div>
+        </form>
+    }
+</dialog>
+
+<dialog @ref="deleteDialog" class="graph-arrangement-dialog" data-arrangement-delete-dialog aria-labelledby="arrangement-delete-title"
+    aria-describedby="arrangement-delete-warning"
+    data-arrangement-busy="@(busy ? "true" : null)" @onclose="() => Closed(deleteDialog)">
+    @if (prompt == Prompt.Delete && Open is { } doomed)
+    {
+        <h2 id="arrangement-delete-title">Delete “@doomed.Name”?</h2>
+        <p id="arrangement-delete-warning">Deleting cannot be undone, and its link will stop working. The graph stays as it is.</p>
+        <p role="status" aria-live="polite" data-arrangement-dialog-status>@dialogStatus</p>
+        <div class="actions">
+            <button type="button" data-arrangement-confirm-delete aria-disabled="@Busy" @onclick="ConfirmDelete">Delete arrangement</button>
+            <button type="button" data-arrangement-cancel autofocus @onclick="ClosePrompt">Cancel</button>
+        </div>
+    }
+</dialog>
+
+@* B18: saving a default arrangement with a different focus stops it being the old focus's default, so the manager is told
+   before anything is sent. *@
+<dialog @ref="refocusDialog" class="graph-arrangement-dialog" data-arrangement-refocus-dialog aria-labelledby="arrangement-refocus-title"
+    aria-describedby="arrangement-refocus-warning"
+    data-arrangement-busy="@(busy ? "true" : null)" @onclose="() => Closed(refocusDialog)">
+    @if (prompt == Prompt.Refocus && refocusing is { Open: var moving })
+    {
+        <h2 id="arrangement-refocus-title">Save “@moving.Name”?</h2>
+        <p id="arrangement-refocus-warning" data-arrangement-refocus-warning>@($"This will stop being the default for {Label(moving.Focus)}.")</p>
+        <p role="status" aria-live="polite" data-arrangement-dialog-status>@dialogStatus</p>
+        <div class="actions">
+            <button type="button" data-arrangement-confirm-save aria-disabled="@Busy" @onclick="ConfirmSave">Save arrangement</button>
+            <button type="button" data-arrangement-cancel autofocus @onclick="ClosePrompt">Cancel</button>
+        </div>
+    }
+</dialog>
+
+<SaveConflict @ref="conflictDialog" Name="@(prompt == Prompt.Conflict ? conflicted?.Name : null)" Confirming="confirmingReplace" Busy="busy"
+    Status="@(prompt == Prompt.Conflict ? dialogStatus : null)" OnSaveAs="ConflictSaveAs" OnOpenNewer="OpenNewer" OnReplace="AskReplace"
+    OnConfirmReplace="ConfirmReplace" OnCancel="ClosePrompt" OnClose="() => Closed(ConflictElement)" />
+
+@code {
+    /// <summary>The arrangement the explorer has open, if any.</summary>
+    [Parameter] public ArrangementRecord? Open { get; set; }
+    /// <summary>Whether the reader may share arrangements and mark defaults (B16, B18), as the session said when it opened.</summary>
+    [Parameter] public bool CanManage { get; set; }
+    /// <summary>How the explorer names an entity, for the default an action changes.</summary>
+    [Parameter] public Func<PublishedKey, string> Label { get; set; } = key => $"{key.Identifier} · {key.SourceId}";
+    /// <summary>Whether a graph is drawn, so there is something to save.</summary>
+    [Parameter] public bool CanSave { get; set; }
+    /// <summary>Whether the graph is still loading, so a save now would leave out what has not arrived yet.</summary>
+    [Parameter] public bool Loading { get; set; }
+    /// <summary>Takes what a save records from the explorer, or null when the diagram cannot say.</summary>
+    [Parameter, EditorRequired] public Func<Task<ArrangementDraftParts?>> Capture { get; set; } = default!;
+    [Parameter] public EventCallback<ArrangementRecord> OnSaved { get; set; }
+    /// <summary>The open arrangement changed without a save: a new name, or whether it is the default.</summary>
+    [Parameter] public EventCallback<ArrangementRecord> OnChanged { get; set; }
+    [Parameter] public EventCallback OnDeleted { get; set; }
+    /// <summary>Opens the arrangement again by id, as it is saved now (B20, R64).</summary>
+    [Parameter] public EventCallback<NewerVersion> OnOpenNewer { get; set; }
+    /// <summary>Puts focus somewhere else on the page when the button that opened a dialog has gone and there is no Save as
+    /// to take it, because no graph is drawn (B24, Q5).</summary>
+    [Parameter] public EventCallback OnFocusElsewhere { get; set; }
+    /// <summary>The explorer's route entry. A result that arrives after it changed, or after the controls have gone, only
+    /// says what happened: it does not open, rename or close anything, nor change the address.</summary>
+    [Parameter] public long Entry { get; set; }
+
+    // Default is only ever an opener: the default button, which opens no dialog, but a refusal of whose action offers Open
+    // newer (R64), after which focus goes back to it.
+    private enum Prompt { None, SaveAs, SaveAsShared, Rename, Delete, Refocus, Conflict, Default }
+    // A save held back by the B18 warning: what it would send, over the arrangement that was open when it was asked for,
+    // and the route entry it was asked for under. Like every other dialog's result, a confirmation after that entry changed
+    // only says what happened (Entry).
+    // Replacing marks a save that Replace asked for after a conflict (B20).
+    private sealed record Refocusing(ArrangementRecord Open, ArrangementDraftParts Parts, long Started, bool Replacing = false);
+
+    private const string Unavailable = "The diagram is unavailable, so the arrangement could not be saved.";
+    private const string NotAllowed = "You can't change this arrangement. Use Save as to keep your own copy.";
+    private const string Personal = "personal";
+    private const string Shared = "shared";
+    private const string VersionConflict = "versionConflict";
+
+    private Prompt prompt, opener;
+    private string name = "";
+    private string? status, dialogStatus;
+    private bool busy, clash, showPrompt, focusName, focusPickAnother, restoreFocus;
+    // B19: the server refused a change with 403, so the manage right this page opened with has gone. Nothing that only a
+    // manager may do stays on offer, and Save as is the way on.
+    private bool revoked;
+    // The Save as draft the server refused for its name, sent again unchanged by Replace (B8).
+    private ArrangementDraft? clashing;
+    private Refocusing? refocusing;
+    private ElementReference nameDialog, deleteDialog, refocusDialog, nameInput, pickAnotherButton, saveButton, saveAsButton,
+        saveAsSharedButton, renameButton, deleteButton, defaultButton;
+    private bool disposed;
+
+    private bool Manages => CanManage && !revoked;
+    // A manager's right to change a shared arrangement goes with the manage right (B17, B19).
+    private bool Changeable => Open is { CanChange: true } open && (open.Scope != Shared || !revoked);
+    // B18: only a manager marks, and only a shared arrangement.
+    private ArrangementRecord? Markable => Manages && Open is { CanChange: true, Scope: Shared } open ? open : null;
+
+    // Q5: a button that refuses clicks while a request runs stays focusable and says it is unavailable.
+    private string? Busy => busy ? "true" : null;
+
+    /// <summary>Whether a dialog of these controls is open, which then has focus (B20, Q5).</summary>
+    public bool Asking => prompt != Prompt.None;
+
+    // Whether a request that started under the given route entry may still change the explorer.
+    private bool Current(long started) => !disposed && Entry == started;
+
+    public void Dispose()
+    {
+        disposed = true;
+        var asked = leaving;
+        leaving = null;
+        asked?.TrySetResult(false);
+    }
+
+    // B15: a save the explorer asked for before it replaces the view or leaves, and whether it saved. It settles once its
+    // request has finished and its dialog, if any, has closed, so a Save as whose name clashed can still be finished.
+    private TaskCompletionSource<bool>? leaving;
+    private bool savedForLeaving;
+
+    /// <summary>Whether Save may update the open arrangement now (B9, B15).</summary>
+    public bool CanSaveOpen => CanSave && !Loading && Changeable;
+    /// <summary>Whether Save as may make a new arrangement now (B8, B15).</summary>
+    public bool CanSaveNew => CanSave && !Loading;
+
+    /// <summary>
+    /// Saves before the explorer replaces the view or leaves (B15): the open arrangement, or with <paramref name="asNew"/>
+    /// a new one named in the Save as dialog. True once it saved; false when it could not start, failed, was refused or
+    /// was cancelled, and the explorer then stays as it is.
+    /// </summary>
+    public async Task<bool> SaveBeforeLeavingAsync(bool asNew)
+    {
+        if (busy || prompt != Prompt.None || leaving is not null || !(asNew ? CanSaveNew : CanSaveOpen)) return false;
+        var asked = leaving = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        savedForLeaving = false;
+        // Asked from the explorer rather than a click here, so the dialog, a B18 warning or the result is rendered here.
+        if (asNew) Ask(Prompt.SaveAs);
+        else await Save();
+        if (!disposed) StateHasChanged();
+        SettleLeaving();
+        return await asked.Task;
+    }
+
+    private void SettleLeaving()
+    {
+        if (leaving is not { } asked || busy || prompt != Prompt.None) return;
+        leaving = null;
+        // The explorer asked for this save, so it puts focus where its own question came from (Q5).
+        restoreFocus = false;
+        asked.TrySetResult(savedForLeaving);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (showPrompt)
+        {
+            showPrompt = false;
+            await CallPage("graphExplorer.showDialog", Dialog(prompt));
+        }
+        if (focusName)
+        {
+            focusName = false;
+            await Focus(nameInput);
+        }
+        if (focusConflict)
+        {
+            // The conflict's choices changed under the button that had focus (B20).
+            focusConflict = false;
+            if (prompt == Prompt.Conflict && conflictDialog is not null) await conflictDialog.FocusCancelAsync();
+        }
+        if (focusPickAnother)
+        {
+            // The submit button that had focus gave way to the clash's choices.
+            focusPickAnother = false;
+            if (clash) await Focus(pickAnotherButton);
+        }
+        // Q5: once a dialog has closed and its request has finished, focus goes back to the button that opened it, or to
+        // Save as when that button has gone (after a delete), or, without a graph to save, wherever the explorer says;
+        // never to the page body.
+        if (restoreFocus && !busy && prompt == Prompt.None)
+        {
+            restoreFocus = false;
+            if (FocusTarget() is { } target) await Focus(target);
+            else await OnFocusElsewhere.InvokeAsync();
+        }
+    }
+
+    private ElementReference? FocusTarget() => opener switch
+    {
+        Prompt.Rename when Changeable => renameButton,
+        Prompt.Delete when Changeable => deleteButton,
+        Prompt.Default when Markable is not null => defaultButton,
+        Prompt.Refocus or Prompt.Conflict when Changeable && CanSave => saveButton,
+        Prompt.SaveAsShared when Manages && CanSave => saveAsSharedButton,
+        _ when CanSave => saveAsButton,
+        _ => null
+    };
+
+    private ElementReference Dialog(Prompt shown) => shown switch
+    {
+        Prompt.Delete => deleteDialog,
+        Prompt.Refocus => refocusDialog,
+        Prompt.Conflict => ConflictElement,
+        _ => nameDialog
+    };
+
+    private void Ask(Prompt next)
+    {
+        if (busy || prompt != Prompt.None) return;
+        if (next == Prompt.Delete && Loading) return;
+        if (next == Prompt.SaveAsShared && !Manages) return;
+        Show(next);
+        name = next == Prompt.Rename ? Open?.Name ?? "" : "";
+    }
+
+    private void Show(Prompt next)
+    {
+        opener = next;
+        restoreFocus = false;
+        prompt = next;
+        clash = false;
+        clashing = null;
+        confirmingReplace = false;
+        dialogStatus = null;
+        showPrompt = true;
+    }
+
+    // B9: Save updates the open arrangement with the current focus, direction, view and positions, keeping its name and link.
+    private async Task Save()
+    {
+        if (busy || prompt != Prompt.None || !Changeable || Open is not { } open) return;
+        busy = true;
+        status = null;
+        var started = Entry;
+        try
+        {
+            var parts = await Capture();
+            if (parts is null)
+            {
+                status = Unavailable;
+                return;
+            }
+            if (parts.Focus != open.Focus && open.Scope == Shared)
+            {
+                // R35: another manager may have marked or cleared the default since this page opened it, so whether this
+                // save stops it being the default is read afresh. A personal arrangement is never a default. A failed
+                // read falls back to what the page holds rather than blocking the save.
+                var isDefault = await ReadIsDefault(open) ?? open.IsDefault;
+                if (!Current(started)) return;
+                if (isDefault != open.IsDefault)
+                {
+                    open = open with { IsDefault = isDefault };
+                    await OnChanged.InvokeAsync(open);
+                }
+            }
+            // B18: a default saved with another focus stops being the old focus's default, so ask before sending it.
+            if (open.IsDefault && parts.Focus != open.Focus)
+            {
+                if (!Current(started)) return;
+                refocusing = new Refocusing(open, parts, started);
+                Show(Prompt.Refocus);
+                return;
+            }
+            await Put(open, parts, started);
+        }
+        finally
+        {
+            busy = false;
+            SettleLeaving();
+        }
+    }
+
+    private async Task ConfirmSave()
+    {
+        if (busy || refocusing is not { } held) return;
+        busy = true;
+        dialogStatus = null;
+        try
+        {
+            await Put(held.Open, held.Parts, held.Started);
+        }
+        finally
+        {
+            busy = false;
+            SettleLeaving();
+        }
+    }
+
+    private async Task Put(ArrangementRecord open, ArrangementDraftParts parts, long started)
+    {
+        ArrangementSaved saved;
+        try
+        {
+            saved = await Api.SaveArrangement(open.Id,
+                new ArrangementChanges(open.Version, parts.Focus, parts.Direction, parts.View, parts.Positions));
+        }
+        catch (WorkspaceApiException problem) when (problem.Status == System.Net.HttpStatusCode.Forbidden)
+        {
+            await Refuse();
+            return;
+        }
+        catch (WorkspaceApiException problem) when (problem.Code == VersionConflict)
+        {
+            // B20: saved again since it was opened. The view stays as it is, and the reader chooses what happens.
+            await Conflicted(open, started);
+            return;
+        }
+        catch (WorkspaceApiException problem)
+        {
+            Tell($"Could not save “{open.Name}”. {problem.Message}");
+            return;
+        }
+        savedForLeaving = true;
+        if (disposed) return;
+        if (prompt != Prompt.None) await ClosePrompt();
+        status = $"Saved “{open.Name}”.";
+        if (!Current(started)) return;
+        // B18: the server stopped it being the default for its old focus in the same save.
+        await OnSaved.InvokeAsync(open with
+        {
+            Version = saved.Version, Focus = parts.Focus, Direction = parts.Direction, Viewport = parts.View, Positions = parts.Positions,
+            IsDefault = open.IsDefault && parts.Focus == open.Focus
+        });
+    }
+
+    // B19: a refused change leaves the view and the held positions as they are. The reader keeps their work and can Save as,
+    // which takes focus, since the control that was refused may have gone with the manage right (Q5).
+    private async Task Refuse()
+    {
+        revoked = true;
+        if (!disposed && prompt != Prompt.None) await ClosePrompt();
+        status = NotAllowed;
+        opener = Prompt.None;
+        restoreFocus = true;
+    }
+
+    private Task ToggleDefault() => Markable is { IsDefault: true } ? ClearDefault() : MarkDefault();
+
+    // B18: the open shared arrangement becomes its focus's default. Marking leaves its version as it was.
+    private async Task MarkDefault()
+    {
+        if (busy || Loading || prompt != Prompt.None || Markable is not { IsDefault: false } open) return;
+        busy = true;
+        status = null;
+        var started = Entry;
+        try
+        {
+            await Api.MarkDefaultArrangement(open.Id, open.Version);
+            var isDefault = await DefaultAfter(open, started, expected: true);
+            status = isDefault
+                ? $"Marked “{open.Name}” as the default for {Label(open.Focus)}."
+                : $"“{open.Name}” is not the default for {Label(open.Focus)}.";
+            if (Current(started)) await OnChanged.InvokeAsync(open with { IsDefault = isDefault });
+        }
+        catch (WorkspaceApiException problem) when (problem.Status == System.Net.HttpStatusCode.Forbidden)
+        {
+            await Refuse();
+        }
+        catch (WorkspaceApiException problem) when (problem.Code == VersionConflict)
+        {
+            await RefusedAsStale(open, "marked as the default", Prompt.Default, started);
+        }
+        catch (WorkspaceApiException problem)
+        {
+            status = $"Could not mark “{open.Name}” as the default. {problem.Message}";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // B18: the open arrangement's focus is left with no default.
+    private async Task ClearDefault()
+    {
+        if (busy || Loading || prompt != Prompt.None || Markable is not { IsDefault: true } open) return;
+        busy = true;
+        status = null;
+        var started = Entry;
+        try
+        {
+            // R34: the clear names this arrangement, so a default another manager marked since this page opened stays.
+            await Api.ClearDefaultArrangement(open.Focus, open.Id);
+            var isDefault = await DefaultAfter(open, started, expected: false);
+            status = isDefault
+                ? $"“{open.Name}” is still the default for {Label(open.Focus)}."
+                : $"“{open.Name}” is no longer the default for {Label(open.Focus)}.";
+            if (Current(started)) await OnChanged.InvokeAsync(open with { IsDefault = isDefault });
+        }
+        catch (WorkspaceApiException problem) when (problem.Status == System.Net.HttpStatusCode.Forbidden)
+        {
+            await Refuse();
+        }
+        catch (WorkspaceApiException problem)
+        {
+            status = $"Could not clear the default for {Label(open.Focus)}. {problem.Message}";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // R34: a mark or clear answers 204 whether it changed anything or not, and another manager may have changed the default
+    // since this page opened, so the server's record says what is true now. A result for a route entry that has gone, or a
+    // read that fails, keeps what the request meant.
+    private async Task<bool> DefaultAfter(ArrangementRecord open, long started, bool expected) =>
+        Current(started) ? await ReadIsDefault(open) ?? expected : expected;
+
+    // Only whether it is the default is taken from the read. The version stays the one this page opened, so a save over a
+    // newer one is still refused (B20).
+    private async Task<bool?> ReadIsDefault(ArrangementRecord open)
+    {
+        try
+        {
+            return (await Api.GetArrangement(open.Id)).IsDefault;
+        }
+        catch (WorkspaceApiException)
+        {
+            return null;
+        }
+    }
+
+    private async Task SubmitName()
+    {
+        if (busy) return;
+        var chosen = name.Trim();
+        clash = false;
+        clashing = null;
+        if (chosen.Length is < 1 or > 100)
+        {
+            dialogStatus = "Names have 1 to 100 characters.";
+            focusName = true;
+            return;
+        }
+        if (prompt == Prompt.Rename) await RenameTo(chosen);
+        else if (prompt is Prompt.SaveAs or Prompt.SaveAsShared) await SaveAs(chosen, prompt == Prompt.SaveAsShared ? Shared : Personal);
+    }
+
+    // B8, B16: Save as makes a new personal arrangement, and Save as shared a new shared one, which becomes the open one.
+    private async Task SaveAs(string chosen, string scope)
+    {
+        busy = true;
+        dialogStatus = null;
+        var started = Entry;
+        try
+        {
+            var parts = await Capture();
+            if (parts is null)
+            {
+                Tell(Unavailable);
+                return;
+            }
+            await Create(new ArrangementDraft(chosen, scope, parts.Focus, parts.Direction, parts.View, parts.Positions), started);
+        }
+        finally
+        {
+            busy = false;
+            SettleLeaving();
+        }
+    }
+
+    private async Task Replace()
+    {
+        if (busy || clashing is not { } draft) return;
+        busy = true;
+        var started = Entry;
+        try
+        {
+            await Create(draft with { ReplaceExisting = true }, started);
+        }
+        finally
+        {
+            busy = false;
+            SettleLeaving();
+        }
+    }
+
+    private void PickAnother()
+    {
+        if (busy) return;
+        clash = false;
+        clashing = null;
+        dialogStatus = null;
+        focusName = true;
+    }
+
+    private async Task Create(ArrangementDraft draft, long started)
+    {
+        ArrangementSaved saved;
+        try
+        {
+            saved = await Api.CreateArrangement(draft);
+        }
+        catch (WorkspaceApiException problem) when (problem.Code == "arrangementNameTaken" && !draft.ReplaceExisting)
+        {
+            var shared = draft.Scope == Shared;
+            if (prompt == Prompt.None)
+            {
+                status = shared
+                    ? $"“{draft.Name}” was not saved: there is already a shared arrangement with that name. Choose Save as shared to pick another name."
+                    : $"“{draft.Name}” was not saved: you already have an arrangement with that name. Choose Save as to pick another name.";
+                return;
+            }
+            clash = true;
+            clashing = draft;
+            focusPickAnother = true;
+            dialogStatus = shared
+                ? $"There is already a shared arrangement called “{draft.Name}”. Pick another name, or replace that arrangement with this one."
+                : $"You already have an arrangement called “{draft.Name}”. Pick another name, or replace that arrangement with this one.";
+            return;
+        }
+        catch (WorkspaceApiException problem) when (problem.Status == System.Net.HttpStatusCode.Forbidden)
+        {
+            await Refuse();
+            return;
+        }
+        catch (WorkspaceApiException problem)
+        {
+            Tell($"Could not save “{draft.Name}”. {problem.Message}");
+            return;
+        }
+        savedForLeaving = true;
+        if (disposed) return;
+        await ClosePrompt();
+        // A save that finishes after the reader moved on is not opened over what they moved to.
+        if (!Current(started))
+        {
+            status = $"Saved “{draft.Name}”.";
+            return;
+        }
+        try
+        {
+            var record = await Api.GetArrangement(saved.Id);
+            status = $"Saved “{record.Name}”.";
+            if (Current(started)) await OnSaved.InvokeAsync(record);
+        }
+        catch (WorkspaceApiException problem)
+        {
+            status = $"Saved “{draft.Name}”, but it could not be opened. {problem.Message}";
+        }
+    }
+
+    // B10: a new name follows B8's rules, and the arrangement keeps its link.
+    private async Task RenameTo(string chosen)
+    {
+        if (!Changeable || Open is not { } open) return;
+        busy = true;
+        dialogStatus = null;
+        var started = Entry;
+        try
+        {
+            var saved = await Api.RenameArrangement(open.Id, new RenameArrangementRequest(open.Version, chosen));
+            if (disposed) return;
+            await ClosePrompt();
+            status = $"Renamed to “{chosen}”.";
+            if (Current(started)) await OnChanged.InvokeAsync(open with { Name = chosen, Version = saved.Version });
+        }
+        catch (WorkspaceApiException problem) when (problem.Code == "arrangementNameTaken" && prompt != Prompt.None)
+        {
+            // A rename has nothing to replace with, so the only way on is another name.
+            clash = true;
+            focusPickAnother = true;
+            dialogStatus = open.Scope == Shared
+                ? $"There is already a shared arrangement called “{chosen}”. Pick another name."
+                : $"You already have an arrangement called “{chosen}”. Pick another name.";
+        }
+        catch (WorkspaceApiException problem) when (problem.Status == System.Net.HttpStatusCode.Forbidden)
+        {
+            await Refuse();
+        }
+        catch (WorkspaceApiException problem) when (problem.Code == VersionConflict)
+        {
+            await RefusedAsStale(open, "renamed", Prompt.Rename, started);
+        }
+        catch (WorkspaceApiException problem)
+        {
+            Tell($"Could not rename “{open.Name}”. {problem.Message}");
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // B10: once confirmed, the arrangement is gone and nothing is open, but the graph on screen stays as it is.
+    private async Task ConfirmDelete()
+    {
+        if (busy || !Changeable || Open is not { } open) return;
+        busy = true;
+        dialogStatus = null;
+        var started = Entry;
+        try
+        {
+            try
+            {
+                await Api.DeleteArrangement(open.Id, new DeleteArrangementRequest(open.Version));
+                status = $"Deleted “{open.Name}”.";
+            }
+            catch (WorkspaceApiException problem) when (problem.Status == System.Net.HttpStatusCode.NotFound)
+            {
+                status = $"“{open.Name}” no longer exists.";
+            }
+            if (disposed) return;
+            await ClosePrompt();
+            if (Current(started)) await OnDeleted.InvokeAsync();
+        }
+        catch (WorkspaceApiException problem) when (problem.Status == System.Net.HttpStatusCode.Forbidden)
+        {
+            await Refuse();
+        }
+        catch (WorkspaceApiException problem) when (problem.Code == VersionConflict)
+        {
+            // Read again, it may turn out to be gone already, as after a 404 above.
+            if (await RefusedAsStale(open, "deleted", Prompt.Delete, started) && Current(started)) await OnDeleted.InvokeAsync();
+        }
+        catch (WorkspaceApiException problem)
+        {
+            Tell($"Could not delete “{open.Name}”. {problem.Message}");
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // B12: the link names the arrangement, whoever opens it.
+    private async Task CopyLink()
+    {
+        if (Open is not { } open) return;
+        var link = $"{Navigation.BaseUri}graph/arrangement/{open.Id:D}";
+        status = null;
+        try
+        {
+            await JS.InvokeVoidAsync("graphExplorer.copyText", link);
+            status = "Link copied";
+        }
+        catch (JSException)
+        {
+            status = $"Could not copy the link. It is {link}";
+        }
+    }
+
+    private async Task ClosePrompt()
+    {
+        var shown = Dialog(prompt);
+        PromptClosed();
+        await CallPage("graphExplorer.closeDialog", shown);
+    }
+
+    // B8: "the explorer says whether the save worked". A result that arrives after its dialog has closed is told in the
+    // main status, where it is still seen and announced.
+    private void Tell(string message)
+    {
+        if (prompt == Prompt.None) status = message;
+        else dialogStatus = message;
+    }
+
+    // The dialog closed, by Escape, Cancel or a finished action. The page script refuses Escape while a request runs (the
+    // dialog's data-arrangement-busy), but a browser may still close it, so a late result goes to the main status (Tell).
+    private void PromptClosed()
+    {
+        if (prompt != Prompt.None) restoreFocus = true;
+        prompt = Prompt.None;
+        clash = false;
+        clashing = null;
+        refocusing = null;
+        conflicted = null;
+        confirmingReplace = false;
+        dialogStatus = null;
+        showPrompt = false;
+        focusName = false;
+        focusPickAnother = false;
+        focusConflict = false;
+        SettleLeaving();
+    }
+
+    // A dialog's close event. The browser sends it after the dialog has closed, so it may arrive once another dialog has
+    // taken over (a conflict's Save as, say), and then it does not close that one.
+    private void Closed(ElementReference closing)
+    {
+        if (prompt == Prompt.None || Dialog(prompt).Id == closing.Id) PromptClosed();
+    }
+
+    private async Task CallPage(string identifier, ElementReference element)
+    {
+        try { await JS.InvokeVoidAsync(identifier, element); }
+        catch (JSException) { }
+    }
+
+    private static async Task Focus(ElementReference element)
+    {
+        try { await element.FocusAsync(); }
+        catch (Exception problem) when (problem is JSException or InvalidOperationException) { }
+    }
+}

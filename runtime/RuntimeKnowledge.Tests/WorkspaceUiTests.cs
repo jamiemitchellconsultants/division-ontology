@@ -59,7 +59,7 @@ public sealed class WorkspaceUiTests
             editor.Find("[data-review]").Click();
         else
         {
-            var stored = context.JSInterop.Invocations["sessionStorage.setItem"].Single();
+            var stored = GraphTestContext.Invocations(context, "sessionStorage.setItem").Single();
             loadDraft.SetResult((string?)stored.Arguments[1]);
             editor = RenderEditor();
             editor.WaitForAssertion(() =>

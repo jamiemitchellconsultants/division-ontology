@@ -146,6 +146,16 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
                     entry.OccurredAt, entry.SnapshotId!, ReadJson<AssessmentEvent>(entry.Payload), token);
                 continue;
             }
+            if (entry.Type is ArrangementStore.Saved or ArrangementStore.Deleted or ArrangementStore.DefaultMarked or
+                ArrangementStore.DefaultCleared)
+            {
+                // The store checks the aggregate: a save or deletion has one, and a default event has none (R29).
+                if (entry.SnapshotId is not { } snapshotId)
+                    throw InvalidJournal("Arrangement event lacks its recorded snapshot.");
+                await ArrangementStore.ApplyRecordedAsync(tx, candidate, entry.Type, entry.ContributionId, entry.Revision,
+                    entry.Actor, entry.OccurredAt, snapshotId, entry.Payload, token);
+                continue;
+            }
             var change = ReadJson<ContributionChange>(entry.Payload);
             await CheckChangeAsync(tx, candidate, entry, change, token);
             await ContributionStore.ApplyRecordedAsync(tx, candidate, change, token);
@@ -356,6 +366,16 @@ public sealed class ReplayStore(Db db, IBundleObjects objects)
         await AddRowsAsync("""
             SELECT concat_ws(' ', assessment_id, version, encode(sha256(frozen), 'hex'), encode(sha256(markdown), 'hex'))
               FROM workspace_projection.assessment_revisions WHERE generation = $1 ORDER BY assessment_id, version
+            """, state.Generation);
+        // R25: every column but the generation, as JSON, so no column is left out and no value can run into the next
+        // (concat_ws would read a name with spaces the same as two fields).
+        await AddRowsAsync("""
+            SELECT (to_jsonb(a) - 'generation')::text
+              FROM workspace_projection.arrangements a WHERE generation = $1 ORDER BY arrangement_id
+            """, state.Generation);
+        await AddRowsAsync("""
+            SELECT (to_jsonb(d) - 'generation')::text
+              FROM workspace_projection.arrangement_defaults d WHERE generation = $1 ORDER BY focus_key
             """, state.Generation);
         foreach (var edge in await AgeGraph.ReadActiveEdgesAsync(tx, state.GraphName, snapshot, token))
             Add(edge);
