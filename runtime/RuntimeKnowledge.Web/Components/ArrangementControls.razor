@@ -129,8 +129,10 @@
     [Parameter] public long Entry { get; set; }
 
     private enum Prompt { None, SaveAs, SaveAsShared, Rename, Delete, Refocus }
-    // A save held back by the B18 warning: what it would send, over the arrangement that was open when it was asked for.
-    private sealed record Refocusing(ArrangementRecord Open, ArrangementDraftParts Parts);
+    // A save held back by the B18 warning: what it would send, over the arrangement that was open when it was asked for,
+    // and the route entry it was asked for under. Like every other dialog's result, a confirmation after that entry changed
+    // only says what happened (Entry).
+    private sealed record Refocusing(ArrangementRecord Open, ArrangementDraftParts Parts, long Started);
 
     private const string Unavailable = "The diagram is unavailable, so the arrangement could not be saved.";
     private const string NotAllowed = "You can't change this arrangement. Use Save as to keep your own copy.";
@@ -247,8 +249,8 @@
             // B18: a default saved with another focus stops being the old focus's default, so ask before sending it.
             if (open.IsDefault && parts.Focus != open.Focus)
             {
-                if (disposed || !Current(started)) return;
-                refocusing = new Refocusing(open, parts);
+                if (!Current(started)) return;
+                refocusing = new Refocusing(open, parts, started);
                 Show(Prompt.Refocus);
                 return;
             }
@@ -265,10 +267,9 @@
         if (busy || refocusing is not { } held) return;
         busy = true;
         dialogStatus = null;
-        var started = Entry;
         try
         {
-            await Put(held.Open, held.Parts, started);
+            await Put(held.Open, held.Parts, held.Started);
         }
         finally
         {

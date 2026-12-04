@@ -621,7 +621,7 @@ public sealed class GraphExplorerArrangementTests
     }
 
     [Fact]
-    public void ARefusedSaveShowsTheServersMessageAndKeepsTheView()
+    public void ARefusedSaveSaysToUseSaveAsAndKeepsTheViewAndHeldPositions()
     {
         var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
         {
@@ -1260,6 +1260,34 @@ public sealed class GraphExplorerArrangementTests
         Assert.Empty(api.Saves);
         Assert.NotNull(Button(graph, "Clear default"));
         AssertFocusedLast(context, graph, "button[data-arrangement-save]");
+    }
+
+    [Fact]
+    public void AHeldRefocusSaveConfirmedAfterTheRouteChangedOpensNothing()                    // B18, R19
+    {
+        // In the explorer a new route entry removes the controls, so they are rendered on their own here to move the entry
+        // while the warning is still open.
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse) { CanManage = true };
+        using var context = GraphTestContext.Create(api);
+        var saved = new List<ArrangementRecord>();
+        var parts = new ArrangementDraftParts(A, "outgoing", CapturedView, [new HeldPosition(A, 1, 1)]);
+        var controls = context.Render<ArrangementControls>(args => args
+            .Add(component => component.Open, DefaultRecord)
+            .Add(component => component.CanManage, true)
+            .Add(component => component.CanSave, true)
+            .Add(component => component.Entry, 1L)
+            .Add(component => component.Capture, () => Task.FromResult<ArrangementDraftParts?>(parts))
+            .Add(component => component.OnSaved, record => saved.Add(record)));
+
+        controls.Find("button[data-arrangement-save]").Click();
+        controls.WaitForElement("button[data-arrangement-confirm-save]");
+        controls.Render(args => args.Add(component => component.Entry, 2L));
+        controls.Find("button[data-arrangement-confirm-save]").Click();
+
+        // The reader confirmed the save, so it is sent and reported, but it opens nothing over the route they moved to.
+        controls.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", controls.Find("[data-arrangement-status]").TextContent.Trim()));
+        Assert.Equal(A, Assert.Single(api.Saves).Changes.Focus);
+        Assert.Empty(saved);
     }
 
     [Fact]
