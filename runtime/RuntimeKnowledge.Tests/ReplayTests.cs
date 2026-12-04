@@ -243,7 +243,7 @@ public sealed class ReplayTests
             new ArrangementViewport(0, 0, 1), Positions(s, 20)), None);  // clears the hub's default
         await store.RenameAsync(Manager, true, c.Id, 1, "C renamed", None);  // keeps it
         await store.MarkDefaultAsync(Manager, true, a.Id, 1, None);
-        await store.ClearDefaultAsync(Manager, true, Spoke(0), None);
+        await store.ClearDefaultAsync(Manager, true, Spoke(0), c.Id, None);
         await store.MarkDefaultAsync(Manager, true, c.Id, 2, None);
         await store.DeleteAsync(Manager2, true, d.Id, 1, None);
         await store.CreateAsync(Manager2, true, Draft(s, "e", "shared", replace: true) with { Focus = Spoke(2) }, None);

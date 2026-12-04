@@ -60,8 +60,9 @@ public sealed class ArrangementApiTests
     private static Task<HttpResponseMessage> MarkDefaultAsync(HttpClient client, Guid id, int expectedVersion) =>
         client.PostAsJsonAsync($"/api/arrangements/{id:D}/default", new MarkDefaultRequest(expectedVersion), WorkspaceJson.Options);
 
-    private static Task<HttpResponseMessage> ClearDefaultAsync(HttpClient client, PublishedKey focus) =>
-        client.PostAsJsonAsync("/api/arrangements/defaults/clear", new ClearDefaultRequest(focus), WorkspaceJson.Options);
+    private static Task<HttpResponseMessage> ClearDefaultAsync(HttpClient client, PublishedKey focus, Guid arrangementId) =>
+        client.PostAsJsonAsync("/api/arrangements/defaults/clear", new ClearDefaultRequest(focus, arrangementId),
+            WorkspaceJson.Options);
 
     private static Task<HttpResponseMessage> OpenPageAsync(HttpClient client, Guid id, string? cursor) =>
         client.PostAsJsonAsync($"/api/arrangements/{id:D}/open", new OpenArrangementRequest(cursor), WorkspaceJson.Options);
@@ -363,7 +364,7 @@ public sealed class ArrangementApiTests
         var saved = await CreateAsync(manager, Draft(api.Scenario, "Shared view") with { Scope = "shared" });
 
         await AssertProblemAsync(await MarkDefaultAsync(reader, saved.Id, 1), HttpStatusCode.Forbidden, "roleRequired");
-        await AssertProblemAsync(await ClearDefaultAsync(reader, api.Scenario.Hub), HttpStatusCode.Forbidden, "roleRequired");
+        await AssertProblemAsync(await ClearDefaultAsync(reader, api.Scenario.Hub, saved.Id), HttpStatusCode.Forbidden, "roleRequired");
         Assert.False((await GetAsync(manager, saved.Id)).IsDefault);
 
         using (var marked = await MarkDefaultAsync(manager, saved.Id, 1)) Assert.Equal(HttpStatusCode.NoContent, marked.StatusCode);
@@ -371,12 +372,12 @@ public sealed class ArrangementApiTests
         Assert.True(record.IsDefault);
         Assert.Equal(1, record.Version);
 
-        await AssertProblemAsync(await ClearDefaultAsync(reader, api.Scenario.Hub), HttpStatusCode.Forbidden, "roleRequired");
+        await AssertProblemAsync(await ClearDefaultAsync(reader, api.Scenario.Hub, saved.Id), HttpStatusCode.Forbidden, "roleRequired");
         Assert.True((await GetAsync(manager, saved.Id)).IsDefault);
 
-        using (var cleared = await ClearDefaultAsync(manager, api.Scenario.Hub)) Assert.Equal(HttpStatusCode.NoContent, cleared.StatusCode);
+        using (var cleared = await ClearDefaultAsync(manager, api.Scenario.Hub, saved.Id)) Assert.Equal(HttpStatusCode.NoContent, cleared.StatusCode);
         Assert.False((await GetAsync(manager, saved.Id)).IsDefault);
-        using (var again = await ClearDefaultAsync(manager, api.Scenario.Hub)) Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
+        using (var again = await ClearDefaultAsync(manager, api.Scenario.Hub, saved.Id)) Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
     }
 
     [Fact]
@@ -395,6 +396,41 @@ public sealed class ArrangementApiTests
     }
 
     [Fact]
+    public async Task Clearing_a_default_another_manager_replaced_leaves_the_new_default()                 // B18, R34
+    {
+        await using var api = await OpenAsync();
+        var first = api.ClientWithToken(Manage, subject: "manager");
+        var second = api.ClientWithToken(Manage, subject: "manager-2");
+        var x = await CreateAsync(first, Draft(api.Scenario, "View X") with { Scope = "shared" });
+        var y = await CreateAsync(second, Draft(api.Scenario, "View Y") with { Scope = "shared" });
+        using (var marked = await MarkDefaultAsync(first, x.Id, 1)) Assert.Equal(HttpStatusCode.NoContent, marked.StatusCode);
+        // The first manager still has X open as the default when the second marks Y instead.
+        using (var marked = await MarkDefaultAsync(second, y.Id, 1)) Assert.Equal(HttpStatusCode.NoContent, marked.StatusCode);
+        var events = await EventCountAsync(api);
+
+        using (var stale = await ClearDefaultAsync(first, api.Scenario.Hub, x.Id)) Assert.Equal(HttpStatusCode.NoContent, stale.StatusCode);
+
+        Assert.True((await GetAsync(first, y.Id)).IsDefault);
+        Assert.False((await GetAsync(first, x.Id)).IsDefault);
+        Assert.Equal(events, await EventCountAsync(api));
+    }
+
+    [Fact]
+    public async Task Clearing_a_default_with_a_malformed_focus_or_no_arrangement_is_refused()           // B18
+    {
+        await using var api = await OpenAsync();
+        var manager = api.ClientWithToken(Manage, subject: "manager");
+        var saved = await CreateAsync(manager, Draft(api.Scenario, "Shared view") with { Scope = "shared" });
+        using (var marked = await MarkDefaultAsync(manager, saved.Id, 1)) Assert.Equal(HttpStatusCode.NoContent, marked.StatusCode);
+
+        await AssertProblemAsync(await ClearDefaultAsync(manager, new PublishedKey(" ", "node", "x"), saved.Id),
+            HttpStatusCode.UnprocessableEntity, "invalidArrangement");
+        await AssertProblemAsync(await ClearDefaultAsync(manager, api.Scenario.Hub, Guid.Empty),
+            HttpStatusCode.UnprocessableEntity, "invalidArrangement");
+        Assert.True((await GetAsync(manager, saved.Id)).IsDefault);
+    }
+
+    [Fact]
     public async Task A_token_without_the_manage_role_cannot_save_a_shared_arrangement_or_change_the_default()   // B19
     {
         await using var api = await OpenAsync();
@@ -408,7 +444,7 @@ public sealed class ArrangementApiTests
         var demoted = api.ClientWithToken(Read, subject: "manager");
         await AssertProblemAsync(await PutAsync(demoted, saved.Id, Changes(api.Scenario, 1)), HttpStatusCode.Forbidden, "arrangementNotAllowed");
         await AssertProblemAsync(await RenameAsync(demoted, saved.Id, 1, "Renamed"), HttpStatusCode.Forbidden, "arrangementNotAllowed");
-        await AssertProblemAsync(await ClearDefaultAsync(demoted, api.Scenario.Hub), HttpStatusCode.Forbidden, "roleRequired");
+        await AssertProblemAsync(await ClearDefaultAsync(demoted, api.Scenario.Hub, saved.Id), HttpStatusCode.Forbidden, "roleRequired");
 
         var after = await GetAsync(manager, saved.Id);
         Assert.Equal((before.Version, before.Name, before.IsDefault, before.Direction), (after.Version, after.Name, after.IsDefault, after.Direction));

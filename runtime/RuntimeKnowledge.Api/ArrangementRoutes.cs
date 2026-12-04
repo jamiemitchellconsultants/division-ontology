@@ -93,7 +93,8 @@ internal static class ArrangementRoutes
         app.MapPost("/api/arrangements/defaults/clear", async (ClearDefaultRequest request, ClaimsPrincipal user,
                 ArrangementStore store, CancellationToken token) =>
             {
-                await store.ClearDefaultAsync(Identity.GetActor(user), CanManage(user), request.Focus, token);
+                await store.ClearDefaultAsync(Identity.GetActor(user), CanManage(user), request.Focus,
+                    request.ArrangementId, token);
                 return Results.NoContent();
             })
             .RequireAuthorization(Identity.ManagePolicy)

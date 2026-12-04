@@ -71,8 +71,9 @@ public sealed class WorkspaceClient(HttpClient http) : IDisposable
     public Task MarkDefaultArrangement(Guid id, int expectedVersion, CancellationToken cancellationToken = default) =>
         Exchange(HttpMethod.Post, $"api/arrangements/{id:D}/default", new MarkDefaultRequest(expectedVersion),
             (_, _) => Task.FromResult(true), cancellationToken);
-    public Task ClearDefaultArrangement(PublishedKey focus, CancellationToken cancellationToken = default) =>
-        Exchange(HttpMethod.Post, "api/arrangements/defaults/clear", new ClearDefaultRequest(focus),
+    // R34: a clear names the default the page shows, so it never clears one another manager marked since.
+    public Task ClearDefaultArrangement(PublishedKey focus, Guid arrangementId, CancellationToken cancellationToken = default) =>
+        Exchange(HttpMethod.Post, "api/arrangements/defaults/clear", new ClearDefaultRequest(focus, arrangementId),
             (_, _) => Task.FromResult(true), cancellationToken);
     public Task<ArrangementOpenPage> OpenArrangement(Guid id, string? cursor, CancellationToken cancellationToken) =>
         Post<ArrangementOpenPage>($"api/arrangements/{id:D}/open", new OpenArrangementRequest(cursor), cancellationToken);

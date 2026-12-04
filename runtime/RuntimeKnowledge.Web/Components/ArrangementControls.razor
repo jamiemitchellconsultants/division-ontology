@@ -331,8 +331,11 @@
         try
         {
             await Api.MarkDefaultArrangement(open.Id, open.Version);
-            status = $"Marked “{open.Name}” as the default for {Label(open.Focus)}.";
-            if (Current(started)) await OnChanged.InvokeAsync(open with { IsDefault = true });
+            var isDefault = await DefaultAfter(open, started, expected: true);
+            status = isDefault
+                ? $"Marked “{open.Name}” as the default for {Label(open.Focus)}."
+                : $"“{open.Name}” is not the default for {Label(open.Focus)}.";
+            if (Current(started)) await OnChanged.InvokeAsync(open with { IsDefault = isDefault });
         }
         catch (WorkspaceApiException problem) when (problem.Status == System.Net.HttpStatusCode.Forbidden)
         {
@@ -357,9 +360,13 @@
         var started = Entry;
         try
         {
-            await Api.ClearDefaultArrangement(open.Focus);
-            status = $"Cleared the default for {Label(open.Focus)}.";
-            if (Current(started)) await OnChanged.InvokeAsync(open with { IsDefault = false });
+            // R34: the clear names this arrangement, so a default another manager marked since this page opened stays.
+            await Api.ClearDefaultArrangement(open.Focus, open.Id);
+            var isDefault = await DefaultAfter(open, started, expected: false);
+            status = isDefault
+                ? $"“{open.Name}” is still the default for {Label(open.Focus)}."
+                : $"“{open.Name}” is no longer the default for {Label(open.Focus)}.";
+            if (Current(started)) await OnChanged.InvokeAsync(open with { IsDefault = isDefault });
         }
         catch (WorkspaceApiException problem) when (problem.Status == System.Net.HttpStatusCode.Forbidden)
         {
@@ -372,6 +379,26 @@
         finally
         {
             busy = false;
+        }
+    }
+
+    // R34: a mark or clear answers 204 whether it changed anything or not, and another manager may have changed the default
+    // since this page opened, so the server's record says what is true now. A result for a route entry that has gone, or a
+    // read that fails, keeps what the request meant.
+    private async Task<bool> DefaultAfter(ArrangementRecord open, long started, bool expected) =>
+        Current(started) ? await ReadIsDefault(open) ?? expected : expected;
+
+    // Only whether it is the default is taken from the read. The version stays the one this page opened, so a save over a
+    // newer one is still refused (B20).
+    private async Task<bool?> ReadIsDefault(ArrangementRecord open)
+    {
+        try
+        {
+            return (await Api.GetArrangement(open.Id)).IsDefault;
+        }
+        catch (WorkspaceApiException)
+        {
+            return null;
         }
     }
 

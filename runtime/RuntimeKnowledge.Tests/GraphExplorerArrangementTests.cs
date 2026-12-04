@@ -1183,6 +1183,8 @@ public sealed class GraphExplorerArrangementTests
         var (path, mark) = Assert.Single(api.Marks);
         Assert.Equal($"/api/arrangements/{ArrangementId:D}/default", path);
         Assert.Equal(new MarkDefaultRequest(1), mark);
+        // R34: the toolbar shows what the server says after the mark, not what the page assumed.
+        Assert.Contains($"/api/arrangements/{ArrangementId:D}", api.Fetches);
         Assert.NotNull(Button(graph, "Clear default"));
         Assert.DoesNotContain("Mark as default", Offered(graph));
         // The same button changes its action, so focus stays where the reader left it (Q5).
@@ -1194,9 +1196,12 @@ public sealed class GraphExplorerArrangementTests
     }
 
     [Fact]
-    public void ClearDefaultPostsTheFocusAndTheToolbarOffersMarkAsDefaultAgain()                // B18
+    public void ClearDefaultPostsTheFocusAndTheToolbarOffersMarkAsDefaultAgain()                // B18, R34
     {
-        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse) { CanManage = true };
+        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true, ServerDefault = true
+        };
         using var context = GraphTestContext.Create(api);
         FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
         var graph = RenderArrangement(context);
@@ -1205,16 +1210,46 @@ public sealed class GraphExplorerArrangementTests
 
         Button(graph, "Clear default").Click();
 
-        graph.WaitForAssertion(() => Assert.Equal("Cleared the default for Hub · fixture/ecommerce.", ArrangementStatus(graph)));
-        Assert.Equal(new ClearDefaultRequest(Hub), Assert.Single(api.Clears));
+        graph.WaitForAssertion(() => Assert.Equal("“Ordering view” is no longer the default for Hub · fixture/ecommerce.", ArrangementStatus(graph)));
+        // R34: the clear names the default the manager can see, so it cannot clear one marked since.
+        Assert.Equal(new ClearDefaultRequest(Hub, ArrangementId), Assert.Single(api.Clears));
+        Assert.Contains($"/api/arrangements/{ArrangementId:D}", api.Fetches);
         Assert.NotNull(Button(graph, "Mark as default"));
         Assert.DoesNotContain("Clear default", Offered(graph));
+    }
+
+    [Theory]
+    [InlineData(false, "“Ordering view” is no longer the default for Hub · fixture/ecommerce.", "Mark as default")]
+    [InlineData(true, "“Ordering view” is still the default for Hub · fixture/ecommerce.", "Clear default")]
+    public void ClearDefaultOnAStalePageSaysWhatTheServerNowHolds(bool stillDefault, string said, string offered)  // B18, R34
+    {
+        // Another manager changed the default after this page opened, so the clear may have changed nothing. The answer
+        // has no body either way, so the toolbar and the status follow a fresh read of the arrangement.
+        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true,
+            Fetch = () => Task.FromResult(Json(DefaultRecord with { IsDefault = stillDefault }))
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+
+        Button(graph, "Clear default").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(said, ArrangementStatus(graph)));
+        Assert.Equal(new ClearDefaultRequest(Hub, ArrangementId), Assert.Single(api.Clears));
+        Assert.NotNull(Button(graph, offered));
+        Assert.Single(graph.FindAll("button[data-arrangement-default]"));
     }
 
     [Fact]
     public async Task SavingADefaultWithANewFocusWarnsFirstAndThenNoLongerOffersClearDefault()  // B18
     {
-        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse) { CanManage = true };
+        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true, ServerDefault = true
+        };
         using var context = GraphTestContext.Create(api);
         FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
         var graph = RenderArrangement(context);
@@ -1245,7 +1280,10 @@ public sealed class GraphExplorerArrangementTests
     [Fact]
     public async Task CancellingTheRefocusWarningSendsNothing()                                  // B18
     {
-        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse) { CanManage = true };
+        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true, ServerDefault = true
+        };
         using var context = GraphTestContext.Create(api);
         FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
         var graph = RenderArrangement(context);
@@ -1267,7 +1305,7 @@ public sealed class GraphExplorerArrangementTests
     {
         // In the explorer a new route entry removes the controls, so they are rendered on their own here to move the entry
         // while the warning is still open.
-        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse) { CanManage = true };
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse) { CanManage = true, ServerDefault = true };
         using var context = GraphTestContext.Create(api);
         var saved = new List<ArrangementRecord>();
         var parts = new ArrangementDraftParts(A, "outgoing", CapturedView, [new HeldPosition(A, 1, 1)]);
@@ -1483,7 +1521,7 @@ public sealed class GraphExplorerArrangementTests
         using var client = new WorkspaceClient(new HttpClient(handler) { BaseAddress = new Uri("https://workspace.test") });
 
         await client.MarkDefaultArrangement(ArrangementId, 4);
-        await client.ClearDefaultArrangement(Hub);
+        await client.ClearDefaultArrangement(Hub, ArrangementId);
         var refused = await Assert.ThrowsAsync<WorkspaceApiException>(() => client.MarkDefaultArrangement(ArrangementId, 4));
 
         Assert.Equal(new[]
@@ -1492,7 +1530,8 @@ public sealed class GraphExplorerArrangementTests
             (HttpMethod.Post, $"/api/arrangements/{ArrangementId:D}/default")
         }, calls.Select(call => (call.Method, call.Path)));
         Assert.Contains("\"expectedVersion\":4", calls[0].Body);
-        Assert.Contains("\"focus\":{", calls[1].Body);
+        Assert.Equal(new ClearDefaultRequest(Hub, ArrangementId),
+            JsonSerializer.Deserialize<ClearDefaultRequest>(calls[1].Body!, WorkspaceJson.Options));
         Assert.Equal(HttpStatusCode.Forbidden, refused.Status);
         Assert.Equal("roleRequired", refused.Code);
     }
@@ -1649,6 +1688,10 @@ public sealed class GraphExplorerArrangementTests
         public Func<MarkDefaultRequest, HttpResponseMessage> Mark { get; init; } = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
         public Func<ClearDefaultRequest, HttpResponseMessage> Clear { get; init; } = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
         public Func<DeleteArrangementRequest, HttpResponseMessage> Delete { get; init; } = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
+        // Whether the server holds the opened arrangement as its focus's default: a successful mark or clear changes it.
+        public bool ServerDefault { get; set; }
+        // Answers a read of the opened arrangement in place of a shared record with ServerDefault.
+        public Func<Task<HttpResponseMessage>>? Fetch { get; init; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -1665,13 +1708,17 @@ public sealed class GraphExplorerArrangementTests
             {
                 var clear = (await request.Content!.ReadFromJsonAsync<ClearDefaultRequest>(WorkspaceJson.Options, token))!;
                 Clears.Enqueue(clear);
-                return await Task.Run(() => Clear(clear), token);
+                var cleared = await Task.Run(() => Clear(clear), token);
+                if (cleared.IsSuccessStatusCode) ServerDefault = false;
+                return cleared;
             }
             if (path.StartsWith("/api/arrangements/", StringComparison.Ordinal) && !path.EndsWith("/open", StringComparison.Ordinal))
             {
                 if (request.Method == HttpMethod.Get)
                 {
                     Fetches.Enqueue(path);
+                    if (path == $"/api/arrangements/{ArrangementId:D}")
+                        return Fetch is { } fetch ? await fetch() : Json(SharedRecord with { IsDefault = ServerDefault });
                     var last = Drafts.Last();
                     return Json(Record with { Id = SavedId, Name = last.Name, Scope = last.Scope, Focus = last.Focus,
                         Direction = last.Direction, Viewport = last.Viewport, Positions = last.Positions });
@@ -1680,7 +1727,9 @@ public sealed class GraphExplorerArrangementTests
                 {
                     var mark = (await request.Content!.ReadFromJsonAsync<MarkDefaultRequest>(WorkspaceJson.Options, token))!;
                     Marks.Enqueue((path, mark));
-                    return await Task.Run(() => Mark(mark), token);
+                    var marked = await Task.Run(() => Mark(mark), token);
+                    if (marked.IsSuccessStatusCode) ServerDefault = true;
+                    return marked;
                 }
                 if (request.Method == HttpMethod.Put)
                 {

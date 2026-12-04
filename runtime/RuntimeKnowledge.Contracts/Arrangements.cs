@@ -37,8 +37,9 @@ public sealed record DeleteArrangementRequest(int ExpectedVersion);
 /// <summary>Makes a shared arrangement its focus entity's default, checked against the version the caller opened.</summary>
 public sealed record MarkDefaultRequest(int ExpectedVersion);
 
-/// <summary>Leaves an entity with no default arrangement.</summary>
-public sealed record ClearDefaultRequest(PublishedKey Focus);
+/// <summary>Leaves an entity with no default arrangement, when its default is still the arrangement the caller saw as it.
+/// Another arrangement marked since then stays the default.</summary>
+public sealed record ClearDefaultRequest(PublishedKey Focus, Guid ArrangementId);
 
 /// <summary>Opens an arrangement: no cursor for the first page, then the previous page's <c>NextCursor</c>.</summary>
 public sealed record OpenArrangementRequest(string? Cursor = null);

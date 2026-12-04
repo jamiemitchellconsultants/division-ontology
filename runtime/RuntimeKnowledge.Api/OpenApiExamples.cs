@@ -58,7 +58,8 @@ internal static class OpenApiExamples
     public static readonly RenameArrangementRequest RenameArrangement = new(2, "Example billing view");
     public static readonly DeleteArrangementRequest DeleteArrangement = new(3);
     public static readonly MarkDefaultRequest MarkDefault = new(1);
-    public static readonly ClearDefaultRequest ClearDefault = new(Order);
+    private static readonly Guid ExampleArrangementId = Guid.Parse("3f6b2d1e-8c4a-4e7b-9a5d-2c1f0e9b8a76");
+    public static readonly ClearDefaultRequest ClearDefault = new(Order, ExampleArrangementId);
     public static readonly OpenArrangementRequest OpenArrangement = new();
     public static readonly OpenArrangementRequest OpenArrangementNextPage = new("opaque-continuation-cursor");
 

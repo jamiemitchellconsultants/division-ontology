@@ -500,15 +500,16 @@ public sealed class ArrangementStoreTests
                      (() => store.MarkDefaultAsync(Manager, true, Guid.NewGuid(), 1, None), "arrangementNotFound"),
                      (() => store.MarkDefaultAsync(Manager, true, shared.Id, 2, None), "versionConflict"),
                      (() => store.MarkDefaultAsync(Manager, true, personal.Id, 1, None), "invalidArrangement"),
-                     (() => store.ClearDefaultAsync(scenario.Actor, false, scenario.Hub, None), "arrangementNotAllowed"),
-                     (() => store.ClearDefaultAsync(Manager, true, new PublishedKey(" ", "node", "x"), None), "invalidArrangement")
+                     (() => store.ClearDefaultAsync(scenario.Actor, false, scenario.Hub, shared.Id, None), "arrangementNotAllowed"),
+                     (() => store.ClearDefaultAsync(Manager, true, new PublishedKey(" ", "node", "x"), shared.Id, None), "invalidArrangement"),
+                     (() => store.ClearDefaultAsync(Manager, true, scenario.Hub, Guid.Empty, None), "invalidArrangement")
                  })
             Assert.Equal(code, (await Assert.ThrowsAsync<WorkspaceException>(attempt)).Code);
         Assert.Equal(0L, await DefaultCount(scenario));
 
         // Clearing a focus that has no default changes nothing.
         store.BeforeLock = null;
-        await store.ClearDefaultAsync(Manager, true, scenario.Hub, None);
+        await store.ClearDefaultAsync(Manager, true, scenario.Hub, shared.Id, None);
         Assert.Equal("", await DefaultEvents(scenario));
     }
 
@@ -519,12 +520,35 @@ public sealed class ArrangementStoreTests
         await using var _ = scenario;
         var shared = await store.CreateAsync(Manager, true, Draft(scenario, "Team view", "shared"), None);
         await store.MarkDefaultAsync(Manager, true, shared.Id, 1, None);
-        await store.ClearDefaultAsync(Manager2, true, scenario.Hub, None);
+        await store.ClearDefaultAsync(Manager2, true, scenario.Hub, shared.Id, None);
         var record = (await store.GetAsync(Manager, true, shared.Id, None))!;
         Assert.False(record.IsDefault);
         Assert.Equal(("shared", 1), (record.Scope, record.Version));
         Assert.Equal(0L, await DefaultCount(scenario));
         Assert.Equal("arrangementDefaultMarked arrangementDefaultCleared", await DefaultEvents(scenario));
+    }
+
+    [Fact]
+    public async Task Clearing_names_the_default_it_saw_so_a_newer_default_stays()  // B18, R34
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var a = await store.CreateAsync(Manager, true, Draft(scenario, "A", "shared"), None);
+        var b = await store.CreateAsync(Manager2, true, Draft(scenario, "B", "shared"), None);
+        await store.MarkDefaultAsync(Manager, true, a.Id, 1, None);
+        // Manager 1 still sees A as the default when manager 2 marks B instead.
+        await store.MarkDefaultAsync(Manager2, true, b.Id, 1, None);
+        var events = await DefaultEvents(scenario);
+        var head = await ScalarAsync<long>(scenario, "SELECT max(position) FROM workspace_journal.events");
+
+        await store.ClearDefaultAsync(Manager, true, scenario.Hub, a.Id, None);
+        await store.ClearDefaultAsync(Manager, true, scenario.Hub, Guid.NewGuid(), None);
+        await store.ClearDefaultAsync(Manager, true, Spoke(0), b.Id, None);
+
+        Assert.True((await store.GetAsync(Manager, true, b.Id, None))!.IsDefault);
+        Assert.False((await store.GetAsync(Manager, true, a.Id, None))!.IsDefault);
+        Assert.Equal(events, await DefaultEvents(scenario));
+        Assert.Equal(head, await ScalarAsync<long>(scenario, "SELECT max(position) FROM workspace_journal.events"));
     }
 
     [Fact]
@@ -600,7 +624,7 @@ public sealed class ArrangementStoreTests
         await store.MarkDefaultAsync(Manager, true, b.Id, 1, None);
         Assert.Equal((start.AddHours(2), start.AddHours(2)), (await ChangedAt(scenario, a.Id), await ChangedAt(scenario, b.Id)));
         clock.Now = start.AddHours(3);
-        await store.ClearDefaultAsync(Manager, true, scenario.Hub, None);
+        await store.ClearDefaultAsync(Manager, true, scenario.Hub, b.Id, None);
         Assert.Equal((start.AddHours(2), start.AddHours(3)), (await ChangedAt(scenario, a.Id), await ChangedAt(scenario, b.Id)));
 
         foreach (var id in new[] { a.Id, b.Id })

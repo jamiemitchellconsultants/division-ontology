@@ -178,7 +178,7 @@
           "Arrangements"
         ],
         "summary": "Leave an entity with no default arrangement",
-        "description": "Leaves the focus entity with no default arrangement and returns 204 with no body. Needs ManageKnowledgeGraph. The arrangement that was the default stays saved as an ordinary shared arrangement. A focus with no default succeeds and changes nothing, so a retry is safe. A malformed focus fails 422 invalidArrangement, and a caller without the manage role fails 403.",
+        "description": "Leaves the focus entity with no default arrangement when its default is still arrangementId, the arrangement the caller saw as the default, and returns 204 with no body. Needs ManageKnowledgeGraph. The arrangement that was the default stays saved as an ordinary shared arrangement. A focus with no default, or whose default is now another arrangement, succeeds and changes nothing, so a retry is safe and another manager's newer default is never cleared; read the arrangement back to see whether it is still the default. A malformed focus or a missing arrangementId fails 422 invalidArrangement, and a caller without the manage role fails 403.",
         "operationId": "clearDefaultArrangement",
         "requestBody": {
           "content": {
@@ -191,7 +191,8 @@
                   "sourceId": "example-sales",
                   "kind": "concept",
                   "identifier": "https://example.test/sales#Order"
-                }
+                },
+                "arrangementId": "3f6b2d1e-8c4a-4e7b-9a5d-2c1f0e9b8a76"
               }
             }
           },
@@ -4826,12 +4827,17 @@
       },
       "ClearDefaultRequest": {
         "required": [
-          "focus"
+          "focus",
+          "arrangementId"
         ],
         "type": "object",
         "properties": {
           "focus": {
             "$ref": "#/components/schemas/PublishedKey"
+          },
+          "arrangementId": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },

@@ -199,12 +199,17 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         await tx.CommitAsync(token);
     }
 
-    /// <summary>Leaves an entity with no default arrangement (B18). Clearing a focus that has none changes nothing (R30).</summary>
-    public async Task ClearDefaultAsync(Actor actor, bool canManage, PublishedKey focus, CancellationToken token)
+    /// <summary>Leaves an entity with no default arrangement (B18), when its default is still
+    /// <paramref name="arrangementId"/>, the one the caller saw as the default. Marking does not change an arrangement's
+    /// version, so this is what keeps a manager from clearing a default another manager marked since (R34). Clearing a
+    /// focus that has no default, or whose default is another arrangement, changes nothing (R30).</summary>
+    public async Task ClearDefaultAsync(Actor actor, bool canManage, PublishedKey focus, Guid arrangementId,
+        CancellationToken token)
     {
         RequireActor(actor);
         RequireManage(canManage);
         if (!ValidKey(focus)) throw Invalid("Choose the entity whose default arrangement to clear.");
+        if (arrangementId == Guid.Empty) throw Invalid("Choose the default arrangement to clear.");
         await PrepareAsync(null, null, null, token);
 
         await using var connection = await db.OpenAsync(token);
@@ -212,7 +217,7 @@ public sealed class ArrangementStore(Db db, TimeProvider? clock = null)
         await LockAsync(tx, token);
         var state = await ReadWritableAsync(tx, token);
         var snapshot = state.RequireSnapshot();
-        if (await ReadDefaultAsync(tx, state, focus, token) is not { } current) return;
+        if (await ReadDefaultAsync(tx, state, focus, token) is not { } current || current.Id != arrangementId) return;
         await AppendClearedAsync(tx, state, snapshot, actor, Now(), new ArrangementDefaultEvent(current.Id, current.Version, focus), token);
         if (BeforeCommit is { } hook) await hook();
         await tx.CommitAsync(token);
