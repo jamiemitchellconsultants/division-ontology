@@ -42,12 +42,27 @@ public sealed partial class GraphExplorerArrangementTests
     }
 
     [Fact]
+    public void UnsavedPositionsIgnoreTheFocusAndDirection()                                     // R68, #349
+    {
+        var session = new ArrangementSession();
+        session.Opened(Record);
+
+        Assert.False(session.HasUnsavedPositions(HeldOf(SavedPositions)));
+        Assert.False(session.HasUnsavedPositions(HeldOf((Hub, 0, 0), (A, 10.3, 0.3), (B, 20, 0), (C, 30, 0))));
+        Assert.True(session.HasUnsavedPositions(HeldOf((Hub, 0, 0), (A, 15, 0), (B, 20, 0), (C, 30, 0))));
+        Assert.True(session.HasUnsavedPositions(HeldOf((Hub, 0, 0), (A, 10, 0), (B, 20, 0))));
+        Assert.True(session.HasUnsavedPositions(HeldOf([.. SavedPositions, (Late, 1, 1)])));
+    }
+
+    [Fact]
     public void WithNoArrangementOpenAnyHeldPositionIsUnsaved()                                    // B15
     {
         var session = new ArrangementSession();
 
         Assert.False(session.HasUnsavedChanges(new LayoutMemory(), Hub, "both"));
         Assert.True(session.HasUnsavedChanges(HeldOf((A, 1, 1)), Hub, "both"));
+        Assert.False(session.HasUnsavedPositions(new LayoutMemory()));
+        Assert.True(session.HasUnsavedPositions(HeldOf((A, 1, 1))));
     }
 
     private static string UnsavedMarker(IRenderedComponent<GraphExplorer> graph) => graph.Find("[data-graph-unsaved]").TextContent.Trim();

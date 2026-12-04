@@ -92,7 +92,17 @@ public sealed class ArrangementSession
         if (Open is not { } open) return memory.Held.Count > 0;
         // The explorer draws an arrangement whose direction it does not know in both directions, as it opens it.
         var saved = WorkspaceLinks.IsGraphDirection(open.Direction) ? open.Direction : "both";
-        if (open.Focus != focus || saved != direction) return true;
+        return open.Focus != focus || saved != direction || HasUnsavedPositions(memory);
+    }
+
+    /// <summary>
+    /// Whether the held positions differ from the open record's (B15), ignoring the focus and direction: by key, within
+    /// <see cref="UnsavedTolerance"/> units, so a key held on one side only is a change. With none open, any held position
+    /// is unsaved. A restart that finds a newer version keeps the reader's positions only when these differ (R68).
+    /// </summary>
+    public bool HasUnsavedPositions(LayoutMemory memory)
+    {
+        if (Open is not { } open) return memory.Held.Count > 0;
         var keys = new HashSet<PublishedKey>();
         foreach (var position in open.Positions)
         {

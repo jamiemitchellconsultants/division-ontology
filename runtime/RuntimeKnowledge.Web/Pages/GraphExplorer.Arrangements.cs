@@ -311,16 +311,17 @@ public partial class GraphExplorer
 
     // Opening replaces any held positions (B14), and returns the record that is open now. A restart of the same saved
     // version keeps what the reader has moved since, because those positions started as this record's (R16). R68: a
-    // restart that finds a newer version (saved or renamed elsewhere meanwhile) keeps them too while the layout has
-    // unsaved changes, without asking: the version opened stays the one a save is checked against, so the reader's next
-    // Save meets the conflict and its choices (B20). Only the newer name and default flag are taken, as after a refused
-    // rename. With nothing unsaved the newer version opens as any open does.
+    // restart that finds a newer version (saved or renamed elsewhere meanwhile) keeps them too while the held positions
+    // differ from the opened record's, without asking: the version opened stays the one a save is checked against, so the
+    // reader's next Save meets the conflict and its choices (B20). Only the newer name and default flag are taken, as after
+    // a refused rename. A focus or direction change alone is not kept (#349): the restart opens at the saved focus and
+    // direction, so the newer version opens as any open does.
     private ArrangementRecord HoldSavedPositions(ArrangementRecord record, bool keepHeld)
     {
         if (OpensAgain(record, keepHeld) && arrangements.Open is { } open)
         {
             if (open.Version == record.Version) return record;
-            if (Unsaved) return open with { Name = record.Name, IsDefault = record.IsDefault };
+            if (arrangements.HasUnsavedPositions(memory)) return open with { Name = record.Name, IsDefault = record.IsDefault };
         }
         memory.Replace(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
         return record;
