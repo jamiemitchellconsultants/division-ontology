@@ -30,14 +30,15 @@ public sealed class LayoutMemory
         var next = new Dictionary<PublishedKey, HeldPoint>();
         foreach (var (key, point) in positions) next[key] = point;
         _held = next;
+        // The snapshot belongs to the map it was taken from, so a replaced map leaves nothing meaningful to undo.
+        _undo = null;
         Notify();
     }
 
-    /// <summary>Empties the held positions, keeping a snapshot for <see cref="UndoReset"/>. No-op while an undo is pending.</summary>
+    /// <summary>Empties the held positions, keeping a snapshot for <see cref="UndoReset"/>. A pending snapshot is kept, not replaced.</summary>
     public void Reset()
     {
-        if (_undo is not null) return;
-        _undo = new Dictionary<PublishedKey, HeldPoint>(_held);
+        _undo ??= new Dictionary<PublishedKey, HeldPoint>(_held);
         _held = new Dictionary<PublishedKey, HeldPoint>();
         Notify();
     }

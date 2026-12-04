@@ -193,6 +193,7 @@ else
             }
         }
 
+        @* OnHeld does nothing itself: an EventCallback with this page as receiver re-renders it, so Reset layout appears after a drop. *@
         <GraphDiagram @key="diagramAttempt" @ref="diagram" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" Inspecting="current.InspectorOpen"
             ModulePath="@DiagramModulePath" OnRetry="RetryDiagram" OnFollow="Follow" OnInspect="Inspect"
             OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; if (!available) moveStatus = null; }"

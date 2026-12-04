@@ -31,6 +31,35 @@ public class LayoutMemoryTests
         memory.Reset();
         memory.ForgetUndo();
         Assert.False(memory.CanUndoReset);
-        Assert.Equal(6, changes);
+        Assert.Equal(7, changes);
+    }
+
+    [Fact]
+    public void ReplacingTheHeldMapForgetsTheUndoAndALaterResetStillEmptiesIt()
+    {
+        var memory = new LayoutMemory();
+        memory.Hold([(A, new HeldPoint(1, 2))]);
+        memory.Reset();
+        Assert.True(memory.CanUndoReset);
+
+        memory.Replace([(B, new HeldPoint(3, 4))]);
+
+        Assert.False(memory.CanUndoReset);
+        memory.Reset();
+        Assert.Empty(memory.Held);
+        Assert.True(memory.CanUndoReset);
+    }
+
+    [Fact]
+    public void ASecondResetWithSomethingHeldClearsItAndKeepsTheFirstSnapshot()
+    {
+        var memory = new LayoutMemory();
+        memory.Hold([(A, new HeldPoint(1, 2))]);
+        memory.Reset();
+        memory.Hold([(B, new HeldPoint(3, 4))]);
+        memory.Reset();
+        Assert.Empty(memory.Held);
+        memory.UndoReset();
+        Assert.Equal(new HeldPoint(1, 2), memory.Held[A]);
     }
 }

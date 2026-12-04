@@ -43,6 +43,7 @@ public partial class GraphExplorer
         var positions = drawn.Select(node => memory.Held.TryGetValue(node.Key, out var held)
             ? new HeldPosition(node.Key, held.X, held.Y)
             : new HeldPosition(node.Key, node.Value.X, node.Value.Y)).ToList();
+        capturedLayoutChanges = layoutChanges;
         return new ArrangementDraftParts(current.Focus, current.View.Direction, view, positions);
     }
 
@@ -54,7 +55,8 @@ public partial class GraphExplorer
         // What was saved is what is on screen now, so it has not changed since.
         arrangements.ForgetChanges();
         memory.ForgetUndo();
-        memory.Hold(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
+        if (capturedLayoutChanges == layoutChanges)
+            memory.Hold(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
         // R19: the address names the arrangement that is open now, so a refresh or a copied address opens it, not the
         // graph or arrangement the reader started from. The route entry is the new address already, so arriving there
         // keeps this view, its held positions and the open record instead of opening the arrangement again.

@@ -2222,6 +2222,105 @@ public sealed class GraphExplorerArrangementTests
         Assert.Equal(ArrangementId, OpenRecord(graph)?.Id);
     }
 
+    // B7: Reset layout with undo pending, then a replaced held map, leaves nothing to undo.
+    private IRenderedComponent<GraphExplorer> ResetOnAnOpenArrangement(BunitContext context, ArrangementHandler api)
+    {
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        Button(graph, "Reset layout").Click();
+        Button(graph, "Undo reset");
+        return graph;
+    }
+
+    [Fact]
+    public void PickingAViewAfterAResetForgetsTheUndoAndResetLayoutStillClearsHeld()
+    {
+        var other = Record with { Id = SavedId, Name = "Other view" };
+        var opened = 0;
+        var api = new ArrangementHandler(_ => Json(Interlocked.Increment(ref opened) == 1 ? PageOne() : PageOne(null, other)), _ => Json(PageTwo()), Traverse) { List = ListOf(Summary(Record), Summary(other)) };
+        using var context = GraphTestContext.Create(api);
+        var graph = ResetOnAnOpenArrangement(context, api);
+        var memory = graph.FindComponent<GraphDiagram>().Instance.Memory!;
+        graph.Find("details[data-view-picker] > summary").Click();
+
+        PickerEntry(graph, "Other view").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(SavedId, OpenRecord(graph)?.Id));
+        graph.WaitForAssertion(() => Assert.DoesNotContain(graph.FindAll("button"), b => b.TextContent.Trim() == "Undo reset"));
+        Button(graph, "Reset layout").Click();
+        graph.WaitForAssertion(() => Assert.Empty(memory.Held));
+    }
+
+    [Fact]
+    public void AutomaticPlacementAfterAResetForgetsTheUndo()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse) { List = ListOf(Summary(Record)) };
+        using var context = GraphTestContext.Create(api);
+        var graph = ResetOnAnOpenArrangement(context, api);
+        graph.Find("details[data-view-picker] > summary").Click();
+
+        Button(graph, "Automatic placement").Click();
+
+        graph.WaitForAssertion(() => Assert.Null(OpenRecord(graph)));
+        Assert.DoesNotContain(graph.FindAll("button"), b => b.TextContent.Trim() == "Undo reset");
+    }
+
+    [Fact]
+    public void ResetLayoutKeepsTheOpenArrangementItsAddressAndCallsNoArrangementRoute()
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse) { List = ListOf(Summary(Record), Summary(Record with { Id = SavedId })) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        var uri = Navigation(context).Uri;
+        var opens = api.OpenPaths.Count;
+        var listed = api.Listed.Count;
+
+        Button(graph, "Reset layout").Click();
+        Button(graph, "Undo reset");
+
+        Assert.Equal(ArrangementId, OpenRecord(graph)?.Id);
+        Assert.Equal(uri, Navigation(context).Uri);
+        Assert.Equal(opens, api.OpenPaths.Count);
+        Assert.Equal(listed, api.Listed.Count);
+        Assert.Empty(api.Saves);
+    }
+
+    [Fact]
+    public async Task ASaveAnsweringAfterAResetStillAppliesItsVersionAndTheResetWinsOnScreen()
+    {
+        using var gate = new ManualResetEventSlim();
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        {
+            Save = changes =>
+            {
+                gate.Wait(TimeSpan.FromSeconds(10));
+                return Json(new ArrangementSaved(ArrangementId, changes.ExpectedVersion + 1, 1));
+            }
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        var memory = graph.FindComponent<GraphDiagram>().Instance.Memory!;
+
+        Button(graph, "Save").Click();
+        graph.WaitForAssertion(() => Assert.Single(api.Saves));
+        Button(graph, "Reset layout").Click();
+        graph.WaitForAssertion(() => Assert.Empty(memory.Held));
+        gate.Set();
+
+        graph.WaitForAssertion(() => Assert.Equal(2, OpenRecord(graph)?.Version));
+        Assert.Empty(memory.Held);
+        gate.Set();
+        Button(graph, "Save").Click();
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Saves.Count));
+        Assert.Equal(2, api.Saves.Last().Changes.ExpectedVersion);
+        await Task.CompletedTask;
+    }
+
     private static AngleSharp.Dom.IElement PickerEntry(IRenderedComponent<GraphExplorer> graph, string name)
     {
         graph.WaitForElement("details[data-view-picker][open]");

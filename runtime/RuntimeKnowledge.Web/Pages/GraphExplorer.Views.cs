@@ -97,11 +97,14 @@ public partial class GraphExplorer
     private ElementReference resetButton, undoButton;
     // true: Undo reset takes focus after the next render; false: Reset layout does.
     private bool? focusAfterReset;
+    // Counts resets and undos. A save records the count when it captures the screen, and re-holds what it captured only if
+    // no reset or undo came since: the reset wins on screen, but the saved record and version are always applied.
+    private long layoutChanges, capturedLayoutChanges;
 
     private Task ResetLayout()
     {
         if (disposed || frame is not { } current || memory.Held.Count == 0) return Task.CompletedTask;
-        NewViewEntry();
+        layoutChanges++;
         memory.Reset();
         moveStatus = "Layout reset";
         focusAfterReset = true;
@@ -113,7 +116,7 @@ public partial class GraphExplorer
     private Task UndoResetLayout()
     {
         if (disposed || frame is not { } current || !memory.CanUndoReset) return Task.CompletedTask;
-        NewViewEntry();
+        layoutChanges++;
         memory.UndoReset();
         moveStatus = "Layout restored";
         focusAfterReset = false;
