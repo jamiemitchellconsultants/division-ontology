@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Components;
 using RuntimeKnowledge.Contracts;
 using RuntimeKnowledge.Web.Services;
 
@@ -88,5 +89,34 @@ public partial class GraphExplorer
     {
         routeEntry++;
         if (arrangements.ListingViews) ListViewsAgain();
+    }
+
+    // B7, Q5: Reset layout makes no entity held and draws the focus on screen afresh, at its direction, by automatic
+    // placement. Unlike automatic placement from the picker it changes only the screen: an open arrangement stays open,
+    // the address stays, and no arrangement route is called. Focus moves to Undo reset, which the reset brings.
+    private ElementReference resetButton, undoButton;
+    // true: Undo reset takes focus after the next render; false: Reset layout does.
+    private bool? focusAfterReset;
+
+    private Task ResetLayout()
+    {
+        if (disposed || frame is not { } current || memory.Held.Count == 0) return Task.CompletedTask;
+        NewViewEntry();
+        memory.Reset();
+        moveStatus = "Layout reset";
+        focusAfterReset = true;
+        return Read(new(new GraphQuery(current.Focus, current.View.Direction), ReadKind.First));
+    }
+
+    // B7: brings back the held positions from before the reset, as the reader had them (B6). Follow and direction change
+    // leave the undo available: it restores the held map and redraws the focus on screen with it.
+    private Task UndoResetLayout()
+    {
+        if (disposed || frame is not { } current || !memory.CanUndoReset) return Task.CompletedTask;
+        NewViewEntry();
+        memory.UndoReset();
+        moveStatus = "Layout restored";
+        focusAfterReset = false;
+        return Read(new(new GraphQuery(current.Focus, current.View.Direction), ReadKind.First));
     }
 }

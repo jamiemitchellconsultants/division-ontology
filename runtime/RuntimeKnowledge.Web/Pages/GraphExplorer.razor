@@ -53,6 +53,15 @@ else
                 <button type="button" @onclick="() => ZoomBy(0.8)">Zoom out</button>
                 <button type="button" @onclick="ResetZoom">Reset zoom</button>
             }
+            @* B7: Reset layout is offered while something is held; Undo reset only until the reader moves, saves or leaves. *@
+            @if (memory.Held.Count > 0)
+            {
+                <button type="button" data-graph-reset-layout @ref="resetButton" @onclick="ResetLayout">Reset layout</button>
+            }
+            @if (memory.CanUndoReset)
+            {
+                <button type="button" data-graph-undo-reset @ref="undoButton" @onclick="UndoResetLayout">Undo reset</button>
+            }
             @if (diagramAvailable || maximised)
             {
                 <button type="button" @ref="maximiseButton" @onclick="ToggleMaximise">@(maximised ? "Restore" : "Maximise")</button>
@@ -187,7 +196,7 @@ else
         <GraphDiagram @key="diagramAttempt" @ref="diagram" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" Inspecting="current.InspectorOpen"
             ModulePath="@DiagramModulePath" OnRetry="RetryDiagram" OnFollow="Follow" OnInspect="Inspect"
             OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; if (!available) moveStatus = null; }"
-            Memory="memory" OnMoved="Moved" OnMoveCancelled="() => moveStatus = null" OnRendered="DiagramRendered" OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()"
+            Memory="memory" OnMoved="Moved" OnHeld="() => { }" OnMoveCancelled="() => moveStatus = null" OnRendered="DiagramRendered" OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()"
             View="@(view.Generation == arrangementGeneration ? arrangementView : null)" />
     }
 }
@@ -343,6 +352,12 @@ else
             frameCallbacks ??= DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("graphExplorer.setMaximised", maximised, frameCallbacks);
         }
+        if (focusAfterReset is { } target)
+        {
+            focusAfterReset = null;
+            try { await (target ? undoButton : resetButton).FocusAsync(); }
+            catch (Exception problem) when (problem is JSException or InvalidOperationException) { }
+        }
         if (focusPicker)
         {
             focusPicker = false;
@@ -413,6 +428,7 @@ else
         if (entry == route) return Task.CompletedTask;
         entry = route;
         routeEntry++;
+        memory.ForgetUndo();
         arrangementNotice = null;
         arrangements.ForgetChanges();
         arrangements.ForgetUnavailableFocus();
@@ -750,6 +766,7 @@ else
         CancelRead();
         arrangements.ForgetViews();
         scheduler.Changed -= OnExpansionChanged;
+        memory.ForgetUndo();
         scheduler.Cancel();
         history.Clear();
         if (pageMaximised)

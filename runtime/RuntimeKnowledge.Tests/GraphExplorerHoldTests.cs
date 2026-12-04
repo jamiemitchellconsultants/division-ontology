@@ -499,4 +499,145 @@ public sealed class GraphExplorerHoldTests
         Assert.False(string.IsNullOrWhiteSpace(hint.TextContent));
         Assert.DoesNotContain("visually-hidden", hint.ClassList);
     }
+
+    // B7, Q5: Reset layout and Undo reset.
+    private static bool HasButton(IRenderedComponent<GraphExplorer> graph, string text) =>
+        graph.FindAll("button").Any(button => button.TextContent.Trim() == text);
+
+    [Fact]
+    public async Task ResetLayoutIsOfferedOnlyWhileSomethingIsHeld()
+    {
+        using var context = GraphTestContext.Create(Api());
+        GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        Inspect(graph);
+        Assert.False(HasButton(graph, "Reset layout"));
+        Assert.False(HasButton(graph, "Undo reset"));
+
+        await Move(graph, WarehouseId, 900, 40);
+
+        graph.WaitForAssertion(() => Assert.True(HasButton(graph, "Reset layout")));
+    }
+
+    [Fact]
+    public async Task ResetLayoutClearsHeldStartsAFirstReadAndUndoResetBringsThemBack()
+    {
+        var api = Api();
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        Inspect(graph);
+        await Move(graph, WarehouseId, 900, 40);
+        var memory = graph.FindComponent<GraphDiagram>().Instance.Memory!;
+        var renders = canvas.Invocations["render"].Count;
+        var reads = api.Requests.Count;
+        var firstGeneration = Model(canvas, renders - 1).GetProperty("generation").GetInt64();
+
+        Button(graph, "Reset layout").Click();
+
+        graph.WaitForAssertion(() =>
+        {
+            Assert.True(api.Requests.Count > reads);
+            var last = Model(canvas, canvas.Invocations["render"].Count - 1);
+            Assert.True(last.GetProperty("generation").GetInt64() > firstGeneration);
+            Assert.Empty(Held(last).EnumerateObject());
+            Assert.True(HasButton(graph, "Undo reset"));
+            Assert.False(HasButton(graph, "Reset layout"));
+            Assert.Equal("Layout reset", Status(graph));
+        });
+        Assert.Empty(memory.Held);
+        reads = api.Requests.Count;
+        var resetRenders = canvas.Invocations["render"].Count;
+
+        Button(graph, "Undo reset").Click();
+
+        graph.WaitForAssertion(() =>
+        {
+            Assert.True(api.Requests.Count > reads);
+            var last = Model(canvas, canvas.Invocations["render"].Count - 1);
+            Assert.True(canvas.Invocations["render"].Count > resetRenders);
+            Assert.Equal(900, Held(last).GetProperty(WarehouseId).GetProperty("x").GetDouble());
+            Assert.False(HasButton(graph, "Undo reset"));
+            Assert.True(HasButton(graph, "Reset layout"));
+            Assert.Equal("Layout restored", Status(graph));
+        });
+    }
+
+    [Fact]
+    public async Task AMoveAfterTheResetHidesUndoReset()
+    {
+        using var context = GraphTestContext.Create(Api());
+        GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        Inspect(graph);
+        await Move(graph, WarehouseId, 900, 40);
+        Button(graph, "Reset layout").Click();
+        Button(graph, "Undo reset");
+
+        await Move(graph, WarehouseId, 10, 10);
+
+        graph.WaitForAssertion(() => Assert.False(HasButton(graph, "Undo reset")));
+        Assert.False(graph.FindComponent<GraphDiagram>().Instance.Memory!.CanUndoReset);
+    }
+
+    [Fact]
+    public async Task LeavingTheExplorerForgetsTheUndo()
+    {
+        using var context = GraphTestContext.Create(Api());
+        GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        Inspect(graph);
+        await Move(graph, WarehouseId, 900, 40);
+        Button(graph, "Reset layout").Click();
+        Button(graph, "Undo reset");
+        var memory = graph.FindComponent<GraphDiagram>().Instance.Memory!;
+
+        graph.Render();
+        await graph.Instance.DisposeAsync();
+
+        Assert.False(memory.CanUndoReset);
+    }
+
+    [Fact]
+    public async Task ResetLayoutNeverCallsAnArrangementRoute()
+    {
+        var api = Api();
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        Inspect(graph);
+        await Move(graph, WarehouseId, 900, 40);
+        var opens = api.ForEntity.Count;
+        var listed = api.Listed.Count;
+
+        Button(graph, "Reset layout").Click();
+        Button(graph, "Undo reset").Click();
+        Button(graph, "Reset layout");
+
+        Assert.Equal(opens, api.ForEntity.Count);
+        Assert.Equal(listed, api.Listed.Count);
+    }
+
+    [Fact]
+    public async Task FocusMovesToUndoResetAfterAResetAndBackToResetLayoutAfterTheUndo()
+    {
+        using var context = GraphTestContext.Create(Api());
+        GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        Inspect(graph);
+        await Move(graph, WarehouseId, 900, 40);
+        string? Target(string field) => ((Microsoft.AspNetCore.Components.ElementReference)typeof(GraphExplorer)
+            .GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(graph.Instance)!).Id;
+        string? Focused() => context.JSInterop.Invocations.Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
+            .Select(call => call.Arguments[0]).LastOrDefault() is Microsoft.AspNetCore.Components.ElementReference element ? element.Id : null;
+
+        Button(graph, "Reset layout").Click();
+        Button(graph, "Undo reset");
+        graph.WaitForAssertion(() => Assert.Equal(Target("undoButton"), Focused()));
+
+        Button(graph, "Undo reset").Click();
+        Button(graph, "Reset layout");
+        graph.WaitForAssertion(() => Assert.Equal(Target("resetButton"), Focused()));
+        Assert.NotEqual(Target("undoButton"), Target("resetButton"));
+    }
 }

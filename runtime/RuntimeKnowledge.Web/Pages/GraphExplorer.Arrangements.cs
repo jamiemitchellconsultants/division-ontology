@@ -53,6 +53,7 @@ public partial class GraphExplorer
         arrangements.Opened(record);
         // What was saved is what is on screen now, so it has not changed since.
         arrangements.ForgetChanges();
+        memory.ForgetUndo();
         memory.Hold(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
         // R19: the address names the arrangement that is open now, so a refresh or a copied address opens it, not the
         // graph or arrangement the reader started from. The route entry is the new address already, so arriving there
