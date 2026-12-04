@@ -284,6 +284,10 @@ public sealed class GraphExplorerContributionTests
             {
                 case "/api/session":
                     return Json(new WorkspaceSession(true, CanManage));
+                case "/api/arrangements/open":
+                    return Json(ReadHandler.NoViews);
+                case "/api/arrangements":
+                    return Json(new ArrangementPage([], null));
                 case "/api/inventory":
                     return Json(new InventoryPage("snapshot", [EntityFor(Commerce), EntityFor(Warehouse)], [], [], null, []));
                 case "/api/traverse":

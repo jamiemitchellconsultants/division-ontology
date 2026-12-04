@@ -395,6 +395,16 @@ public sealed class GraphExplorerNavigationTests
         public ConcurrentQueue<TraversalRequest> Requests { get; } = new();
         public bool EntityAvailable { get; set; } = true;
         public string DetailSnapshot { get; init; } = "snapshot";
+        // Task 19: an entity's route entry asks for its best view first, and the explorer lists views as the focus changes.
+        // By default there are none, so the entity opens on automatic placement as before.
+        public ConcurrentQueue<OpenForEntityRequest> ForEntity { get; } = new();
+        public ConcurrentQueue<string> Listed { get; } = new();
+        public Func<OpenForEntityRequest, CancellationToken, Task<HttpResponseMessage>> OpenBest { get; init; } =
+            (_, _) => Task.FromResult(Json(NoViews));
+        public Func<string, CancellationToken, Task<HttpResponseMessage>> List { get; init; } =
+            (_, _) => Task.FromResult(Json(new ArrangementPage([], null)));
+
+        internal static readonly ArrangementOpenPage NoViews = new("snapshot", null, [], [], [], null, [], null);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -402,6 +412,13 @@ public sealed class GraphExplorerNavigationTests
             {
                 case "/api/session":
                     return Json(new WorkspaceSession(true, false));
+                case "/api/arrangements/open" when request.Method == HttpMethod.Post:
+                    var best = (await request.Content!.ReadFromJsonAsync<OpenForEntityRequest>(WorkspaceJson.Options, token))!;
+                    ForEntity.Enqueue(best);
+                    return await OpenBest(best, token);
+                case "/api/arrangements" when request.Method == HttpMethod.Get:
+                    Listed.Enqueue(request.RequestUri!.Query);
+                    return await List(request.RequestUri.Query, token);
                 case "/api/inventory":
                     return Json(new InventoryPage("snapshot", [EntityFor(Ecommerce), EntityFor(Warehouse)], [], [], null, []));
                 case "/api/search":

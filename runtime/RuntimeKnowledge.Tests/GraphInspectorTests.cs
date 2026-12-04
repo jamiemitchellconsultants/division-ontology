@@ -162,6 +162,10 @@ public sealed class GraphInspectorTests
             {
                 case "/api/session":
                     return Json(new WorkspaceSession(true, false));
+                case "/api/arrangements/open":
+                    return Json(ReadHandler.NoViews);
+                case "/api/arrangements":
+                    return Json(new ArrangementPage([], null));
                 case "/api/traverse":
                     var query = (await request.Content!.ReadFromJsonAsync<TraversalRequest>(WorkspaceJson.Options, token))!;
                     Traversals.Enqueue(query);

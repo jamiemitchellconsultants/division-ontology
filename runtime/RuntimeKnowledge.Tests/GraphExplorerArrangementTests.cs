@@ -438,7 +438,7 @@ public sealed class GraphExplorerArrangementTests
         Button(graph, "Copy link").Click();
         graph.WaitForAssertion(() => Assert.Equal(Link(context, SavedId),
             Assert.Single(context.JSInterop.Invocations["graphExplorer.copyText"]).Arguments[0]));
-        Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.closeDialog");
+        graph.WaitForAssertion(() => Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.closeDialog"));
     }
 
     [Fact]
@@ -927,6 +927,7 @@ public sealed class GraphExplorerArrangementTests
         WaitUntilOpened(graph);
         var memory = graph.FindComponent<GraphDiagram>().Instance.Memory!;
         var held = memory.Held.ToDictionary();
+        Assert.NotEmpty(held);
         SaveAs(graph, "Late view");
         Assert.True(SpinWait.SpinUntil(() => api.Drafts.Count == 1, TimeSpan.FromSeconds(5)));
 
@@ -1261,14 +1262,14 @@ public sealed class GraphExplorerArrangementTests
 
         var warning = graph.WaitForElement("dialog[data-arrangement-refocus-dialog] [data-arrangement-refocus-warning]");
         Assert.Equal("This will stop being the default for Hub · fixture/ecommerce.", warning.TextContent.Trim());
-        Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.showDialog");
+        graph.WaitForAssertion(() => Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.showDialog"));
         Assert.Empty(api.Saves);
 
         graph.Find("button[data-arrangement-confirm-save]").Click();
 
         graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
         Assert.Equal(A, Assert.Single(api.Saves).Changes.Focus);
-        Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.closeDialog");
+        graph.WaitForAssertion(() => Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.closeDialog"));
         Assert.NotNull(Button(graph, "Mark as default"));
         Assert.DoesNotContain("Clear default", Offered(graph));
         // Saved again at the same focus, it is no longer the default, so there is nothing to warn about.
@@ -1379,7 +1380,7 @@ public sealed class GraphExplorerArrangementTests
         graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
         Assert.Equal(A, Assert.Single(api.Saves).Changes.Focus);
         Assert.Empty(graph.Find("dialog[data-arrangement-refocus-dialog]").Children);
-        Assert.DoesNotContain(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.showDialog");
+        graph.WaitForAssertion(() => Assert.DoesNotContain(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.showDialog"));
         Assert.NotNull(Button(graph, "Mark as default"));
     }
 
@@ -1678,6 +1679,456 @@ public sealed class GraphExplorerArrangementTests
         Assert.Equal("roleRequired", refused.Code);
     }
 
+    // ---- Task 19: open an entity on its best view (B13, B28, R42, R43) ----
+
+    private static readonly Guid DefaultId = Guid.Parse("3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f");
+    private static readonly PublishedKey Late = new("fixture/ecommerce", "concept", "https://example.test/ecommerce#Late");
+    private static readonly string NoViewsLoaded = "The saved views for this entity couldn't be loaded.";
+
+    private static ArrangementSummary Summary(ArrangementRecord record, PublishedKey? focus = null) =>
+        new(record.Id, record.Name, record.Scope, focus ?? record.Focus, "Hub", record.LastSavedBy, record.SavedAt,
+            record.IsDefault, true, true, false);
+
+    // Open-for-entity's answer when it chooses `record`: its page one, with the views in picker order.
+    private static ArrangementOpenPage Chosen(ArrangementRecord record, string? next = "cursor-1") =>
+        PageOne(next, record) with { Views = [Summary(record)], Chosen = record.Id };
+
+    private static Func<OpenForEntityRequest, CancellationToken, Task<HttpResponseMessage>> Choose(ArrangementOpenPage page) =>
+        (_, _) => Task.FromResult(Json(page));
+
+    private static Func<string, CancellationToken, Task<HttpResponseMessage>> ListOf(params ArrangementSummary[] views) =>
+        (_, _) => Task.FromResult(Json(new ArrangementPage(views, null)));
+
+    private static IRenderedComponent<GraphExplorer> RenderEntity(BunitContext context, PublishedKey? key = null) =>
+        context.Render<GraphExplorer>(args => args.Add(component => component.Key, WorkspaceLinks.Encode(key ?? Hub)));
+
+    private static ArrangementSession Session(IRenderedComponent<GraphExplorer> graph) =>
+        (ArrangementSession)typeof(GraphExplorer).GetField("arrangements",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(graph.Instance)!;
+
+    private static ArrangementRecord? OpenRecord(IRenderedComponent<GraphExplorer> graph) =>
+        graph.FindComponent<ArrangementControls>().Instance.Open;
+
+    // The focus of each views list the explorer asked for, in order.
+    private static PublishedKey[] ListedFocuses(ReadHandler api) =>
+        api.Listed.Select(query => System.Web.HttpUtility.ParseQueryString(query)["focus"] is { } focus
+            ? JsonSerializer.Deserialize<string[]>(focus) is [var source, var kind, var identifier] ? new PublishedKey(source, kind, identifier) : null!
+            : null!).ToArray();
+
+    [Fact]
+    public void AnEntityWithNoViewsIsDrawnFromOneTraversalAndOpensNoArrangement()                // B13
+    {
+        var api = new ArrangementHandler(_ => throw new InvalidOperationException("No open by id"),
+            _ => throw new InvalidOperationException("No later page"), TraverseHub);
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderEntity(context);
+
+        graph.WaitForAssertion(() => Assert.NotEmpty(canvas.Invocations["render"]));
+        Assert.Equal(new OpenForEntityRequest(Hub), Assert.Single(api.ForEntity));
+        Assert.Single(api.Requests, request => request.Start == Hub);
+        var model = Model(canvas, 0);
+        Assert.Empty(model.GetProperty("held").EnumerateObject());
+        Assert.Equal(JsonValueKind.Null, model.GetProperty("view").ValueKind);
+        Assert.Equal(new[] { Hub, A, B }.Select(WorkspaceLinks.GraphNodeId),
+            model.GetProperty("nodes").EnumerateArray().Select(node => node.GetProperty("id").GetString()));
+        Assert.Empty(api.Opens);
+        Assert.Null(OpenRecord(graph));
+        // The picker offers only automatic placement: the answer said there are no views, so none are listed again.
+        Assert.Empty(Session(graph).Views);
+        Assert.Equal(Hub, Session(graph).ViewsFocus);
+        Assert.Empty(api.Listed);
+    }
+
+    [Fact]
+    public void AnEntityWithItsOwnArrangementOpensItAndNeverMergesTheTraversal()                // B13, B14
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answered = new ManualResetEventSlim();
+        var api = new ArrangementHandler(_ => throw new InvalidOperationException("Page one came with the entity"),
+            _ => Json(PageTwo()), async (request, token) =>
+            {
+                if (request.Direction != "both") return await Traverse(request, token);
+                await release.Task;
+                answered.Set();
+                return Json(new TraversalResult("snapshot", [new TraversalPath([Step(Hub, Late, "late")])], [], false,
+                    [Entity(Hub), Entity(Late)]));
+            })
+        { OpenBest = Choose(Chosen(Record)) };
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderEntity(context);
+
+        // Both start together: the traversal is asked for even though the arrangement wins.
+        Assert.True(SpinWait.SpinUntil(() => api.Requests.Any(request => request is { Start: var start, Direction: "both" } && start == Hub),
+            TimeSpan.FromSeconds(5)));
+        WaitUntilOpened(graph);
+        Assert.Equal(new string?[] { "cursor-1" }, api.Opens.Select(open => open.Cursor));
+        Assert.All(api.OpenPaths, path => Assert.Equal($"/api/arrangements/{ArrangementId:D}/open", path));
+        Assert.Equal(ArrangementId, OpenRecord(graph)?.Id);
+        var model = Model(canvas, 0);
+        Assert.Equal(4, model.GetProperty("held").EnumerateObject().Count());
+        Assert.Equal(1.25, model.GetProperty("view").GetProperty("zoom").GetDouble());
+        Assert.Equal(new[] { Summary(Record) }, Session(graph).Views);
+        Assert.Empty(api.Listed);
+        // The reader asked for the entity, so the address still names it.
+        Assert.Empty(Navigation(context).History);
+
+        release.SetResult();
+        Assert.True(answered.Wait(TimeSpan.FromSeconds(5)));
+        Assert.False(SpinWait.SpinUntil(() => graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.ContainsKey(Late),
+            TimeSpan.FromMilliseconds(300)));
+        var exploration = graph.FindComponent<GraphDiagram>().Instance.Exploration;
+        Assert.Equal(new[] { Hub, A, B, C }, exploration.Arrival);
+        Assert.DoesNotContain(Late, exploration.Nodes.Keys);
+        Assert.DoesNotContain("late", graph.Markup);
+    }
+
+    [Fact]
+    public void AnEntityWithOnlyADefaultOpensTheDefault()                                       // B13
+    {
+        var shared = DefaultRecord with { Id = DefaultId };
+        var api = new ArrangementHandler(_ => throw new InvalidOperationException("Page one came with the entity"),
+            _ => Json(PageTwo()), TraverseHub) { OpenBest = Choose(Chosen(shared)) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderEntity(context);
+
+        WaitUntilOpened(graph);
+        Assert.Equal((DefaultId, "shared", true), OpenRecord(graph) is { } open ? (open.Id, open.Scope, open.IsDefault) : default);
+        Assert.Equal($"/api/arrangements/{DefaultId:D}/open", Assert.Single(api.OpenPaths));
+    }
+
+    [Fact]
+    public void TheChosenArrangementsDirectionWinsOverTheEntitysDirection()                     // B14
+    {
+        var incoming = Record with { Direction = "incoming" };
+        var api = new ArrangementHandler(_ => throw new InvalidOperationException("Page one came with the entity"),
+            _ => Json(PageTwo()), TraverseHub) { OpenBest = Choose(Chosen(incoming)) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderEntity(context);
+
+        WaitUntilOpened(graph);
+        Assert.Contains(api.Requests, request => request == new TraversalRequest(Hub, "both", 1, false));
+        Assert.Equal("incoming", graph.FindComponent<GraphDiagram>().Instance.Exploration.Direction);
+        graph.WaitForAssertion(() => Assert.Equal("incoming", graph.Find("select[aria-label=Direction]").GetAttribute("value")));
+    }
+
+    [Fact]
+    public async Task TheChosenArrangementsLaterPagesKeepLoadingAcrossFollowAndBack()           // B14
+    {
+        var lastPage = new ManualResetEventSlim();
+        var api = new ArrangementHandler(_ => throw new InvalidOperationException("Page one came with the entity"),
+            _ => { lastPage.Wait(TimeSpan.FromSeconds(10)); return Json(PageTwo()); }, Traverse)
+        { OpenBest = Choose(Chosen(Record)) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderEntity(context);
+        Assert.True(SpinWait.SpinUntil(() => api.Opens.Count == 1, TimeSpan.FromSeconds(5)));
+        graph.WaitForAssertion(() => Assert.Contains("Loading the arrangement…", graph.Markup));
+
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+        Button(graph, "Back").Click();
+        graph.WaitForAssertion(() => Assert.StartsWith("Hub ·", graph.Find("h1").TextContent));
+        lastPage.Set();
+
+        graph.WaitForAssertion(() => Assert.Equal(new[] { Hub, A, B, C },
+            graph.FindComponent<GraphDiagram>().Instance.Exploration.Arrival));
+        graph.WaitForAssertion(() => Assert.DoesNotContain("Loading the arrangement…", graph.Markup));
+        Assert.Empty(graph.FindAll("[data-arrangement-unfinished]"));
+        Assert.Single(api.Opens);
+        Assert.Single(api.ForEntity);
+    }
+
+    [Fact]
+    public async Task FollowingListsTheNewFocussViewsWithoutOpeningOrMovingAnything()          // B13, R43
+    {
+        var summary = Summary(Record with { Id = SavedId, Name = "A view", Focus = A });
+        var api = new ArrangementHandler(_ => throw new InvalidOperationException("No open by id"),
+            _ => throw new InvalidOperationException("No later page"), TraverseHub) { List = ListOf(summary) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderEntity(context);
+        graph.WaitForAssertion(() => Assert.Equal(3, graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.Count));
+        await Move(graph, B, 500, 60);
+        var memory = graph.FindComponent<GraphDiagram>().Instance.Memory!;
+        var held = memory.Held.ToDictionary();
+        Assert.NotEmpty(held);
+
+        await Follow(graph, A);
+
+        graph.WaitForAssertion(() => Assert.Equal(new[] { summary }, Session(graph).Views));
+        Assert.Equal(A, Session(graph).ViewsFocus);
+        Assert.Equal($"?focus={Uri.EscapeDataString(A.StorageKey)}&limit=100", Assert.Single(api.Listed));
+        Assert.Equal(held, memory.Held.ToDictionary());
+        Assert.Single(api.ForEntity);
+        Assert.Empty(api.Opens);
+        Assert.Null(OpenRecord(graph));
+    }
+
+    [Fact]
+    public void WhenViewsCannotBeLoadedTheTraversalIsUsedAndAStatusSaysSo()                    // B13
+    {
+        var api = new ArrangementHandler(_ => throw new InvalidOperationException("No open by id"),
+            _ => throw new InvalidOperationException("No later page"), TraverseHub)
+        {
+            OpenBest = (_, _) => Task.FromResult(Problem(HttpStatusCode.ServiceUnavailable, "snapshotUnavailable"))
+        };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderEntity(context);
+
+        graph.WaitForAssertion(() => Assert.Equal(3, graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.Count));
+        graph.WaitForAssertion(() => Assert.Equal(NoViewsLoaded, graph.Find("[data-graph-arrangement-notice]").TextContent.Trim()));
+        Assert.Equal("status", graph.Find("[data-graph-arrangement-notice]").GetAttribute("role"));
+        Assert.DoesNotContain("Could not load", graph.Markup);
+        Assert.Null(OpenRecord(graph));
+        Assert.Empty(Session(graph).Views);
+    }
+
+    [Fact]
+    public async Task BackListsTheEarlierFocussViewsAgain()                                     // R43
+    {
+        var api = new ArrangementHandler(_ => throw new InvalidOperationException("No open by id"),
+            _ => throw new InvalidOperationException("No later page"), TraverseHub);
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderEntity(context);
+        graph.WaitForAssertion(() => Assert.Equal(3, graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.Count));
+
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.Equal(A, Session(graph).ViewsFocus));
+        Button(graph, "Back").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(new[] { A, Hub }, ListedFocuses(api)));
+        graph.WaitForAssertion(() => Assert.Equal(Hub, Session(graph).ViewsFocus));
+        Assert.Single(api.ForEntity);
+        Assert.Empty(api.Opens);
+    }
+
+    [Fact]
+    public async Task AnArrangementOpenedByLinkListsItsFocussViewsAndAReloadAtItsFocusListsThemAgain()  // R43
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Problem(HttpStatusCode.Conflict, "staleCursor"), Traverse)
+        {
+            List = ListOf(Summary(Record))
+        };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal(new[] { Summary(Record) }, Session(graph).Views));
+        Assert.Equal(new[] { Hub }, ListedFocuses(api));
+
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.Equal(new[] { Hub, A }, ListedFocuses(api)));
+        Button(graph, "Reload").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(new[] { Hub, A, Hub }, ListedFocuses(api)));
+        graph.WaitForAssertion(() => Assert.Equal(Hub, Session(graph).ViewsFocus));
+        Assert.Empty(api.ForEntity);
+    }
+
+    [Fact]
+    public void SavingRenamingAndDeletingListTheViewsAgain()                                    // R43
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse) { List = ListOf(Summary(Record)) };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        graph.WaitForAssertion(() => Assert.Single(api.Listed));
+
+        Button(graph, "Save").Click();
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Listed.Count));
+        Button(graph, "Rename").Click();
+        graph.WaitForElement("dialog[data-arrangement-name-dialog] input").Change("Hand-offs");
+        graph.Find("dialog[data-arrangement-name-dialog] form").Submit();
+        graph.WaitForAssertion(() => Assert.Equal(3, api.Listed.Count));
+        Button(graph, "Delete").Click();
+        graph.WaitForElement("button[data-arrangement-confirm-delete]").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(4, api.Listed.Count));
+        Assert.All(ListedFocuses(api), focus => Assert.Equal(Hub, focus));
+        Assert.Equal(2, api.Opens.Count);
+    }
+
+    [Fact]
+    public void MarkingAndClearingTheDefaultListTheViewsAgain()                                 // R43
+    {
+        var api = new ArrangementHandler(_ => Json(PageOne(record: SharedRecord)), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true, List = ListOf(Summary(SharedRecord))
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        graph.WaitForAssertion(() => Assert.Single(api.Listed));
+
+        Button(graph, "Mark as default").Click();
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Listed.Count));
+        Button(graph, "Clear default").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(3, api.Listed.Count));
+        Assert.Equal(2, api.Opens.Count);
+    }
+
+    [Fact]
+    public async Task ALateListForAFocusNoLongerShownIsDropped()                                // R43
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var summary = Summary(Record with { Id = SavedId, Focus = A });
+        var api = new ArrangementHandler(_ => throw new InvalidOperationException("No open by id"),
+            _ => throw new InvalidOperationException("No later page"), TraverseHub)
+        {
+            List = async (_, _) => { await release.Task; return Json(new ArrangementPage([summary], null)); }
+        };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderEntity(context);
+        graph.WaitForAssertion(() => Assert.Equal(3, graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.Count));
+
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.Single(api.Listed));
+        Button(graph, "Back").Click();
+        graph.WaitForAssertion(() => Assert.StartsWith("Hub ·", graph.Find("h1").TextContent));
+        release.SetResult();
+
+        Assert.False(SpinWait.SpinUntil(() => Session(graph).ViewsFocus == A, TimeSpan.FromMilliseconds(500)));
+        Assert.Empty(Session(graph).Views);
+        Assert.Equal(Hub, Session(graph).ViewsFocus);
+    }
+
+    [Fact]
+    public void AFailedListKeepsTheViewsAndNeverErrorsTheExplorer()                             // R43
+    {
+        var lists = 0;
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        {
+            List = (_, _) => Task.FromResult(Interlocked.Increment(ref lists) == 1
+                ? Json(new ArrangementPage([Summary(Record)], "more"))
+                : Problem(HttpStatusCode.ServiceUnavailable, "snapshotUnavailable"))
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        graph.WaitForAssertion(() => Assert.True(Session(graph).MoreViews));
+
+        Button(graph, "Save").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Listed.Count));
+        graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
+        Assert.False(SpinWait.SpinUntil(() => Session(graph).Views.Count == 0, TimeSpan.FromMilliseconds(300)));
+        Assert.Equal(new[] { Summary(Record) }, Session(graph).Views);
+        Assert.True(Session(graph).MoreViews);
+        Assert.DoesNotContain("Could not load", graph.Markup);
+        Assert.Empty(graph.FindAll("[role=alert]"));
+    }
+
+    [Fact]
+    public void AnEntityAnswerThatArrivesAfterTheRouteChangedOpensNothing()                     // R42
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var api = new ArrangementHandler(_ => throw new InvalidOperationException("No open by id"),
+            _ => Json(PageTwo()), TraverseHub)
+        {
+            OpenBest = async (request, _) =>
+            {
+                if (request.Focus != Hub) return Json(ReadHandler.NoViews);
+                await release.Task;
+                return Json(Chosen(Record));
+            }
+        };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderEntity(context);
+        Assert.True(SpinWait.SpinUntil(() => api.ForEntity.Count == 1, TimeSpan.FromSeconds(5)));
+
+        graph.Render(args => args.Add(component => component.Key, WorkspaceLinks.Encode(C)));
+        graph.WaitForAssertion(() => Assert.StartsWith("C ·", graph.Find("h1").TextContent));
+        release.SetResult();
+
+        Assert.False(SpinWait.SpinUntil(() => !api.Opens.IsEmpty, TimeSpan.FromMilliseconds(500)));
+        Assert.StartsWith("C ·", graph.Find("h1").TextContent);
+        Assert.Null(OpenRecord(graph));
+        Assert.Equal(C, Session(graph).ViewsFocus);
+    }
+
+    [Fact]
+    public void AnEditorResumedOnAnEntityStaysOpenOverItsChosenArrangement()
+    {
+        var api = new ArrangementHandler(_ => throw new InvalidOperationException("Page one came with the entity"),
+            _ => Json(PageTwo()), Traverse) { CanManage = true, OpenBest = Choose(Chosen(Record)) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        Navigation(context).NavigateTo(WorkspaceLinks.GraphResume(Hub, "both", "add-note", null));
+
+        var graph = RenderEntity(context);
+
+        WaitUntilOpened(graph);
+        Assert.Equal(ArrangementId, OpenRecord(graph)?.Id);
+        graph.WaitForElement("form textarea");
+    }
+
+    [Fact]
+    public void AutomaticPlacementForgetsTheArrangementWithoutAskingForTheBestViewAgain()       // R42
+    {
+        var api = new ArrangementHandler(_ => throw new InvalidOperationException("Page one came with the entity"),
+            _ => Json(PageTwo()), Traverse) { OpenBest = Choose(Chosen(Record)) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderEntity(context);
+        WaitUntilOpened(graph);
+        var arranged = graph.FindComponent<GraphDiagram>().Instance.Exploration;
+
+        graph.InvokeAsync(() => (Task)typeof(GraphExplorer).GetMethod("StartAutomatic",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(graph.Instance, null)!);
+
+        graph.WaitForAssertion(() => Assert.NotSame(arranged, graph.FindComponent<GraphDiagram>().Instance.Exploration));
+        Assert.Single(api.ForEntity);
+        Assert.Null(OpenRecord(graph));
+        Assert.Empty(graph.FindComponent<GraphDiagram>().Instance.Memory!.Held);
+        Assert.Equal("outgoing", graph.FindComponent<GraphDiagram>().Instance.Exploration.Direction);
+        Assert.Equal(new[] { Summary(Record) }, Session(graph).Views);
+        Assert.EndsWith($"{WorkspaceLinks.Graph(Hub)}?direction=outgoing", Navigation(context).Uri);
+    }
+
+    [Fact]
+    public async Task TheClientOpensAnEntityAndListsArrangementsOnTheirRoutes()                 // R46
+    {
+        var calls = new List<(HttpMethod Method, string PathAndQuery, string? Body)>();
+        var handler = new RecordingHandler(async request =>
+        {
+            calls.Add((request.Method, request.RequestUri!.PathAndQuery,
+                request.Content is null ? null : await request.Content.ReadAsStringAsync()));
+            return request.Method == HttpMethod.Get ? Json(new ArrangementPage([], "next")) : Json(Chosen(Record));
+        });
+        using var client = new WorkspaceClient(new HttpClient(handler) { BaseAddress = new Uri("https://workspace.test") });
+
+        Assert.Equal(ArrangementId, (await client.OpenForEntity(Hub, CancellationToken.None)).Chosen);
+        Assert.Equal("next", (await client.ListArrangements(focus: A, limit: 100)).NextCursor);
+        await client.ListArrangements("team view", cursor: "c/1");
+        await client.ListArrangements();
+
+        Assert.Equal((HttpMethod.Post, "/api/arrangements/open"), (calls[0].Method, calls[0].PathAndQuery));
+        Assert.Equal(new OpenForEntityRequest(Hub), JsonSerializer.Deserialize<OpenForEntityRequest>(calls[0].Body!, WorkspaceJson.Options));
+        Assert.Equal(new[]
+        {
+            $"/api/arrangements?focus={Uri.EscapeDataString(A.StorageKey)}&limit=100",
+            "/api/arrangements?q=team%20view&cursor=c%2F1",
+            "/api/arrangements"
+        }, calls.Skip(1).Select(call => call.PathAndQuery));
+        Assert.All(calls.Skip(1), call => Assert.Equal(HttpMethod.Get, call.Method));
+    }
+
     private static string[] Offered(IRenderedComponent<GraphExplorer> graph) =>
         graph.FindAll("button").Select(button => button.TextContent.Trim()).ToArray();
 
@@ -1840,6 +2291,9 @@ public sealed class GraphExplorerArrangementTests
             var path = request.RequestUri!.AbsolutePath;
             if (path == "/api/session")
                 return Json(new WorkspaceSession(true, CanManage));
+            // Opening an entity on its best view, not an arrangement by id (Task 19).
+            if (path == "/api/arrangements/open")
+                return await base.SendAsync(request, token);
             if (path == "/api/arrangements" && request.Method == HttpMethod.Post)
             {
                 var draft = (await request.Content!.ReadFromJsonAsync<ArrangementDraft>(WorkspaceJson.Options, token))!;

@@ -3,17 +3,92 @@ using RuntimeKnowledge.Contracts;
 namespace RuntimeKnowledge.Web.Services;
 
 /// <summary>
-/// The arrangement the explorer opened, for the life of one explorer page, so later controls know what is open.
+/// The arrangement the explorer opened, for the life of one explorer page, so later controls know what is open, and the
+/// views of the focus on screen, so the picker can offer them (B13, B28).
 /// Created with <c>new</c> by the page, like <see cref="LayoutMemory"/>; deliberately not registered in dependency injection.
 /// </summary>
 public sealed class ArrangementSession
 {
+    /// <summary>The most views the picker lists for one focus; the list page finds the rest.</summary>
+    public const int MaxViews = 100;
+
+    private CancellationTokenSource? viewsRequest;
+
     public ArrangementRecord? Open { get; private set; }
+
+    /// <summary>The views of <see cref="ViewsFocus"/> in picker order: default, own newest first, other shared by name.</summary>
+    public IReadOnlyList<ArrangementSummary> Views { get; private set; } = [];
+
+    /// <summary>The focus <see cref="Views"/> belongs to, or null before any focus's views are known.</summary>
+    public PublishedKey? ViewsFocus { get; private set; }
+
+    /// <summary>Whether the focus has more views than <see cref="Views"/> holds.</summary>
+    public bool MoreViews { get; private set; }
 
     public void Opened(ArrangementRecord record) => Open = record;
 
     /// <summary>Forgets the open arrangement, for example when the explorer moves to another route entry.</summary>
     public void Closed() => Open = null;
+
+    /// <summary>Shows views the explorer already has, such as the ones opening an entity answered with. A list still on
+    /// its way is dropped.</summary>
+    public void ShowViews(PublishedKey focus, IReadOnlyList<ArrangementSummary> views, bool more)
+    {
+        CancelViews();
+        (ViewsFocus, Views, MoreViews) = (focus, views, more);
+    }
+
+    /// <summary>Forgets every view and drops a list still on its way, for a new route entry or when the page goes.</summary>
+    public void ForgetViews()
+    {
+        CancelViews();
+        (ViewsFocus, Views, MoreViews) = (null, [], false);
+    }
+
+    /// <summary>
+    /// Lists the views of <paramref name="focus"/> again (R43). It never opens or moves anything. The answer is dropped
+    /// when a later list or <see cref="ShowViews"/> superseded it, or when <paramref name="shown"/> says the focus is no
+    /// longer on screen. A failure keeps the views the focus already has, or shows none for a focus that had none, and
+    /// never throws.
+    /// </summary>
+    /// <returns>Whether the views changed, so the page renders them.</returns>
+    public async Task<bool> RefreshViews(WorkspaceClient api, PublishedKey focus, Func<PublishedKey, bool> shown)
+    {
+        CancelViews();
+        var request = viewsRequest = new CancellationTokenSource();
+        try
+        {
+            var page = await api.ListArrangements(focus: focus, limit: MaxViews, cancellationToken: request.Token);
+            if (request != viewsRequest || !shown(focus)) return false;
+            (ViewsFocus, Views, MoreViews) = (focus, page.Items, page.NextCursor is not null);
+            return true;
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception) when (request == viewsRequest)
+        {
+            if (!shown(focus) || ViewsFocus == focus) return false;
+            (ViewsFocus, Views, MoreViews) = (focus, [], false);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+        finally
+        {
+            if (request == viewsRequest) viewsRequest = null;
+            request.Dispose();
+        }
+    }
+
+    private void CancelViews()
+    {
+        viewsRequest?.Cancel();
+        viewsRequest = null;
+    }
 }
 
 /// <summary>

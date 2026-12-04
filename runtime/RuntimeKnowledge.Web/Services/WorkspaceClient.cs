@@ -77,6 +77,21 @@ public sealed class WorkspaceClient(HttpClient http) : IDisposable
             (_, _) => Task.FromResult(true), cancellationToken);
     public Task<ArrangementOpenPage> OpenArrangement(Guid id, string? cursor, CancellationToken cancellationToken) =>
         Post<ArrangementOpenPage>($"api/arrangements/{id:D}/open", new OpenArrangementRequest(cursor), cancellationToken);
+    // B13, B28: the entity's best view (the caller's newest own arrangement, else its default) with every view of it.
+    public Task<ArrangementOpenPage> OpenForEntity(PublishedKey focus, CancellationToken cancellationToken) =>
+        Post<ArrangementOpenPage>("api/arrangements/open", new OpenForEntityRequest(focus), cancellationToken);
+    // B11, R46: the focus filter is the key's storage form, escaped like every other query value.
+    public Task<ArrangementPage> ListArrangements(string? q = null, PublishedKey? focus = null, string? cursor = null,
+        int? limit = null, CancellationToken cancellationToken = default)
+    {
+        var filters = new List<string>();
+        if (q is not null) filters.Add($"q={Uri.EscapeDataString(q)}");
+        if (focus is not null) filters.Add($"focus={Uri.EscapeDataString(focus.StorageKey)}");
+        if (cursor is not null) filters.Add($"cursor={Uri.EscapeDataString(cursor)}");
+        if (limit is { } count) filters.Add($"limit={count}");
+        return Send<ArrangementPage>(HttpMethod.Get, filters.Count == 0 ? "api/arrangements" : $"api/arrangements?{string.Join('&', filters)}",
+            cancellationToken: cancellationToken);
+    }
 
     public void Dispose() => http.Dispose();
 
