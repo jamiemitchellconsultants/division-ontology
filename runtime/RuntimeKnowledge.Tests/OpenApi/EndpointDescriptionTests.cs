@@ -59,9 +59,9 @@ public sealed class EndpointDescriptionTests
         { "post", "/api/arrangements/{id}/delete", "Delete a graph arrangement", "Arrangements", Read, "204 none", "DeleteArrangementRequest",
             ["arrangementNotFound", "arrangementNotAllowed", "versionConflict", "snapshotUnavailable", "writesPaused"] },
         { "post", "/api/arrangements/{id}/default", "Make a shared arrangement its entity's default", "Arrangements", Manage, "204 none", "MarkDefaultRequest",
-            ["invalidArrangement", "arrangementNotFound", "arrangementNotAllowed", "versionConflict", "snapshotUnavailable", "writesPaused"] },
+            ["invalidArrangement", "arrangementNotFound", "versionConflict", "snapshotUnavailable", "writesPaused"] },
         { "post", "/api/arrangements/defaults/clear", "Leave an entity with no default arrangement", "Arrangements", Manage, "204 none", "ClearDefaultRequest",
-            ["invalidArrangement", "arrangementNotAllowed", "snapshotUnavailable", "writesPaused"] },
+            ["invalidArrangement", "snapshotUnavailable", "writesPaused"] },
         { "post", "/api/arrangements/{id}/open", "Open a graph arrangement one page at a time", "Arrangements", Read, "200 ArrangementOpenPage", "OpenArrangementRequest",
             ["arrangementNotFound", "invalidCursor", "staleCursor", "snapshotUnavailable", "responseBudgetExceeded"] },
         { "post", "/api/contributions/annotations", "Create an annotation", "Contributions", Manage, "201 ContributionResult", "CreateAnnotation",
@@ -147,6 +147,23 @@ public sealed class EndpointDescriptionTests
                 (string)paths[path]![method]!["responses"]!["409"]!["content"]!["application/problem+json"]!["schema"]!["$ref"]!);
         Assert.Equal("#/components/schemas/WorkspaceConflictProblem",
             (string)paths["/api/contributions/{id}"]!["put"]!["responses"]!["409"]!["content"]!["application/problem+json"]!["schema"]!["$ref"]!);
+    }
+
+    [Fact]
+    public async Task The_default_routes_declare_only_the_role_refusal()  // B19
+    {
+        // The manage policy and the store check the same role, so these routes refuse a caller only for lacking it.
+        await using var host = OpenApiHost.Start();
+        var paths = (await host.SpecAsync())["paths"]!;
+        foreach (var (path, method) in new[] { ("/api/arrangements/{id}/default", "post"), ("/api/arrangements/defaults/clear", "post") })
+        {
+            var op = paths[path]![method]!;
+            Assert.Equal("#/components/responses/forbidden", (string)op["responses"]!["403"]!["$ref"]!);
+            var description = (string)op["description"]!;
+            Assert.Contains("403 roleRequired", description);
+            Assert.DoesNotContain("arrangementNotAllowed", description);
+            Assert.Contains("422 invalidArrangement", description);
+        }
     }
 
     [Fact]

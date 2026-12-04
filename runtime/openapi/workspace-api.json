@@ -178,7 +178,7 @@
           "Arrangements"
         ],
         "summary": "Leave an entity with no default arrangement",
-        "description": "Leaves the focus entity with no default arrangement when its default is still arrangementId, the arrangement the caller saw as the default, and returns 204 with no body. Needs ManageKnowledgeGraph. The arrangement that was the default stays saved as an ordinary shared arrangement. A focus with no default, or whose default is now another arrangement, succeeds and changes nothing, so a retry is safe and another manager's newer default is never cleared; read the arrangement back to see whether it is still the default. A malformed focus or a missing arrangementId fails 422 invalidArrangement, and a caller without the manage role fails 403.",
+        "description": "Leaves the focus entity with no default arrangement when its default is still arrangementId, the arrangement the caller saw as the default, and returns 204 with no body. Needs ManageKnowledgeGraph. The arrangement that was the default stays saved as an ordinary shared arrangement. A focus with no default, or whose default is now another arrangement, succeeds and changes nothing, so a retry is safe and another manager's newer default is never cleared; read the arrangement back to see whether it is still the default. A malformed focus or a missing arrangementId fails 422 invalidArrangement, and a caller without the manage role fails 403 roleRequired.",
         "operationId": "clearDefaultArrangement",
         "requestBody": {
           "content": {
@@ -215,18 +215,7 @@
             "$ref": "#/components/responses/unauthorized"
           },
           "403": {
-            "description": "Forbidden. Your account does not have the role this operation needs. Or you may not change this arrangement: it is another user's personal arrangement, or a shared one that needs the manage role (arrangementNotAllowed). Codes: arrangementNotAllowed, roleRequired",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkspaceProblem"
-                }
-              }
-            },
-            "x-workspace-codes": [
-              "arrangementNotAllowed",
-              "roleRequired"
-            ]
+            "$ref": "#/components/responses/forbidden"
           },
           "422": {
             "description": "Unprocessable Entity. Codes: invalidArrangement",
@@ -558,7 +547,7 @@
           "Arrangements"
         ],
         "summary": "Make a shared arrangement its entity's default",
-        "description": "Makes a shared arrangement the default for its focus entity at expectedVersion and returns 204 with no body, clearing any other default for that entity first. Needs ManageKnowledgeGraph. It is not a revision: the arrangement's version is unchanged, and marking the current default again succeeds and changes nothing, so a retry is safe. A personal arrangement fails 422 invalidArrangement, an unknown or deleted id fails 404 arrangementNotFound, a stale expectedVersion fails 409 versionConflict, and a caller without the manage role fails 403.",
+        "description": "Makes a shared arrangement the default for its focus entity at expectedVersion and returns 204 with no body, clearing any other default for that entity first. Needs ManageKnowledgeGraph. It is not a revision: the arrangement's version is unchanged, and marking the current default again succeeds and changes nothing, so a retry is safe. A personal arrangement fails 422 invalidArrangement, an unknown or deleted id fails 404 arrangementNotFound, a stale expectedVersion fails 409 versionConflict, and a caller without the manage role fails 403 roleRequired.",
         "operationId": "markDefaultArrangement",
         "parameters": [
           {
@@ -608,18 +597,7 @@
             "$ref": "#/components/responses/unauthorized"
           },
           "403": {
-            "description": "Forbidden. Your account does not have the role this operation needs. Or you may not change this arrangement: it is another user's personal arrangement, or a shared one that needs the manage role (arrangementNotAllowed). Codes: arrangementNotAllowed, roleRequired",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkspaceProblem"
-                }
-              }
-            },
-            "x-workspace-codes": [
-              "arrangementNotAllowed",
-              "roleRequired"
-            ]
+            "$ref": "#/components/responses/forbidden"
           },
           "404": {
             "description": "Not Found. Codes: arrangementNotFound",

@@ -86,8 +86,10 @@ internal static class ArrangementRoutes
             .RequireAuthorization(Identity.ManagePolicy)
             .WithSummary("Make a shared arrangement its entity's default").WithTags(Arrangements)
             .Produces(StatusCodes.Status204NoContent)
-            .ProducesWorkspaceErrors("invalidArrangement", "arrangementNotFound", "arrangementNotAllowed", "versionConflict",
-                "snapshotUnavailable", "writesPaused")
+            // The manage policy checks the role the store checks, so the only 403 is the policy's roleRequired. The store
+            // still refuses arrangementNotAllowed, in case the two ever differ.
+            .ProducesWorkspaceErrors("invalidArrangement", "arrangementNotFound", "versionConflict", "snapshotUnavailable",
+                "writesPaused")
             .WithMetadata(new RequestExample(OpenApiExamples.MarkDefault));
 
         app.MapPost("/api/arrangements/defaults/clear", async (ClearDefaultRequest request, ClaimsPrincipal user,
@@ -100,7 +102,7 @@ internal static class ArrangementRoutes
             .RequireAuthorization(Identity.ManagePolicy)
             .WithSummary("Leave an entity with no default arrangement").WithTags(Arrangements)
             .Produces(StatusCodes.Status204NoContent)
-            .ProducesWorkspaceErrors("invalidArrangement", "arrangementNotAllowed", "snapshotUnavailable", "writesPaused")
+            .ProducesWorkspaceErrors("invalidArrangement", "snapshotUnavailable", "writesPaused")
             .WithMetadata(new RequestExample(OpenApiExamples.ClearDefault));
 
         read.MapPost("/{id:guid}/open", async (Guid id, OpenArrangementRequest request, ClaimsPrincipal user,
