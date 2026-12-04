@@ -58,6 +58,10 @@ public sealed class EndpointDescriptionTests
             ["invalidArrangement", "arrangementNotFound", "arrangementNotAllowed", "versionConflict", "arrangementNameTaken", "snapshotUnavailable", "writesPaused"] },
         { "post", "/api/arrangements/{id}/delete", "Delete a graph arrangement", "Arrangements", Read, "204 none", "DeleteArrangementRequest",
             ["arrangementNotFound", "arrangementNotAllowed", "versionConflict", "snapshotUnavailable", "writesPaused"] },
+        { "post", "/api/arrangements/{id}/default", "Make a shared arrangement its entity's default", "Arrangements", Manage, "204 none", "MarkDefaultRequest",
+            ["invalidArrangement", "arrangementNotFound", "arrangementNotAllowed", "versionConflict", "snapshotUnavailable", "writesPaused"] },
+        { "post", "/api/arrangements/defaults/clear", "Leave an entity with no default arrangement", "Arrangements", Manage, "204 none", "ClearDefaultRequest",
+            ["invalidArrangement", "arrangementNotAllowed", "snapshotUnavailable", "writesPaused"] },
         { "post", "/api/arrangements/{id}/open", "Open a graph arrangement one page at a time", "Arrangements", Read, "200 ArrangementOpenPage", "OpenArrangementRequest",
             ["arrangementNotFound", "invalidCursor", "staleCursor", "snapshotUnavailable", "responseBudgetExceeded"] },
         { "post", "/api/contributions/annotations", "Create an annotation", "Contributions", Manage, "201 ContributionResult", "CreateAnnotation",
@@ -111,9 +115,10 @@ public sealed class EndpointDescriptionTests
         var paths = (await host.SpecAsync())["paths"]!;
         foreach (var (path, method) in new[] { ("/api/arrangements", "post"), ("/api/arrangements/{id}", "get"),
                      ("/api/arrangements/{id}", "put"), ("/api/arrangements/{id}/rename", "post"),
-                     ("/api/arrangements/{id}/delete", "post"), ("/api/arrangements/{id}/open", "post") })
+                     ("/api/arrangements/{id}/delete", "post"), ("/api/arrangements/{id}/open", "post"),
+                     ("/api/arrangements/{id}/default", "post"), ("/api/arrangements/defaults/clear", "post") })
             Assert.Equal("[\"Arrangements\"]", paths[path]?[method]?["tags"]?.ToJsonString());
-        Assert.Equal(6, paths.AsObject().Where(p => p.Key.StartsWith("/api/arrangements", StringComparison.Ordinal))
+        Assert.Equal(8, paths.AsObject().Where(p => p.Key.StartsWith("/api/arrangements", StringComparison.Ordinal))
             .Sum(p => p.Value!.AsObject().Count));
     }
 
@@ -126,6 +131,22 @@ public sealed class EndpointDescriptionTests
         Assert.Equal("#/components/schemas/WorkspaceProblem",
             (string)forbidden["content"]!["application/problem+json"]!["schema"]!["$ref"]!);
         Assert.Contains(ProblemResponses.Refusals[403].Title, (string)forbidden["description"]!);
+    }
+
+    [Fact]
+    public async Task An_arrangement_403_names_both_causes_and_a_409_carries_no_current_record()
+    {
+        await using var host = OpenApiHost.Start();
+        var paths = (await host.SpecAsync())["paths"]!;
+        var forbidden = (string)paths["/api/arrangements/{id}"]!["put"]!["responses"]!["403"]!["description"]!;
+        Assert.Contains("role", forbidden);
+        Assert.Contains("may not change this arrangement", forbidden);
+        foreach (var (path, method) in new[] { ("/api/arrangements/{id}", "put"), ("/api/arrangements/{id}/rename", "post"),
+                     ("/api/arrangements/{id}/delete", "post"), ("/api/arrangements/{id}/default", "post") })
+            Assert.Equal("#/components/schemas/WorkspaceProblem",
+                (string)paths[path]![method]!["responses"]!["409"]!["content"]!["application/problem+json"]!["schema"]!["$ref"]!);
+        Assert.Equal("#/components/schemas/WorkspaceConflictProblem",
+            (string)paths["/api/contributions/{id}"]!["put"]!["responses"]!["409"]!["content"]!["application/problem+json"]!["schema"]!["$ref"]!);
     }
 
     [Fact]

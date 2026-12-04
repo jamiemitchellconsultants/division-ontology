@@ -57,6 +57,12 @@ public sealed class ArrangementApiTests
         client.PostAsJsonAsync($"/api/arrangements/{id:D}/delete", new DeleteArrangementRequest(expectedVersion),
             WorkspaceJson.Options);
 
+    private static Task<HttpResponseMessage> MarkDefaultAsync(HttpClient client, Guid id, int expectedVersion) =>
+        client.PostAsJsonAsync($"/api/arrangements/{id:D}/default", new MarkDefaultRequest(expectedVersion), WorkspaceJson.Options);
+
+    private static Task<HttpResponseMessage> ClearDefaultAsync(HttpClient client, PublishedKey focus) =>
+        client.PostAsJsonAsync("/api/arrangements/defaults/clear", new ClearDefaultRequest(focus), WorkspaceJson.Options);
+
     private static Task<HttpResponseMessage> OpenPageAsync(HttpClient client, Guid id, string? cursor) =>
         client.PostAsJsonAsync($"/api/arrangements/{id:D}/open", new OpenArrangementRequest(cursor), WorkspaceJson.Options);
 
@@ -346,5 +352,67 @@ public sealed class ArrangementApiTests
         if (text.Contains("\"ID\"", StringComparison.Ordinal))
             cursor = Base64Url.EncodeToString(Encoding.UTF8.GetBytes(text.Replace("\"ID\"", $"\"{saved.Id:D}\"", StringComparison.Ordinal)));
         await AssertProblemAsync(await OpenPageAsync(reader, saved.Id, cursor), (HttpStatusCode)422, "invalidCursor");
+    }
+
+    [Fact]
+    public async Task A_manager_marks_and_clears_a_default_and_a_reader_cannot()                          // B18, B19
+    {
+        await using var api = await OpenAsync();
+        var manager = api.ClientWithToken(Manage, subject: "manager");
+        var reader = api.ClientWithToken(Read);
+        var saved = await CreateAsync(manager, Draft(api.Scenario, "Shared view") with { Scope = "shared" });
+
+        await AssertProblemAsync(await MarkDefaultAsync(reader, saved.Id, 1), HttpStatusCode.Forbidden, "roleRequired");
+        await AssertProblemAsync(await ClearDefaultAsync(reader, api.Scenario.Hub), HttpStatusCode.Forbidden, "roleRequired");
+        Assert.False((await GetAsync(manager, saved.Id)).IsDefault);
+
+        using (var marked = await MarkDefaultAsync(manager, saved.Id, 1)) Assert.Equal(HttpStatusCode.NoContent, marked.StatusCode);
+        var record = await GetAsync(reader, saved.Id);
+        Assert.True(record.IsDefault);
+        Assert.Equal(1, record.Version);
+
+        await AssertProblemAsync(await ClearDefaultAsync(reader, api.Scenario.Hub), HttpStatusCode.Forbidden, "roleRequired");
+        Assert.True((await GetAsync(manager, saved.Id)).IsDefault);
+
+        using (var cleared = await ClearDefaultAsync(manager, api.Scenario.Hub)) Assert.Equal(HttpStatusCode.NoContent, cleared.StatusCode);
+        Assert.False((await GetAsync(manager, saved.Id)).IsDefault);
+        using (var again = await ClearDefaultAsync(manager, api.Scenario.Hub)) Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
+    }
+
+    [Fact]
+    public async Task Marking_a_default_with_a_stale_version_or_a_personal_arrangement_is_refused()
+    {
+        await using var api = await OpenAsync();
+        var manager = api.ClientWithToken(Manage, subject: "manager");
+        var shared = await CreateAsync(manager, Draft(api.Scenario, "Shared view") with { Scope = "shared" });
+        var personal = await CreateAsync(manager, Draft(api.Scenario, "Mine"));
+
+        await AssertProblemAsync(await MarkDefaultAsync(manager, shared.Id, 7), HttpStatusCode.Conflict, "versionConflict");
+        await AssertProblemAsync(await MarkDefaultAsync(manager, personal.Id, 1), HttpStatusCode.UnprocessableEntity, "invalidArrangement");
+        await AssertProblemAsync(await MarkDefaultAsync(manager, Guid.NewGuid(), 1), HttpStatusCode.NotFound, "arrangementNotFound");
+        Assert.False((await GetAsync(manager, shared.Id)).IsDefault);
+        Assert.False((await GetAsync(manager, personal.Id)).IsDefault);
+    }
+
+    [Fact]
+    public async Task A_token_without_the_manage_role_cannot_save_a_shared_arrangement_or_change_the_default()   // B19
+    {
+        await using var api = await OpenAsync();
+        var manager = api.ClientWithToken(Manage, subject: "manager");
+        var saved = await CreateAsync(manager, Draft(api.Scenario, "Shared view") with { Scope = "shared" });
+        using (var marked = await MarkDefaultAsync(manager, saved.Id, 1)) Assert.Equal(HttpStatusCode.NoContent, marked.StatusCode);
+        var before = await GetAsync(manager, saved.Id);
+        var events = await EventCountAsync(api);
+
+        // The same person after the manage role was removed: their token no longer carries it.
+        var demoted = api.ClientWithToken(Read, subject: "manager");
+        await AssertProblemAsync(await PutAsync(demoted, saved.Id, Changes(api.Scenario, 1)), HttpStatusCode.Forbidden, "arrangementNotAllowed");
+        await AssertProblemAsync(await RenameAsync(demoted, saved.Id, 1, "Renamed"), HttpStatusCode.Forbidden, "arrangementNotAllowed");
+        await AssertProblemAsync(await ClearDefaultAsync(demoted, api.Scenario.Hub), HttpStatusCode.Forbidden, "roleRequired");
+
+        var after = await GetAsync(manager, saved.Id);
+        Assert.Equal((before.Version, before.Name, before.IsDefault, before.Direction), (after.Version, after.Name, after.IsDefault, after.Direction));
+        Assert.True(after.IsDefault);
+        Assert.Equal(events, await EventCountAsync(api));
     }
 }

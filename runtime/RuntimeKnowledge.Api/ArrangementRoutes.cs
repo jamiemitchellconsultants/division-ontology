@@ -77,6 +77,31 @@ internal static class ArrangementRoutes
                 "snapshotUnavailable", "writesPaused")
             .WithMetadata(new RequestExample(OpenApiExamples.DeleteArrangement));
 
+        app.MapPost("/api/arrangements/{id:guid}/default", async (Guid id, MarkDefaultRequest request, ClaimsPrincipal user,
+                ArrangementStore store, CancellationToken token) =>
+            {
+                await store.MarkDefaultAsync(Identity.GetActor(user), CanManage(user), id, request.ExpectedVersion, token);
+                return Results.NoContent();
+            })
+            .RequireAuthorization(Identity.ManagePolicy)
+            .WithSummary("Make a shared arrangement its entity's default").WithTags(Arrangements)
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesWorkspaceErrors("invalidArrangement", "arrangementNotFound", "arrangementNotAllowed", "versionConflict",
+                "snapshotUnavailable", "writesPaused")
+            .WithMetadata(new RequestExample(OpenApiExamples.MarkDefault));
+
+        app.MapPost("/api/arrangements/defaults/clear", async (ClearDefaultRequest request, ClaimsPrincipal user,
+                ArrangementStore store, CancellationToken token) =>
+            {
+                await store.ClearDefaultAsync(Identity.GetActor(user), CanManage(user), request.Focus, token);
+                return Results.NoContent();
+            })
+            .RequireAuthorization(Identity.ManagePolicy)
+            .WithSummary("Leave an entity with no default arrangement").WithTags(Arrangements)
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesWorkspaceErrors("invalidArrangement", "arrangementNotAllowed", "snapshotUnavailable", "writesPaused")
+            .WithMetadata(new RequestExample(OpenApiExamples.ClearDefault));
+
         read.MapPost("/{id:guid}/open", async (Guid id, OpenArrangementRequest request, ClaimsPrincipal user,
                 ArrangementStore store, HttpContext context, CancellationToken token) =>
             {

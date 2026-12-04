@@ -35,7 +35,8 @@ public sealed class DocumentDescriptionTests
         foreach (var (path, method, op) in operations)
         {
             var manages = (path.StartsWith("/api/contributions/") && !path.StartsWith("/api/contributions/read/")) ||
-                (method, path) is ("post", "/api/assessments") or ("put", "/api/assessments/{id}") or ("post", "/api/assessments/{id}/successor");
+                (method, path) is ("post", "/api/assessments") or ("put", "/api/assessments/{id}") or ("post", "/api/assessments/{id}/successor")
+                    or ("post", "/api/arrangements/{id}/default") or ("post", "/api/arrangements/defaults/clear");
             var expected = manages ? "ManageKnowledgeGraph" : "ReadKnowledgeGraph";
             Assert.Equal(expected, (string)op["x-workspace-role"]!);
             Assert.Equal("""[{"bearer":[]}]""", op["security"]!.ToJsonString());

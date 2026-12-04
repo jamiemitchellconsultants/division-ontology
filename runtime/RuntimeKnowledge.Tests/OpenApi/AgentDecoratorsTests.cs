@@ -38,6 +38,8 @@ public sealed class AgentDecoratorsTests
         { "put", "/api/arrangements/{id}", "saveArrangement", "workspace_save_arrangement", "updates-arrangement", false, false, "ArrangementChanges", "ArrangementSaved" },
         { "post", "/api/arrangements/{id}/rename", "renameArrangement", "workspace_rename_arrangement", "updates-arrangement", false, false, "RenameArrangementRequest", "ArrangementSaved" },
         { "post", "/api/arrangements/{id}/delete", "deleteArrangement", "workspace_delete_arrangement", "deletes-arrangement", false, false, "DeleteArrangementRequest", "none" },
+        { "post", "/api/arrangements/{id}/default", "markDefaultArrangement", "workspace_mark_default_arrangement", "updates-arrangement", true, true, "MarkDefaultRequest", "none" },
+        { "post", "/api/arrangements/defaults/clear", "clearDefaultArrangement", "workspace_clear_default_arrangement", "updates-arrangement", true, true, "ClearDefaultRequest", "none" },
         { "post", "/api/arrangements/{id}/open", "openArrangement", "workspace_open_arrangement", "none", true, true, "OpenArrangementRequest", "ArrangementOpenPage" },
         { "post", "/api/contributions/annotations", "createAnnotation", "workspace_create_annotation", "creates-contribution", false, false, "CreateAnnotation", "ContributionResult" },
         { "post", "/api/contributions/relationships", "createRelationship", "workspace_create_relationship", "creates-contribution", false, false, "CreateRelationship", "ContributionResult" },

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.OpenApi;
@@ -65,6 +66,9 @@ internal static class WorkspaceOpenApi
         AgentDecorations(operation, context);
 
         var codes = context.Description.ActionDescriptor.EndpointMetadata.OfType<WorkspaceErrorCodes>().SelectMany(c => c.Codes);
+        // Only contribution and assessment conflicts return the current record; an arrangement's 409 does not.
+        var carriesCurrent = !context.Description.ActionDescriptor.EndpointMetadata.OfType<ITagsMetadata>()
+            .Any(tags => tags.Tags.Contains("Arrangements"));
         foreach (var group in codes.Distinct().GroupBy(ProblemResponses.StatusFor))
         {
             // A declared code with the status of a protected operation's 401 or 403 refusal (arrangementNotAllowed is a
@@ -73,12 +77,15 @@ internal static class WorkspaceOpenApi
                 ? ProblemResponses.Refusals[group.Key] : null;
             var sorted = group.Append(refusal?.Code).OfType<string>().Order(StringComparer.Ordinal).ToArray();
             var reason = ReasonPhrases.GetReasonPhrase(group.Key) + (refusal is null ? "." : $". {refusal.Title}");
+            // A 403 that also lists a declared code is not only about the role: say what that code means too.
+            if (refusal is not null && group.Key == StatusCodes.Status403Forbidden && group.Contains("arrangementNotAllowed"))
+                reason += " Or you may not change this arrangement: it is another user's personal arrangement, or a shared one that needs the manage role (arrangementNotAllowed).";
             operation.Responses[group.Key.ToString()] = new OpenApiResponse
             {
                 Description = $"{reason} Codes: {string.Join(", ", sorted)}",
                 Content = new Dictionary<string, OpenApiMediaType>
                 {
-                    [ProblemJson] = new() { Schema = new OpenApiSchemaReference(ProblemSchemaFor(sorted), document) }
+                    [ProblemJson] = new() { Schema = new OpenApiSchemaReference(ProblemSchemaFor(sorted, carriesCurrent), document) }
                 },
                 Extensions = new Dictionary<string, IOpenApiExtension>
                 {
@@ -216,6 +223,13 @@ internal static class WorkspaceOpenApi
             ["POST api/arrangements/{id}/delete"] = new("deleteArrangement", "workspace_delete_arrangement", "deletes-arrangement", false, false,
                 "Deletes an arrangement at expectedVersion and returns 204 with no body. Its name can then be reused, and its id fails 404 arrangementNotFound from then on, so a retry after success fails 404 rather than deleting anything else. A stale expectedVersion fails 409 versionConflict, and a caller who may not change it fails 403 arrangementNotAllowed.",
                 [Link("createArrangement", "createArrangement", "Save a new arrangement, for example under the freed name.")]),
+            ["POST api/arrangements/{id}/default"] = new("markDefaultArrangement", "workspace_mark_default_arrangement", "updates-arrangement", true, true,
+                "Makes a shared arrangement the default for its focus entity at expectedVersion and returns 204 with no body, clearing any other default for that entity first. Needs ManageKnowledgeGraph. It is not a revision: the arrangement's version is unchanged, and marking the current default again succeeds and changes nothing, so a retry is safe. A personal arrangement fails 422 invalidArrangement, an unknown or deleted id fails 404 arrangementNotFound, a stale expectedVersion fails 409 versionConflict, and a caller without the manage role fails 403.",
+                [Link("getArrangement", "getArrangement", "Read it back; isDefault is true.", new Dictionary<string, string> { ["id"] = "$request.path.id" }),
+                 Link("clearDefaultArrangement", "clearDefaultArrangement", "Undo it by clearing the default for its focus entity.")]),
+            ["POST api/arrangements/defaults/clear"] = new("clearDefaultArrangement", "workspace_clear_default_arrangement", "updates-arrangement", true, true,
+                "Leaves the focus entity with no default arrangement and returns 204 with no body. Needs ManageKnowledgeGraph. The arrangement that was the default stays saved as an ordinary shared arrangement. A focus with no default succeeds and changes nothing, so a retry is safe. A malformed focus fails 422 invalidArrangement, and a caller without the manage role fails 403.",
+                [Link("createArrangement", "createArrangement", "Save a new arrangement, for example a shared one to make the default.")]),
             ["POST api/arrangements/{id}/open"] = new("openArrangement", "workspace_open_arrangement", "none", true, true,
                 "Read-only despite POST. Opens an arrangement as a paged saved subgraph on the active snapshot: up to 200 held entities per page, nearest the focus first, with the relationships among the entities of this and earlier pages, and the held keys that are no longer available. The first page also carries the arrangement. Pass nextCursor back as cursor for the next page and stop when it is null; never invent a cursor. A malformed cursor fails 422 invalidCursor, and a cursor issued before a new snapshot or a later save fails 409 staleCursor: open the arrangement again from its first page. A page whose serialized response would exceed the 5 MiB response budget fails 422 responseBudgetExceeded and returns nothing, so its cursor does not advance.",
                 [Link("next", "openArrangement", "Fetch the next page using this page's nextCursor.",
@@ -329,8 +343,8 @@ internal static class WorkspaceOpenApi
     }
 
     /// <summary>The problem schema for a status's codes: a version conflict also returns the current record.</summary>
-    public static string ProblemSchemaFor(IEnumerable<string> codes) =>
-        codes.Contains("versionConflict") ? "WorkspaceConflictProblem" : "WorkspaceProblem";
+    public static string ProblemSchemaFor(IEnumerable<string> codes, bool carriesCurrent = true) =>
+        carriesCurrent && codes.Contains("versionConflict") ? "WorkspaceConflictProblem" : "WorkspaceProblem";
 
     private static Task DocumentDescriptions(OpenApiDocument document, OpenApiDocumentTransformerContext context,
         CancellationToken cancellationToken)

@@ -57,6 +57,8 @@ internal static class OpenApiExamples
         new(1, Order, "both", ArrangementView with { Zoom = 0.8 }, [new(Order, 0, 0), new(Invoice, 300, 40)]);
     public static readonly RenameArrangementRequest RenameArrangement = new(2, "Example billing view");
     public static readonly DeleteArrangementRequest DeleteArrangement = new(3);
+    public static readonly MarkDefaultRequest MarkDefault = new(1);
+    public static readonly ClearDefaultRequest ClearDefault = new(Order);
     public static readonly OpenArrangementRequest OpenArrangement = new();
     public static readonly OpenArrangementRequest OpenArrangementNextPage = new("opaque-continuation-cursor");
 
@@ -64,5 +66,5 @@ internal static class OpenApiExamples
         [CreateAnnotation, CreateRelationship, Search, Traversal, TraversalNextPage, ContributionCollection,
          ContributionRecordOpen, ContributionRecordResume, ImpactSearch, ImpactSearchNextPage, ImpactPaths, ImpactView,
          AssessmentDraft, AssessmentEdit, ArrangementDraft, ArrangementChanges, RenameArrangement, DeleteArrangement,
-         OpenArrangement, OpenArrangementNextPage];
+         MarkDefault, ClearDefault, OpenArrangement, OpenArrangementNextPage];
 }
