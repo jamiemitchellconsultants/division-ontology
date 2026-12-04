@@ -643,8 +643,9 @@ export function diagramStyles(ink, paper, pixelRatio = 1) {
       'background-position-x': '100%', 'background-position-y': '0%', 'background-clip': 'none', 'background-fit': 'none'
     } },
     { selector: 'node.failed', style: { 'border-style': 'dashed' } },
-    // B22: an entity new to a reopened arrangement. Dotted, so it does not rely on colour, and in the ink colour.
-    { selector: 'node.new-to-arrangement', style: { 'border-style': 'dotted', 'border-width': 3, 'border-color': ink } },
+    // B22: an entity new to a reopened arrangement. Dotted, so it does not rely on colour, and in the ink colour. An
+    // outline outside the border, so the border keeps its own cues: a failed entity's dashes, an inspected one's colour.
+    { selector: 'node.new-to-arrangement', style: { 'outline-style': 'dotted', 'outline-width': 3, 'outline-color': ink } },
     { selector: 'edge.workspace', style: {
       'line-style': 'dashed'
     } },

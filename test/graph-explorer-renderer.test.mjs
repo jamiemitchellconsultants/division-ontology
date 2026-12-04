@@ -1060,11 +1060,28 @@ test('the "(new)" mark ends the entity name on the first line, and applies to a 
   } finally { renderer.dispose(); cy.destroy(); }
 });
 
-test('an entity new to an arrangement has a 3px dotted border in the ink colour, not a colour of its own', async () => {
+test('an entity new to an arrangement has a 3px dotted outline in the ink colour, not a colour of its own', async () => {
   const { diagramStyles } = await import(new URL('graph-diagram.mjs', web));
   const styles = diagramStyles('#111111', '#ffffff');
   const mark = styles.find(rule => rule.selector === 'node.new-to-arrangement');
-  assert.deepEqual(mark?.style, { 'border-style': 'dotted', 'border-width': 3, 'border-color': '#111111' });
-  // The inspected outline still wins its colour and width when an inspected entity is also new.
-  assert.ok(styles.findIndex(rule => rule.selector === 'node.inspected') > styles.indexOf(mark));
+  // An outline, outside the border, so the border keeps the cues it carries (failed, inspected).
+  assert.deepEqual(mark?.style, { 'outline-style': 'dotted', 'outline-width': 3, 'outline-color': '#111111' });
+});
+
+test('an entity that failed and is new to an arrangement keeps both its dashed border and its dotted mark', async () => {
+  const { default: cytoscape } = await import(new URL('cytoscape.esm.min.mjs', vendor));
+  const { diagramStyles } = await import(new URL('graph-diagram.mjs', web));
+  const cy = cytoscape({ headless: true, styleEnabled: true, style: diagramStyles('#111111', '#ffffff'), elements: [
+    { group: 'nodes', data: { id: 'a', label: 'A' }, classes: 'failed new-to-arrangement inspected' },
+    { group: 'nodes', data: { id: 'b', label: 'B' }, classes: 'failed' }
+  ] });
+  try {
+    const a = cy.getElementById('a');
+    assert.equal(a.style('border-style'), 'dashed');
+    assert.equal(a.style('outline-style'), 'dotted');
+    assert.equal(a.style('outline-width'), '3px');
+    // The inspected border still wins its colour and width.
+    assert.equal(a.style('border-width'), '4px');
+    assert.equal(cy.getElementById('b').style('outline-width'), '0px');
+  } finally { cy.destroy(); }
 });
