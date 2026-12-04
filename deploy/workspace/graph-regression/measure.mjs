@@ -159,3 +159,8 @@ export function runStatus(steps) {
   if (steps.some(step => step.status === 'SKIP')) return 'incomplete';
   return 'pass';
 }
+
+// 21 and 22 are reserved for rejected fixture credentials, which the home-lab wrapper retries.
+export function runExitCode(status) {
+  return { pass: 0, fail: 1, incomplete: 2 }[status];
+}

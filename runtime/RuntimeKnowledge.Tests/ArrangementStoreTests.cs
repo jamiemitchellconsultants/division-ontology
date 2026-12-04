@@ -1154,6 +1154,28 @@ public sealed class ArrangementStoreTests
     }
 
     [Fact]
+    public async Task Deleting_or_replacing_a_shared_view_removes_every_readers_marks_of_it()  // B29, #352
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var _ = scenario;
+        var views = await ViewsAsync(scenario);
+        foreach (var reader in new[] { scenario.Actor, Other })
+        {
+            await views.Store.OpenAsync(reader, false, views.S1, null, None);
+            await views.Store.OpenAsync(reader, false, views.S2, null, None);
+            Assert.Equal(2L, await ViewMarks(scenario, reader));
+        }
+
+        await views.Store.DeleteAsync(Manager, true, views.S2, 1, None);
+        Assert.Equal(1L, await ViewMarks(scenario, scenario.Actor));
+        Assert.Equal(1L, await ViewMarks(scenario, Other));
+
+        await views.Store.CreateAsync(Manager, true, Draft(scenario, "Hub overview", "shared", replace: true), None);
+        Assert.Equal(0L, await ViewMarks(scenario, scenario.Actor));
+        Assert.Equal(0L, await ViewMarks(scenario, Other));
+    }
+
+    [Fact]
     public async Task A_view_marked_as_the_default_after_the_reader_opened_it_is_new_or_changed()  // B29
     {
         var (scenario, _) = await OpenAsync();

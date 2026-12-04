@@ -6,19 +6,9 @@ namespace RuntimeKnowledge.Web.Pages;
 
 // The explorer's arrangements (B8-B14, B24, B30): opening one page by page or by an entity's best view, what the
 // controls' saves, renames and deletes do to the page, and the address that names the view on screen. The late-result
-// guards that decide which read owns the view stay with Read in GraphExplorer.razor.
+// guards that decide which read owns the view, and which exploration is the arrangement's, are in ViewLifecycle.
 public partial class GraphExplorer
 {
-    // The exploration an opened arrangement started, and the saved view it opens on (B14). A later exploration, after a
-    // direction change for example, is not the arrangement any more.
-    private long arrangementGeneration = -1;
-    private ArrangementViewport? arrangementView;
-    // Whether every page of the arrangement's exploration has merged. Paging cut short or made stale leaves it false.
-    private bool arrangementPaged;
-
-    // The request whose arrangement's page one is on screen: a later page that is gone then finds the view kept (R24, R49).
-    private long openedRequest = -1;
-
     // R24: said politely when an arrangement open here was deleted elsewhere and the view was kept. B13: also says when the
     // entity's views could not be loaded, so it opened on automatic placement.
     private string? arrangementNotice;
@@ -31,7 +21,9 @@ public partial class GraphExplorer
     private PublishedKey? ViewFocus => frame?.Focus ?? arrangements.UnavailableFocus;
 
     // The open arrangement's exploration whose later pages have not all merged: a stale page or a failed one cut it short.
-    private bool ArrangementUnfinished => frame is not null && frame.View.Generation == arrangementGeneration && !arrangementPaged;
+    // Once it is deleted nothing is open, so there is nothing left to finish opening (#353).
+    private bool ArrangementUnfinished => frame is not null && lifecycle.IsArrangement(frame.View.Generation) && !lifecycle.ArrangementPaged &&
+        arrangements.Open is not null;
 
     // B8, B9: a save records the current frame's focus and direction, the centred view and every drawn entity where it
     // is now: the renderer's position, or the reader's held one, which wins.
@@ -113,7 +105,7 @@ public partial class GraphExplorer
     {
         get
         {
-            if (!arrangements.MarkingNew || frame is not { } current || current.View.Generation != arrangementGeneration ||
+            if (!arrangements.MarkingNew || frame is not { } current || !lifecycle.IsArrangement(current.View.Generation) ||
                 arrangements.Open is not { } open)
                 return NoMarks;
             if (newMarks is { } cached && cached.View == current.View && cached.Revision == current.View.Revision &&
@@ -127,16 +119,13 @@ public partial class GraphExplorer
     }
 
     // B22, Q5: the Dismiss marks button goes with the marks, so focus moves to Inspect focus on the same toolbar.
-    private bool focusAfterDismiss;
-
     private void DismissNewMarks()
     {
         arrangements.DismissNewMarks();
-        focusAfterDismiss = true;
+        pendingFocus = FocusTarget.InspectFocus;
     }
 
     // Q5: where focus goes when the control that had it has gone and nothing else on the page takes it.
-    private bool focusPicker;
     private Task FocusPicker() => viewPicker?.FocusSummaryAsync() ?? Task.CompletedTask;
 
     // Puts the view on screen in the address without opening it again: the route entry is the new address already. Until
@@ -170,11 +159,9 @@ public partial class GraphExplorer
     {
         if (!ArrangementUnfinished || frame!.View.OutOfDate) return;
         MarkStale();
-        interruptedGeneration = frame.View.Generation;
+        lifecycle.Interrupted(frame.View.Generation);
     }
 
-    // The exploration a failed pick cut short (KeepUnfinishedArrangement); a Reload starts another and leaves it behind.
-    private long interruptedGeneration = -1;
     private const string PickInterrupted = "Your current view is kept. Reload to finish loading it.";
 
     // R57: what a failed read offers to retry. A failed pick tries that view again, by name, so it is never confused with
@@ -208,11 +195,11 @@ public partial class GraphExplorer
             {
                 best = await Api.OpenForEntity(query.Focus, token);
             }
-            catch (WorkspaceApiException) when (id == requestId)
+            catch (WorkspaceApiException) when (lifecycle.IsCurrent(id))
             {
                 // Any failure but a later read's cancellation falls back to automatic placement.
             }
-            if (id != requestId) return;
+            if (!lifecycle.IsCurrent(id)) return;
             ShowEntryViews(query.Focus, best);
             if (best is { Chosen: { } chosen })
             {
@@ -222,7 +209,7 @@ public partial class GraphExplorer
             }
             drawTraversal = true;
             var page = await traversal;
-            if (id != requestId) return;
+            if (!lifecycle.IsCurrent(id)) return;
             ApplyPage(read, page);
         }
         finally
@@ -244,18 +231,18 @@ public partial class GraphExplorer
         ArrangementOpenPage? first = null, bool picked = false)
     {
         var page = first ?? await Api.OpenArrangement(arrangementId, null, token);
-        if (id != requestId) return;
+        if (!lifecycle.IsCurrent(id)) return;
         // R57: the picked view replaces the one on screen only now, so only now does a save of the view left stop applying.
         if (picked) NewViewEntry();
         if (page.FocusUnavailable)
         {
             ShowUnavailableFocus(page, keepHeld, picked);
-            openedRequest = id;
+            lifecycle.Opened(id);
             if (picked) ReplaceAddress(("", arrangementId, null, null, null), $"graph/arrangement/{arrangementId:D}");
             return;
         }
         var view = ApplyArrangement(page, keepHeld, entry: first is not null, picked);
-        openedRequest = id;
+        lifecycle.Opened(id);
         if (picked) ReplaceAddress(("", arrangementId, null, null, null), $"graph/arrangement/{arrangementId:D}");
         for (var cursor = page.NextCursor; cursor is not null; cursor = page.NextCursor)
         {
@@ -267,17 +254,17 @@ public partial class GraphExplorer
             catch (WorkspaceApiException problem) when (problem.Code is "staleCursor" or "invalidCursor")
             {
                 // The arrangement or the snapshot changed between pages: Reload opens it again from page one.
-                if (id == requestId) MarkStale();
+                if (lifecycle.IsCurrent(id)) MarkStale();
                 return;
             }
-            if (id != requestId) return;
+            if (!lifecycle.IsCurrent(id)) return;
             if (view.MergeSaved(page) == MergeResult.SnapshotChanged)
             {
                 MarkStale();
                 return;
             }
         }
-        arrangementPaged = true;
+        lifecycle.ArrangementPagesMerged();
         // R53: the notice describes the saved view, so it is said only while that view is on screen; a Follow or Back that
         // let these pages keep loading has already cleared it.
         if (frame?.View == view && frame.Focus == view.Entry && history.Count == 0) arrangements.SayChanges(page.Change);
@@ -296,7 +283,7 @@ public partial class GraphExplorer
         var again = OpensAgain(record, keepHeld);
         var opened = HoldSavedPositions(record, keepHeld);
         // Q5: the graph and the toolbar control that had focus (Reload, say) go, so focus moves to the picker.
-        focusPicker = frame is not null;
+        if (frame is not null) pendingFocus = FocusTarget.Picker;
         arrangements.Opened(opened);
         arrangementNotice = null;
         arrangements.ForgetChanges();
@@ -319,16 +306,17 @@ public partial class GraphExplorer
 
     // Opening replaces any held positions (B14), and returns the record that is open now. A restart of the same saved
     // version keeps what the reader has moved since, because those positions started as this record's (R16). R68: a
-    // restart that finds a newer version (saved or renamed elsewhere meanwhile) keeps them too while the layout has
-    // unsaved changes, without asking: the version opened stays the one a save is checked against, so the reader's next
-    // Save meets the conflict and its choices (B20). Only the newer name and default flag are taken, as after a refused
-    // rename. With nothing unsaved the newer version opens as any open does.
+    // restart that finds a newer version (saved or renamed elsewhere meanwhile) keeps them too while the held positions
+    // differ from the opened record's, without asking: the version opened stays the one a save is checked against, so the
+    // reader's next Save meets the conflict and its choices (B20). Only the newer name and default flag are taken, as after
+    // a refused rename. A focus or direction change alone is not kept (#349): the restart opens at the saved focus and
+    // direction, so the newer version opens as any open does.
     private ArrangementRecord HoldSavedPositions(ArrangementRecord record, bool keepHeld)
     {
         if (OpensAgain(record, keepHeld) && arrangements.Open is { } open)
         {
             if (open.Version == record.Version) return record;
-            if (Unsaved) return open with { Name = record.Name, IsDefault = record.IsDefault };
+            if (arrangements.HasUnsavedPositions(memory)) return open with { Name = record.Name, IsDefault = record.IsDefault };
         }
         memory.Replace(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
         return record;
@@ -351,9 +339,7 @@ public partial class GraphExplorer
         // its focus is unavailable (B24) still draws the other saved entities, and expansion grows from them.
         if (!view.Nodes.ContainsKey(record.Focus)) view.MarkFailed(record.Focus);
         diagramFailed = false;
-        arrangementGeneration = view.Generation;
-        arrangementView = record.Viewport;
-        arrangementPaged = false;
+        lifecycle.ArrangementStarted(view.Generation, record.Viewport);
         frame = entry ? EntryFrame(view, record.Focus) : new(view, record.Focus, WorkspaceLinks.GraphNodeId(record.Focus));
         // R43: a view picked at the same focus still lists the views again, as opening one by link does. So does opening
         // the open view again: the open marked it seen, so a shared view listed as new or changed no longer is (B29).

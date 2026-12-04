@@ -22,16 +22,16 @@ public sealed class GraphDiagramUpdateTests
         var graph = new GraphExploration(A, "outgoing", 1);
         graph.Merge(A, Page(A, B, C));
         var diagram = Render(context, graph);
-        diagram.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
-        var first = Sent(canvas);
+        diagram.WaitForAssertion(() => Assert.Single(GraphTestContext.Invocations(context, canvas, "render")));
+        var first = Sent(context, canvas);
         Assert.Equal(Ids(A, B, C), NodeIds(first));
         Assert.Equal(2, first.GetProperty("edges").GetArrayLength());
 
         graph.MarkExpanding(B);
         graph.Merge(B, Page(B, D));
         diagram.Render();
-        diagram.WaitForAssertion(() => Assert.Equal(Ids(B, D).ToHashSet(), NodeIds(Sent(canvas)).ToHashSet()));
-        var update = Sent(canvas);
+        diagram.WaitForAssertion(() => Assert.Equal(Ids(B, D).ToHashSet(), NodeIds(Sent(context, canvas)).ToHashSet()));
+        var update = Sent(context, canvas);
         Assert.Equal("Expanded", Node(update, B).GetProperty("expansion").GetString());
         var edge = Assert.Single(update.GetProperty("edges").EnumerateArray());
         Assert.Equal(WorkspaceLinks.GraphNodeId(D), edge.GetProperty("target").GetString());
@@ -46,13 +46,13 @@ public sealed class GraphDiagramUpdateTests
         var graph = new GraphExploration(A, "both", 1);
         graph.Merge(A, Page(A, B));
         var diagram = Render(context, graph);
-        diagram.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
-        Assert.False(Assert.Single(Sent(canvas).GetProperty("edges").EnumerateArray()).GetProperty("parallel").GetBoolean());
+        diagram.WaitForAssertion(() => Assert.Single(GraphTestContext.Invocations(context, canvas, "render")));
+        Assert.False(Assert.Single(Sent(context, canvas).GetProperty("edges").EnumerateArray()).GetProperty("parallel").GetBoolean());
 
         graph.Merge(B, Page(B, A));
         diagram.Render();
-        diagram.WaitForAssertion(() => Assert.Equal(2, canvas.Invocations["render"].Count));
-        var edges = Sent(canvas).GetProperty("edges").EnumerateArray().ToList();
+        diagram.WaitForAssertion(() => Assert.Equal(2, GraphTestContext.Invocations(context, canvas, "render").Length));
+        var edges = Sent(context, canvas).GetProperty("edges").EnumerateArray().ToList();
         Assert.Equal(2, edges.Count);
         Assert.All(edges, edge => Assert.True(edge.GetProperty("parallel").GetBoolean()));
     }
@@ -75,8 +75,8 @@ public sealed class GraphDiagramUpdateTests
         graph.Merge(A, new TraversalResult("s1", [new TraversalPath([step])], [], false,
             new[] { A, B }.Select(key => new TraversalEntity(key, key.Identifier, new Provenance(key, "commit", "s1", null, []), true, ContributionPage.Empty)).ToArray(), null));
         var diagram = Render(context, graph);
-        diagram.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
-        Assert.Equal("dependsOn", Assert.Single(Sent(canvas).GetProperty("edges").EnumerateArray()).GetProperty("label").GetString());
+        diagram.WaitForAssertion(() => Assert.Single(GraphTestContext.Invocations(context, canvas, "render")));
+        Assert.Equal("dependsOn", Assert.Single(Sent(context, canvas).GetProperty("edges").EnumerateArray()).GetProperty("label").GetString());
     }
 
     [Fact]
@@ -105,20 +105,20 @@ public sealed class GraphDiagramUpdateTests
         var diagram = context.Render<GraphDiagram>(parameters => parameters
             .Add(p => p.Exploration, graph).Add(p => p.Focus, A).Add(p => p.ModulePath, GraphDiagramModule.Path(0))
             .Add(p => p.NewToArrangement, new HashSet<PublishedKey> { C }));
-        diagram.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
-        Assert.Equal(Ids(C), Marks(Sent(canvas)));
+        diagram.WaitForAssertion(() => Assert.Single(GraphTestContext.Invocations(context, canvas, "render")));
+        Assert.Equal(Ids(C), Marks(Sent(context, canvas)));
 
         // More of the exploration, with the same marks: the list is not sent again.
         graph.MarkExpanding(B);
         graph.Merge(B, Page(B, D));
         diagram.Render(parameters => parameters.Add(p => p.NewToArrangement, new HashSet<PublishedKey> { C }));
-        diagram.WaitForAssertion(() => Assert.Equal(2, canvas.Invocations["render"].Count));
-        Assert.Equal(JsonValueKind.Null, Sent(canvas).GetProperty("newToArrangement").ValueKind);
+        diagram.WaitForAssertion(() => Assert.Equal(2, GraphTestContext.Invocations(context, canvas, "render").Length));
+        Assert.Equal(JsonValueKind.Null, Sent(context, canvas).GetProperty("newToArrangement").ValueKind);
 
         // Only the marks change: the diagram renders again to send the new list, here an empty one.
         diagram.Render(parameters => parameters.Add(p => p.NewToArrangement, new HashSet<PublishedKey>()));
-        diagram.WaitForAssertion(() => Assert.Equal(3, canvas.Invocations["render"].Count));
-        Assert.Empty(Marks(Sent(canvas)));
+        diagram.WaitForAssertion(() => Assert.Equal(3, GraphTestContext.Invocations(context, canvas, "render").Length));
+        Assert.Empty(Marks(Sent(context, canvas)));
     }
 
     private static string[] Marks(JsonElement model) =>
@@ -128,8 +128,8 @@ public sealed class GraphDiagramUpdateTests
         context.Render<GraphDiagram>(parameters => parameters
             .Add(p => p.Exploration, graph).Add(p => p.Focus, A).Add(p => p.ModulePath, GraphDiagramModule.Path(0)));
 
-    private static JsonElement Sent(BunitJSModuleInterop canvas) =>
-        JsonSerializer.SerializeToElement(canvas.Invocations["render"][^1].Arguments[0], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    private static JsonElement Sent(BunitContext context, BunitJSModuleInterop canvas) =>
+        JsonSerializer.SerializeToElement(GraphTestContext.Invocations(context, canvas, "render")[^1].Arguments[0], new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
     private static string[] NodeIds(JsonElement model) =>
         model.GetProperty("nodes").EnumerateArray().Select(node => node.GetProperty("id").GetString()!).ToArray();

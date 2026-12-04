@@ -67,8 +67,8 @@ public sealed partial class GraphExplorerArrangementTests
 
         var graph = RenderArrangement(context);
 
-        graph.WaitForAssertion(() => Assert.NotEmpty(canvas.Invocations["render"]));
-        var model = Model(canvas, 0);
+        graph.WaitForAssertion(() => Assert.NotEmpty(GraphTestContext.Invocations(context, canvas, "render")));
+        var model = Model(context, canvas, 0);
         var held = model.GetProperty("held");
         Assert.Equal(4, held.EnumerateObject().Count());
         foreach (var position in Record.Positions)
@@ -86,10 +86,10 @@ public sealed partial class GraphExplorerArrangementTests
 
         // R10: the saved view wins, so no captured viewport is restored over it, and later renders don't send it again.
         graph.WaitForAssertion(() => Assert.Equal(2, api.Opens.Count));
-        Assert.Empty(canvas.Invocations["captureViewport"]);
-        Assert.Empty(canvas.Invocations["restoreViewport"]);
-        graph.WaitForAssertion(() => Assert.True(canvas.Invocations["render"].Count > 1));
-        Assert.Equal(JsonValueKind.Null, Model(canvas, canvas.Invocations["render"].Count - 1).GetProperty("view").ValueKind);
+        Assert.Empty(GraphTestContext.Invocations(context, canvas, "captureViewport"));
+        Assert.Empty(GraphTestContext.Invocations(context, canvas, "restoreViewport"));
+        graph.WaitForAssertion(() => Assert.True(GraphTestContext.Invocations(context, canvas, "render").Length > 1));
+        Assert.Equal(JsonValueKind.Null, Model(context, canvas, GraphTestContext.Invocations(context, canvas, "render").Length - 1).GetProperty("view").ValueKind);
     }
 
     [Fact]
@@ -186,8 +186,8 @@ public sealed partial class GraphExplorerArrangementTests
 
         var graph = RenderArrangement(context);
 
-        graph.WaitForAssertion(() => Assert.NotEmpty(canvas.Invocations["render"]));
-        var ids = Model(canvas, 0).GetProperty("nodes").EnumerateArray().Select(node => node.GetProperty("id").GetString());
+        graph.WaitForAssertion(() => Assert.NotEmpty(GraphTestContext.Invocations(context, canvas, "render")));
+        var ids = Model(context, canvas, 0).GetProperty("nodes").EnumerateArray().Select(node => node.GetProperty("id").GetString());
         Assert.Equal([WorkspaceLinks.GraphNodeId(A), WorkspaceLinks.GraphNodeId(B)], ids);
         Assert.Contains(Hub.Identifier, graph.Find("h1").TextContent);
         Assert.DoesNotContain("Could not load", graph.Markup);
@@ -280,7 +280,7 @@ public sealed partial class GraphExplorerArrangementTests
         Assert.Equal(2, api.Opens.Count);
         // B6: held positions survive the restart, and the new exploration's first render carries them.
         Assert.Equal(new HeldPoint(900, 40), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[B]);
-        graph.WaitForAssertion(() => Assert.Equal(900, FirstRenderAfter(canvas, arrangementGeneration)
+        graph.WaitForAssertion(() => Assert.Equal(900, FirstRenderAfter(context, canvas, arrangementGeneration)
             .GetProperty("held").GetProperty(WorkspaceLinks.GraphNodeId(B)).GetProperty("x").GetDouble()));
     }
 
@@ -320,15 +320,15 @@ public sealed partial class GraphExplorerArrangementTests
         Assert.Equal(new HeldPoint(900, 40), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[A]);
         graph.WaitForAssertion(() =>
         {
-            var held = FirstRenderAfter(canvas, firstGeneration).GetProperty("held").GetProperty(WorkspaceLinks.GraphNodeId(A));
+            var held = FirstRenderAfter(context, canvas, firstGeneration).GetProperty("held").GetProperty(WorkspaceLinks.GraphNodeId(A));
             Assert.Equal(900, held.GetProperty("x").GetDouble());
             Assert.Equal(40, held.GetProperty("y").GetDouble());
         });
     }
 
     // The first render model sent for an exploration newer than the given generation.
-    private static JsonElement FirstRenderAfter(BunitJSModuleInterop canvas, long generation) =>
-        Enumerable.Range(0, canvas.Invocations["render"].Count).Select(index => Model(canvas, index))
+    private static JsonElement FirstRenderAfter(BunitContext context, BunitJSModuleInterop canvas, long generation) =>
+        Enumerable.Range(0, GraphTestContext.Invocations(context, canvas, "render").Length).Select(index => Model(context, canvas, index))
             .First(model => model.GetProperty("generation").GetInt64() > generation);
 
     [Fact]
@@ -405,7 +405,7 @@ public sealed partial class GraphExplorerArrangementTests
         FakeDrawing(canvas, (Hub, 1, 1), (A, 2, 2), (B, 3, 3));
         var graph = context.Render<GraphExplorer>(args => args.Add(component => component.Key, WorkspaceLinks.Encode(Hub)));
         graph.WaitForAssertion(() => Assert.Equal(3, graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.Count));
-        graph.WaitForAssertion(() => Assert.NotEmpty(canvas.Invocations["render"]));
+        graph.WaitForAssertion(() => Assert.NotEmpty(GraphTestContext.Invocations(context, canvas, "render")));
         await Move(graph, A, 500, 60);
         // Nothing is open yet, so there is nothing to save over, rename, delete or link to.
         Assert.Empty(graph.FindAll("button[data-arrangement-save]"));
@@ -563,8 +563,8 @@ public sealed partial class GraphExplorerArrangementTests
         // B10: the drawn graph stays exactly as it was, with no new exploration or open request.
         Assert.Same(exploration, graph.FindComponent<GraphDiagram>().Instance.Exploration);
         Assert.Equal(new[] { Hub, A, B, C }, exploration.Arrival);
-        Assert.All(Enumerable.Range(0, canvas.Invocations["render"].Count),
-            index => Assert.Equal(exploration.Generation, Model(canvas, index).GetProperty("generation").GetInt64()));
+        Assert.All(Enumerable.Range(0, GraphTestContext.Invocations(context, canvas, "render").Length),
+            index => Assert.Equal(exploration.Generation, Model(context, canvas, index).GetProperty("generation").GetInt64()));
         Assert.Equal(2, api.Opens.Count);
         Assert.NotEmpty(graph.FindAll("[data-graph-diagram]"));
         var offered = graph.FindAll("button").Select(button => button.TextContent.Trim()).ToArray();
@@ -759,7 +759,7 @@ public sealed partial class GraphExplorerArrangementTests
         FakeDrawing(canvas, (Hub, 1, 1), (A, 2, 2), (B, 3, 3));
         var graph = context.Render<GraphExplorer>(args => args.Add(component => component.Key, WorkspaceLinks.Encode(Hub)));
         graph.WaitForAssertion(() => Assert.Equal(3, graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.Count));
-        graph.WaitForAssertion(() => Assert.NotEmpty(canvas.Invocations["render"]));
+        graph.WaitForAssertion(() => Assert.NotEmpty(GraphTestContext.Invocations(context, canvas, "render")));
         await Move(graph, A, 500, 60);
 
         SaveAs(graph, "My view");
@@ -846,6 +846,33 @@ public sealed partial class GraphExplorerArrangementTests
         AssertSaveWithheld(graph, "Retry to finish opening the arrangement before saving.");
 
         graph.Find("button[data-graph-retry]").Click();
+        WaitUntilOpened(graph);
+        AssertSaveOffered(graph);
+    }
+
+    [Fact]
+    public void AFailedDirectionChangeOnAnUnfinishedArrangementOffersReloadToFinishOpeningIt()   // B9, #353
+    {
+        var failures = 0;
+        var api = new ArrangementHandler(_ => Json(PageOne()),
+            _ => Interlocked.Increment(ref failures) == 1 ? Problem(HttpStatusCode.ServiceUnavailable, "unavailable") : Json(PageTwo()),
+            (request, token) => request.Direction == "incoming"
+                ? Task.FromResult(Problem(HttpStatusCode.ServiceUnavailable, "unavailable"))
+                : Traverse(request, token));
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2));
+        var graph = RenderArrangement(context);
+        AssertSaveWithheld(graph, "Retry to finish opening the arrangement before saving.");
+
+        graph.Find("select[aria-label=Direction]").Change("incoming");
+
+        // The Retry on offer now retries the direction change, so the status names Reload, which is offered with it.
+        graph.WaitForAssertion(() => Assert.Contains("Return to current view", Offered(graph)));
+        AssertSaveWithheld(graph, "Reload to finish opening the arrangement before saving.");
+        Button(graph, "Return to current view").Click();
+        AssertSaveWithheld(graph, "Reload to finish opening the arrangement before saving.");
+
+        Button(graph, "Reload").Click();
         WaitUntilOpened(graph);
         AssertSaveOffered(graph);
     }
@@ -1099,7 +1126,7 @@ public sealed partial class GraphExplorerArrangementTests
         var canvas = GraphTestContext.SetupDiagram(context);
         FakeDrawing(canvas, (Hub, 1, 1), (A, 2, 2), (B, 3, 3));
         var graph = context.Render<GraphExplorer>(args => args.Add(component => component.Key, WorkspaceLinks.Encode(Hub)));
-        graph.WaitForAssertion(() => Assert.NotEmpty(canvas.Invocations["render"]));
+        graph.WaitForAssertion(() => Assert.NotEmpty(GraphTestContext.Invocations(context, canvas, "render")));
 
         Assert.NotNull(Button(graph, "Save as shared"));
         Assert.DoesNotContain("Mark as default", Offered(graph));
@@ -1276,6 +1303,29 @@ public sealed partial class GraphExplorerArrangementTests
         Button(graph, "Save").Click();
         graph.WaitForAssertion(() => Assert.Equal(2, api.Saves.Count));
         Assert.Empty(graph.Find("dialog[data-arrangement-refocus-dialog]").Children);
+    }
+
+    [Fact]
+    public async Task TheRefocusWarningNamesTheFocusTheDefaultHasNow()                           // B18, R35, #355
+    {
+        // Since the reader opened it, another manager saved it with C as its focus, where it is still the default.
+        var api = new ArrangementHandler(_ => Json(PageOne(record: DefaultRecord)), _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true,
+            Fetch = () => Task.FromResult(Json(DefaultRecord with { Version = 2, Focus = C }))
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2), (B, 3, 3), (C, 4, 4));
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        await Follow(graph, A);
+        graph.WaitForAssertion(() => Assert.StartsWith("A ·", graph.Find("h1").TextContent));
+
+        Button(graph, "Save").Click();
+
+        var warning = graph.WaitForElement("dialog[data-arrangement-refocus-dialog] [data-arrangement-refocus-warning]");
+        Assert.Equal("This will stop being the default for C · fixture/warehouse.", warning.TextContent.Trim());
+        Assert.Empty(api.Saves);
     }
 
     [Fact]
@@ -1725,10 +1775,10 @@ public sealed partial class GraphExplorerArrangementTests
 
         var graph = RenderEntity(context);
 
-        graph.WaitForAssertion(() => Assert.NotEmpty(canvas.Invocations["render"]));
+        graph.WaitForAssertion(() => Assert.NotEmpty(GraphTestContext.Invocations(context, canvas, "render")));
         Assert.Equal(new OpenForEntityRequest(Hub), Assert.Single(api.ForEntity));
         Assert.Single(api.Requests, request => request.Start == Hub);
-        var model = Model(canvas, 0);
+        var model = Model(context, canvas, 0);
         Assert.Empty(model.GetProperty("held").EnumerateObject());
         Assert.Equal(JsonValueKind.Null, model.GetProperty("view").ValueKind);
         Assert.Equal(new[] { Hub, A, B }.Select(WorkspaceLinks.GraphNodeId),
@@ -1768,7 +1818,7 @@ public sealed partial class GraphExplorerArrangementTests
         Assert.Equal(new string?[] { "cursor-1" }, api.Opens.Select(open => open.Cursor));
         Assert.All(api.OpenPaths, path => Assert.Equal($"/api/arrangements/{ArrangementId:D}/open", path));
         Assert.Equal(ArrangementId, OpenRecord(graph)?.Id);
-        var model = Model(canvas, 0);
+        var model = Model(context, canvas, 0);
         Assert.Equal(4, model.GetProperty("held").EnumerateObject().Count());
         Assert.Equal(1.25, model.GetProperty("view").GetProperty("zoom").GetDouble());
         Assert.Equal(new[] { Summary(Record) }, Session(graph).Views);
@@ -1778,7 +1828,7 @@ public sealed partial class GraphExplorerArrangementTests
 
         release.SetResult();
         Assert.True(answered.Wait(TimeSpan.FromSeconds(5)));
-        Assert.False(SpinWait.SpinUntil(() => graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.ContainsKey(Late),
+        Assert.False(SpinWait.SpinUntil(() => GraphTestContext.OnRenderer(context, () => graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.ContainsKey(Late)),
             TimeSpan.FromMilliseconds(300)));
         var exploration = graph.FindComponent<GraphDiagram>().Instance.Exploration;
         Assert.Equal(new[] { Hub, A, B, C }, exploration.Arrival);
@@ -2001,7 +2051,7 @@ public sealed partial class GraphExplorerArrangementTests
         graph.WaitForAssertion(() => Assert.StartsWith("Hub ·", graph.Find("h1").TextContent));
         release.SetResult();
 
-        Assert.False(SpinWait.SpinUntil(() => Session(graph).ViewsFocus == A, TimeSpan.FromMilliseconds(500)));
+        Assert.False(SpinWait.SpinUntil(() => GraphTestContext.OnRenderer(context, () => Session(graph).ViewsFocus == A), TimeSpan.FromMilliseconds(500)));
         Assert.Empty(Session(graph).Views);
         Assert.Equal(Hub, Session(graph).ViewsFocus);
     }
@@ -2026,7 +2076,7 @@ public sealed partial class GraphExplorerArrangementTests
 
         graph.WaitForAssertion(() => Assert.Equal(2, api.Listed.Count));
         graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
-        Assert.False(SpinWait.SpinUntil(() => Session(graph).Views.Count == 0, TimeSpan.FromMilliseconds(300)));
+        Assert.False(SpinWait.SpinUntil(() => GraphTestContext.OnRenderer(context, () => Session(graph).Views.Count == 0), TimeSpan.FromMilliseconds(300)));
         Assert.Equal(new[] { Summary(Record) }, Session(graph).Views);
         Assert.True(Session(graph).MoreViews);
         Assert.DoesNotContain("Could not load", graph.Markup);
@@ -2502,9 +2552,11 @@ public sealed partial class GraphExplorerArrangementTests
 
         graph.WaitForAssertion(() => Assert.Equal(new[] { Hub, A, B, C },
             graph.FindComponent<GraphDiagram>().Instance.Exploration.Arrival));
-        var paged = typeof(GraphExplorer).GetField("arrangementPaged",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        Assert.True(SpinWait.SpinUntil(() => (bool)paged.GetValue(graph.Instance)!, TimeSpan.FromSeconds(5)));
+        var lifecycle = typeof(GraphExplorer).GetField("lifecycle",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(graph.Instance)!;
+        var paged = lifecycle.GetType().GetProperty("ArrangementPaged")!;
+        Assert.True(SpinWait.SpinUntil(() => GraphTestContext.OnRenderer(context, () => (bool)paged.GetValue(lifecycle)!),
+            TimeSpan.FromSeconds(5)));
         await Task.Delay(200);
         Assert.Equal("", ChangeNotice(graph));
     }
@@ -2543,7 +2595,7 @@ public sealed partial class GraphExplorerArrangementTests
         graph.WaitForAssertion(() => Assert.Equal(FocusGone, graph.Find("[data-graph-focus-unavailable]").TextContent.Trim()));
         Assert.Equal("alert", graph.Find("[data-graph-focus-unavailable]").GetAttribute("role"));
         Assert.Empty(graph.FindAll("[data-graph-diagram]"));
-        Assert.Empty(canvas.Invocations["render"]);
+        Assert.Empty(GraphTestContext.Invocations(context, canvas, "render"));
         Assert.Empty(api.Requests);
         Assert.Single(api.Opens);
         // The focus message covers it: no change notice as well.
@@ -2568,7 +2620,7 @@ public sealed partial class GraphExplorerArrangementTests
         graph.WaitForAssertion(() => Assert.Equal("Deleted “Ordering view”.", ArrangementStatus(graph)));
         Assert.Equal($"/api/arrangements/{ArrangementId:D}/delete", Assert.Single(api.Deletes).Path);
         Assert.Null(OpenRecord(graph));
-        Assert.Empty(canvas.Invocations["render"]);
+        Assert.Empty(GraphTestContext.Invocations(context, canvas, "render"));
     }
 
     // The picker's summary was the last element given focus.
@@ -2720,13 +2772,13 @@ public sealed partial class GraphExplorerArrangementTests
         var graph = RenderArrangement(context);
         graph.WaitForAssertion(() => Assert.Equal("These graph results have changed.", Status(graph)));
         await Move(graph, A, 99, 98);
-        var renders = canvas.Invocations["render"].Count;
+        var renders = GraphTestContext.Invocations(context, canvas, "render").Length;
 
         Button(graph, "Reload").Click();
 
         graph.WaitForAssertion(() => Assert.Equal(FocusGone, graph.Find("[data-graph-focus-unavailable]").TextContent.Trim()));
         Assert.Empty(graph.FindAll("[data-graph-diagram]"));
-        Assert.Equal(renders, canvas.Invocations["render"].Count);
+        Assert.Equal(renders, GraphTestContext.Invocations(context, canvas, "render").Length);
         Assert.Equal("", ChangeNotice(graph));
         Assert.Contains("Delete", Offered(graph));
         Assert.DoesNotContain("Back", Offered(graph));
@@ -2847,8 +2899,8 @@ public sealed partial class GraphExplorerArrangementTests
 
     private static string Status(IRenderedComponent<GraphExplorer> graph) => graph.Find("[data-graph-expansion]").TextContent;
 
-    private static JsonElement Model(BunitJSModuleInterop canvas, int index) =>
-        JsonSerializer.SerializeToElement(canvas.Invocations["render"][index].Arguments[0], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    private static JsonElement Model(BunitContext context, BunitJSModuleInterop canvas, int index) =>
+        JsonSerializer.SerializeToElement(GraphTestContext.Invocations(context, canvas, "render")[index].Arguments[0], new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
     private static TraversalEntity Entity(PublishedKey key) =>
         new(key, key.Identifier[(key.Identifier.IndexOf('#') + 1)..], Provenance(key), true, ContributionPage.Empty);

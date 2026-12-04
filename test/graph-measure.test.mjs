@@ -184,3 +184,10 @@ test('the run status is pass only when no step failed or was skipped', async () 
   assert.equal(runStatus([step('SKIP'), step('FAIL')]), 'fail');
   assert.equal(runStatus([]), 'pass');
 });
+
+test('only a passing run exits 0; an incomplete run has its own non-zero code', async () => {
+  const { runExitCode } = await import('../deploy/workspace/graph-regression/measure.mjs');
+  assert.equal(runExitCode('pass'), 0);
+  assert.equal(runExitCode('fail'), 1);
+  assert.equal(runExitCode('incomplete'), 2);
+});

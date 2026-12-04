@@ -147,7 +147,7 @@ public partial class ArrangementControls
             if (newer.IsDefault && parts.Focus != newer.Focus)
             {
                 await ClosePrompt();
-                refocusing = new Refocusing(newer, parts, started, Replacing: true);
+                refocusing = new Refocusing(newer, parts, started, newer.Focus, Replacing: true);
                 Show(Prompt.Refocus);
                 return;
             }
