@@ -341,17 +341,21 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
             page = resume.Page;
         }
         var opened = await PageAsync(tx, state, id, row, ordered, page, resume?.Gone ?? 0, viewer, canManage, token);
-        if (page == 0) await MarkOpenedSeenAsync(tx, state, viewer, id, row, token);
+        if (page == 0)
+        {
+            await MarkOpenedSeenAsync(tx, state, viewer, id, row, token);
+            await tx.CommitAsync(token);
+        }
         return opened;
     }
 
     /// <summary>
     /// B29: opening a shared arrangement's first page marks it seen by the reader, in the open's own repeatable-read
-    /// transaction, which commits for this one write. The mark records the <c>changed_at</c> this read saw, not the
-    /// clock, so a change committed after the read but stamped before it still shows as new or changed. A personal
-    /// arrangement is never marked. Another open of the same arrangement by the same reader that commits after this read
-    /// began makes this write a serialization failure; that open has already marked it, so this one leaves it and still
-    /// opens. Any other failure fails the open.
+    /// transaction, which the caller then commits for this one write. The mark records the <c>changed_at</c> this read
+    /// saw, not the clock, so a change committed after the read but stamped before it still shows as new or changed. A
+    /// personal arrangement is never marked. Another open of the same arrangement by the same reader that commits after
+    /// this read began makes this write a serialization failure; that open has already marked it, so this one leaves it
+    /// and still opens. Any other failure fails the open.
     /// </summary>
     private async Task MarkOpenedSeenAsync(NpgsqlTransaction tx, ProjectionState state, Actor viewer, Guid id,
         StoredArrangement row, CancellationToken token)
@@ -367,7 +371,6 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
         {
             await tx.RollbackAsync("seen", token);
         }
-        await tx.CommitAsync(token);
     }
 
     /// <summary>Marks a live shared arrangement seen by <paramref name="reader"/> at the <c>changed_at</c> this
