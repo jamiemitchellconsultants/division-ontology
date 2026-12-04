@@ -80,7 +80,7 @@ public sealed partial class ArrangementStore
             throw new InvalidOperationException("A listed arrangement is missing from the same read.");
         var page = await PageAsync(tx, state, chosen.Id, row, ArrangementGraph.Order(row.Positions, row.Focus), 0, 0,
             viewer, canManage, token);
-        await MarkSeenAsync(tx, state, viewer, chosen.Id, row, token);
+        await MarkOpenedSeenAsync(tx, state, viewer, chosen.Id, row, token);
         // The views were read before the chosen one was marked seen, and are shown as they are now (B29).
         var seen = views.Select(view => view.Id == chosen.Id ? view with { NewOrChanged = false } : view).ToArray();
         return page with { Views = seen, Chosen = chosen.Id };

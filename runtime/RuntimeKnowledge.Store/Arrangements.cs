@@ -81,6 +81,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
             draft.Positions, fingerprint);
         var position = await AppendAsync(tx, Saved, snapshot, id, 1, actor, now, payload, token);
         await ApplySavedAsync(tx, state, id, 1, actor, now, snapshot, payload, token);
+        await RecordSeenAsync(tx, state, actor, id, token);
         if (BeforeCommit is { } hook) await hook();
         await tx.CommitAsync(token);
         return new ArrangementSaved(id, 1, position);
@@ -114,6 +115,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
             changes.Direction, changes.Viewport, changes.Positions, fingerprint);
         var position = await AppendAsync(tx, Saved, snapshot, id, version, actor, now, payload, token);
         await ApplySavedAsync(tx, state, id, version, actor, now, snapshot, payload, token);
+        await RecordSeenAsync(tx, state, actor, id, token);
         if (BeforeCommit is { } hook) await hook();
         await tx.CommitAsync(token);
         return new ArrangementSaved(id, version, position);
@@ -145,6 +147,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
             current.Direction, current.Viewport, current.Positions, current.Fingerprint);
         var position = await AppendAsync(tx, Saved, snapshot, id, version, actor, now, payload, token);
         await ApplySavedAsync(tx, state, id, version, actor, now, snapshot, payload, token);
+        await RecordSeenAsync(tx, state, actor, id, token);
         if (BeforeCommit is { } hook) await hook();
         await tx.CommitAsync(token);
         return new ArrangementSaved(id, version, position);
@@ -198,6 +201,9 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
         var marked = new ArrangementDefaultEvent(id, current.Version, current.Focus);
         await AppendAsync(tx, DefaultMarked, snapshot, null, null, actor, now, marked, token);
         await ApplyDefaultMarkedAsync(tx, state, marked, now, token);
+        // Clearing the old default moved its changed_at too, so the manager has seen both (R65).
+        if (existing is { } replaced) await RecordSeenAsync(tx, state, actor, replaced.Id, token);
+        await RecordSeenAsync(tx, state, actor, id, token);
         if (BeforeCommit is { } hook) await hook();
         await tx.CommitAsync(token);
     }
@@ -222,6 +228,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
         var snapshot = state.RequireSnapshot();
         if (await ReadDefaultAsync(tx, state, focus, token) is not { } current || current.Id != arrangementId) return;
         await AppendClearedAsync(tx, state, snapshot, actor, Now(), new ArrangementDefaultEvent(current.Id, current.Version, focus), token);
+        await RecordSeenAsync(tx, state, actor, current.Id, token);
         if (BeforeCommit is { } hook) await hook();
         await tx.CommitAsync(token);
     }
@@ -334,7 +341,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
             page = resume.Page;
         }
         var opened = await PageAsync(tx, state, id, row, ordered, page, resume?.Gone ?? 0, viewer, canManage, token);
-        if (page == 0) await MarkSeenAsync(tx, state, viewer, id, row, token);
+        if (page == 0) await MarkOpenedSeenAsync(tx, state, viewer, id, row, token);
         return opened;
     }
 
@@ -346,7 +353,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
     /// began makes this write a serialization failure; that open has already marked it, so this one leaves it and still
     /// opens. Any other failure fails the open.
     /// </summary>
-    private async Task MarkSeenAsync(NpgsqlTransaction tx, ProjectionState state, Actor viewer, Guid id,
+    private async Task MarkOpenedSeenAsync(NpgsqlTransaction tx, ProjectionState state, Actor viewer, Guid id,
         StoredArrangement row, CancellationToken token)
     {
         if (row.Scope != "shared") return;
@@ -354,13 +361,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
         await tx.SaveAsync("seen", token);
         try
         {
-            await ExecuteAsync(tx, """
-                INSERT INTO workspace_state.arrangement_views (reader_issuer, reader_subject, arrangement_id, seen_at)
-                SELECT $2, $3, arrangement_id, changed_at
-                  FROM workspace_projection.arrangements
-                 WHERE generation = $1 AND arrangement_id = $4 AND scope = 'shared' AND NOT deleted
-                ON CONFLICT (reader_issuer, reader_subject, arrangement_id) DO UPDATE SET seen_at = EXCLUDED.seen_at
-                """, token, state.Generation, viewer.Issuer, viewer.Subject, id);
+            await RecordSeenAsync(tx, state, viewer, id, token);
         }
         catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.SerializationFailure)
         {
@@ -368,6 +369,20 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
         }
         await tx.CommitAsync(token);
     }
+
+    /// <summary>Marks a live shared arrangement seen by <paramref name="reader"/> at the <c>changed_at</c> this
+    /// transaction sees; a personal or deleted one is left unmarked. An open calls it for what it opened (B29), and each
+    /// live write for every arrangement whose <c>changed_at</c> it moved, for the writer only, in the write's own
+    /// transaction (R65). Replay never calls it: the marks are not journalled.</summary>
+    private static Task<int> RecordSeenAsync(NpgsqlTransaction tx, ProjectionState state, Actor reader, Guid id,
+        CancellationToken token) =>
+        ExecuteAsync(tx, """
+            INSERT INTO workspace_state.arrangement_views (reader_issuer, reader_subject, arrangement_id, seen_at)
+            SELECT $2, $3, arrangement_id, changed_at
+              FROM workspace_projection.arrangements
+             WHERE generation = $1 AND arrangement_id = $4 AND scope = 'shared' AND NOT deleted
+            ON CONFLICT (reader_issuer, reader_subject, arrangement_id) DO UPDATE SET seen_at = EXCLUDED.seen_at
+            """, token, state.Generation, reader.Issuer, reader.Subject, id);
 
     /// <summary>Page <paramref name="page"/> of a live arrangement opened in <paramref name="ordered"/> order, after
     /// earlier pages with <paramref name="gone"/> unavailable keys. Only the first page carries the arrangement;

@@ -1109,8 +1109,13 @@ public sealed class ArrangementStoreTests
     private static async Task<(Guid Id, bool NewOrChanged)[]> NewOrChangedAsync(ArrangementStore store, Actor viewer) =>
         (await store.ListAsync(viewer, null, null, null, 50, None)).Items.Select(item => (item.Id, item.NewOrChanged)).ToArray();
 
-    private static Task<long> ViewMarks(Scenario scenario) =>
-        ScalarAsync<long>(scenario, "SELECT count(*) FROM workspace_state.arrangement_views");
+    private static Task<long> ViewMarks(Scenario scenario, Actor reader) =>
+        ScalarAsync<long>(scenario, """
+            SELECT count(*) FROM workspace_state.arrangement_views WHERE reader_issuer = $1 AND reader_subject = $2
+            """, reader.Issuer, reader.Subject);
+
+    private static async Task<bool> IsNewAsync(ArrangementStore store, Actor viewer, Guid id) =>
+        (await NewOrChangedAsync(store, viewer)).Single(item => item.Id == id).NewOrChanged;
 
     [Fact]
     public async Task A_shared_view_is_new_or_changed_until_the_reader_opens_it_and_again_once_it_is_saved()  // B29
@@ -1132,7 +1137,7 @@ public sealed class ArrangementStoreTests
         // Opening a personal view, even one's own, records nothing.
         await views.Store.OpenAsync(scenario.Actor, false, views.P1, null, None);
         await views.Store.OpenAsync(scenario.Actor, false, views.P2, null, None);
-        Assert.Equal(1L, await ViewMarks(scenario));
+        Assert.Equal(1L, await ViewMarks(scenario, scenario.Actor));
 
         // A manager saves S2 again: it is changed for the reader until they open it again.
         views.Clock.Now = views.Clock.Now.AddMinutes(1);
@@ -1140,7 +1145,7 @@ public sealed class ArrangementStoreTests
         Assert.Equal([(views.S1, true), (views.P1, false), (views.S2, true)], await NewOrChangedAsync(views.Store, scenario.Actor));
         await views.Store.OpenAsync(scenario.Actor, false, views.S2, null, None);
         Assert.Equal([(views.S1, true), (views.P1, false), (views.S2, false)], await NewOrChangedAsync(views.Store, scenario.Actor));
-        Assert.Equal(1L, await ViewMarks(scenario));
+        Assert.Equal(1L, await ViewMarks(scenario, scenario.Actor));
 
         // The reader's own personal view saved again is still never marked.
         views.Clock.Now = views.Clock.Now.AddMinutes(1);
@@ -1176,6 +1181,72 @@ public sealed class ArrangementStoreTests
         Assert.Equal(views.P1, own.Chosen);
         Assert.Equal([(views.S1, true), (views.P1, false)], own.Views!.Select(view => (view.Id, view.NewOrChanged)));
         Assert.Equal([(views.S1, true), (views.S2, true), (views.P1, false)], await NewOrChangedAsync(views.Store, scenario.Actor));
+    }
+
+    // R65: a write marks the shared arrangements whose changed_at it moves as seen by the writer, and by no one else.
+    [Fact]
+    public async Task A_managers_own_writes_are_not_new_to_them_but_are_to_readers_who_saw_the_view_before()  // B29, R65
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var _ = scenario;
+        var views = await ViewsAsync(scenario);
+        var clock = views.Clock;
+        var store = views.Store;
+
+        // Creating S1, marking it the default and creating S2 left both seen by the manager who did it.
+        Assert.Equal([(views.S1, false), (views.S2, false)], await NewOrChangedAsync(store, Manager));
+        Assert.Equal([(views.S1, true), (views.S2, true)], await NewOrChangedAsync(store, Manager2));
+        await store.OpenAsync(ReaderC, false, views.S1, null, None);
+        await store.OpenAsync(ReaderC, false, views.S2, null, None);
+
+        // A save.
+        clock.Now = clock.Now.AddMinutes(1);
+        await store.SaveAsync(Manager2, true, views.S2, Changes(scenario, 1, Spoke(0)), None);
+        Assert.False(await IsNewAsync(store, Manager2, views.S2));
+        Assert.True(await IsNewAsync(store, Manager, views.S2));
+        Assert.True(await IsNewAsync(store, ReaderC, views.S2));
+        Assert.True(await IsNewAsync(store, Manager2, views.S1));
+
+        // A rename.
+        clock.Now = clock.Now.AddMinutes(1);
+        await store.RenameAsync(Manager, true, views.S1, 1, "Hub summary", None);
+        Assert.False(await IsNewAsync(store, Manager, views.S1));
+        Assert.True(await IsNewAsync(store, ReaderC, views.S1));
+
+        // Save as, then marking it the default in place of S1: both defaults' changed_at move, so both are seen by the
+        // manager who marked it, and both are changed for the reader who saw them before.
+        clock.Now = clock.Now.AddMinutes(1);
+        var s3 = (await store.CreateAsync(Manager2, true, Draft(scenario, "Hub detail", "shared"), None)).Id;
+        Assert.False(await IsNewAsync(store, Manager2, s3));
+        Assert.True(await IsNewAsync(store, ReaderC, s3));
+        foreach (var id in new[] { views.S1, views.S2, s3 }) await store.OpenAsync(ReaderC, false, id, null, None);
+        clock.Now = clock.Now.AddMinutes(1);
+        await store.MarkDefaultAsync(Manager2, true, s3, 1, None);
+        Assert.Equal((false, false), (await IsNewAsync(store, Manager2, views.S1), await IsNewAsync(store, Manager2, s3)));
+        Assert.Equal((true, true), (await IsNewAsync(store, ReaderC, views.S1), await IsNewAsync(store, ReaderC, s3)));
+        Assert.False(await IsNewAsync(store, ReaderC, views.S2));
+
+        // Clearing the default.
+        clock.Now = clock.Now.AddMinutes(1);
+        await store.ClearDefaultAsync(Manager, true, scenario.Hub, s3, None);
+        Assert.False(await IsNewAsync(store, Manager, s3));
+        Assert.True(await IsNewAsync(store, Manager2, s3));
+
+        // A replacing save as: the new arrangement is seen by its saver only.
+        clock.Now = clock.Now.AddMinutes(1);
+        var s4 = (await store.CreateAsync(Manager, true, Draft(scenario, "team SPOKES", "shared", replace: true) with
+        {
+            Focus = Spoke(0)
+        }, None)).Id;
+        Assert.False(await IsNewAsync(store, Manager, s4));
+        Assert.True(await IsNewAsync(store, Manager2, s4));
+        Assert.True(await IsNewAsync(store, ReaderC, s4));
+
+        // A reader's own personal writes record no mark.
+        await store.SaveAsync(scenario.Actor, false, views.P1, Changes(scenario, 1, scenario.Hub), None);
+        await store.RenameAsync(scenario.Actor, false, views.P1, 2, "Ordering renamed", None);
+        await store.CreateAsync(scenario.Actor, false, Draft(scenario, "Another view"), None);
+        Assert.Equal(0L, await ViewMarks(scenario, scenario.Actor));
     }
 
     // R61: the view marks live outside the rebuildable projections and changed_at replays from the events' times, so a
@@ -1226,7 +1297,7 @@ public sealed class ArrangementStoreTests
 
         Assert.NotNull((await views.Store.OpenAsync(scenario.Actor, false, views.S1, null, None))!.Arrangement);
         Assert.Equal(1, raced);
-        Assert.Equal(1L, await ViewMarks(scenario));
+        Assert.Equal(1L, await ViewMarks(scenario, scenario.Actor));
         Assert.False((await NewOrChangedAsync(views.Store, scenario.Actor)).Single(item => item.Id == views.S1).NewOrChanged);
     }
 
