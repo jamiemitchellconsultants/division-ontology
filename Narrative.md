@@ -121,6 +121,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [111](#entry-shorten-graph-edge-labels-and-keep-entity-details-in-view) | 2026-12-04 | Shorten graph edge labels and keep entity details in view | product | The diagram shows the local name of a relationship (after the last `#`) and relies on the dashed line to mark workspace edges. The details panel sits beside the diagram on wide screens and directly under it on narrow ones. |
 | [112](#entry-build-rearrange-and-save-graph-layout-305) | 2026-12-04 | Build rearrange and save graph layout (#305) | product | - **Default events (R29).** `arrangementDefaultMarked` and `arrangementDefaultCleared` are journalled with no aggregate, carrying the arrangement id, version and focus in the payload. Replay validates them strictly. |
 | [113](#entry-docs-feature-rearrange-and-save-graph-layout-docs-and-acceptance-311) | 2026-12-04 | docs(feature): rearrange and save graph layout docs and acceptance (#311) | product | Jamie accepted both as a known limitation for this release, so they do not block the User phase, and tracked them in #359 to pick up if they become significant. |
+| [114](#entry-fit-graph-labels-add-a-hop-limit-and-filter-explore-by-kind) | 2026-12-04 | Fit graph labels, add a hop limit and filter Explore by kind | product | The hop limit is the reader's setting, not part of a saved arrangement. It lives in the address (`hops`, 1–8, the same ceiling as a traversal's `maxDepth`), and having no value keeps the old unbounded expansion. |
 
 ---
 
@@ -3135,3 +3136,31 @@ The feature can close with Q3 and Q8 open as a tracked limitation. Readers may o
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
 AI-Fingerprint: sha256:d7bdb0f9026a
+
+---
+
+<a id="entry-fit-graph-labels-add-a-hop-limit-and-filter-explore-by-kind"></a>
+
+## Entry 114 — 2026-12-04 — Fit graph labels, add a hop limit and filter Explore by kind
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The graph explorer expanded with no depth limit other than the visible area and the node-count cap, so neither a reader nor a link could ask for a bounded neighbourhood. Node labels spilled out of their fixed-size boxes. Explore listed the whole inventory with no way to narrow it.
+
+## Decision
+
+The hop limit is the reader's setting, not part of a saved arrangement. It lives in the address (`hops`, 1–8, the same ceiling as a traversal's `maxDepth`), and having no value keeps the old unbounded expansion. Explore filters by record kind (concept, node, relationship type, relationship), not by an entity's own `types`; the server applies the filter so paging stays correct. Labels are cut to fit fixed boxes rather than resizing the boxes, which would break the badge and hit-test geometry.
+
+## Consequences
+
+Lowering the hop count reloads the graph rather than hiding nodes in place. Saved arrangements do not record a hop count. Filtering by an entity's own types is still open if it is wanted later.
+
+---
+
+Closes #362
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+AI-Fingerprint: sha256:9f248ed40327
