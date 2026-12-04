@@ -8,11 +8,20 @@ button, input, select, textarea { font: inherit; }
 code, pre { overflow-wrap: anywhere; white-space: pre-wrap; }
 section, fieldset { margin-block: 1rem; }
 li { margin-block: .5rem; }
+:root { --graph-height: max(min(55svh, 38rem), 100svh - 26rem); }
+.graph-workbench > * { min-width: 0; }
+/* Details open beside the diagram on wide screens and below it on narrow ones. */
+@media (min-width: 60rem) {
+  .graph-workbench.inspecting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem); gap: 1rem; align-items: start; }
+  .graph-workbench.inspecting > .graph-details { max-height: var(--graph-height); min-height: 22rem; margin-block: 1rem; overflow: auto; }
+}
+.graph-details > section { margin-block: 0; }
+.graph-details h3 { overflow-wrap: anywhere; }
 .graph-diagram {
   --graph-ink: #233a54;
   --graph-paper: #f6f9fc;
   min-height: 22rem;
-  height: max(min(55svh, 38rem), 100svh - 26rem);
+  height: var(--graph-height);
   margin-block: 1rem;
   border: 1px solid #9aabbf;
   border-radius: .375rem;
@@ -34,8 +43,9 @@ li { margin-block: .5rem; }
 }
 
 /* B25-B27 and Q8: while maximised the explorer is a fixed frame over the page. Its stage (the heading, toolbar, statuses
-   and diagram) is exactly one frame tall, and the diagram takes what the controls leave, never less than 14rem. The
-   neighbour list and inspector follow the stage, so the frame scrolls to them. The diagram's flex basis is 0, not
+   and the workbench of diagram and details) is exactly one frame tall, and the diagram takes what the controls leave,
+   never less than 14rem. The details stay beside the diagram on wide screens and go under it on narrow ones. The
+   neighbour list follows the stage, so the frame scrolls to it. The diagram's flex basis is 0, not
    auto, because Cytoscape writes its last drawn size into the host, which would otherwise stop the diagram shrinking. */
 .graph-explorer[data-graph-maximised=true] { position: fixed; inset: 0; z-index: 50; overflow: auto;
   background: Canvas; padding: 0.5rem 1rem; display: flex; flex-direction: column; }
@@ -43,7 +53,12 @@ li { margin-block: .5rem; }
 .graph-explorer[data-graph-maximised=true] > .graph-stage > h1 { margin-block: 0 .5rem; }
 .graph-explorer[data-graph-maximised=true] > .graph-stage > [data-graph-expansion],
 .graph-explorer[data-graph-maximised=true] > .graph-stage > p:empty { margin-block: 0; }
+.graph-explorer[data-graph-maximised=true] .graph-workbench { flex: 1 1 0; min-height: 14rem; display: flex; flex-direction: column; }
 .graph-explorer[data-graph-maximised=true] .graph-diagram { flex: 1 1 0; min-height: 14rem; height: auto; margin-block: .5rem 0; }
+@media (min-width: 60rem) {
+  .graph-explorer[data-graph-maximised=true] .graph-workbench.inspecting { display: grid; align-items: stretch; }
+  .graph-explorer[data-graph-maximised=true] .graph-workbench.inspecting > .graph-details { max-height: none; margin-block: .5rem 0; }
+}
 /* B8-B10: the arrangement dialogs. A modal dialog is drawn in the top layer, so it shows over a maximised frame too. */
 .graph-arrangement-dialog { width: min(32rem, calc(100vw - 2rem)); box-sizing: border-box; }
 .graph-arrangement-dialog h2 { margin-block-start: 0; }

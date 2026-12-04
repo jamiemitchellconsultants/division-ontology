@@ -112,11 +112,12 @@ This document records what was asked, what was decided, why, and what followed.
 | [102](#entry-let-phase-prs-link-and-retire-other-features-adrs) | 2026-12-03 | Let phase PRs link and retire other features' ADRs | product | ADRs stay owned by their feature, but another feature may retire one. It may change the status to superseded or deprecated and set `superseded-by` to an ADR that lists it in `supersedes`, and nothing else. |
 | [103](#entry-fix-stop-a-cached-graph-module-blanking-the-diagram-on-click) | 2026-12-03 | fix: stop a cached graph module blanking the diagram on click | product | The module URL names its content: a build-time hash of `graph-diagram.mjs` goes into the import path. Both Caddy configurations also send `no-cache` for static files, as production does. |
 | [104](#entry-ci-push-narrative-refreshes-with-the-division-writer-app-token) | 2026-12-03 | ci: push narrative refreshes with the division-writer App token | product | Narrative refreshes now push with the division-writer App token, so the push starts the required checks itself. `GITHUB_TOKEN` is kept only as a fallback for repositories where the App isn't configured. |
-| [105](#entry-docs-feature-rearrange-and-save-graph-layout-behaviours-307) | 2026-12-03 | docs(feature): rearrange and save graph layout behaviours (#307) | product | - An arrangement holds every entity drawn at save time, plus the viewport and direction. Entities are referenced by published identity, never copied, and never matched by label. |
-| [106](#entry-docs-feature-rearrange-and-save-graph-layout-architecture-308) | 2026-12-03 | docs(feature): rearrange and save graph layout architecture (#308) | product | - [ADR 0049](docs/adr/0049-keep-graph-arrangements-in-the-workspace-journal.md): arrangements are workspace journal events with rebuildable projections, so they come back after a rebuild (the user's choice). |
-| [107](#entry-docs-feature-amend-graph-layout-behaviours-for-architect-pushback-307) | 2026-12-03 | docs(feature): amend graph layout behaviours for architect pushback (#307) | product | - The notice appears only when the arrangement's own entities change: a saved entity is no longer available, or a relationship a saved entity has in the arrangement's direction is added or removed, including a link to a newly published… |
-| [108](#entry-docs-feature-amend-graph-layout-architecture-for-b30-and-q9-308) | 2026-12-03 | docs(feature): amend graph layout architecture for B30 and Q9 (#308) | product | - The relationship fingerprint covers every relationship a held entity has in the arrangement's direction, published or contributed, under the default unavailable-endpoint rule. |
-| [109](#entry-docs-feature-rearrange-and-save-graph-layout-implementation-plan-309) | 2026-12-03 | docs(feature): rearrange and save graph layout implementation plan (#309) | product | - **Seven increments.** 1 move and hold (B1, B2, B4–B6); 2 Maximise (B25–B27); 3 save and open (B8–B10, B12, B14, B23); 4 share and defaults (B16–B19); 5 find views (B11, B13, B28); 6 changes since saving (B24, B30); 7 the P2 behaviours… |
+| [105](#entry-ci-fall-back-to-github-token-when-the-narrative-refresh-cannot-mint-its) | 2026-12-03 | ci: fall back to GITHUB_TOKEN when the narrative refresh cannot mint its App token | product | The narrative refresh treats a failed App-token mint the same way it treats an unconfigured App: it warns and pushes with `GITHUB_TOKEN`. Keeping proposals up to date matters more than having their checks start on their own. |
+| [106](#entry-docs-feature-rearrange-and-save-graph-layout-behaviours-307) | 2026-12-03 | docs(feature): rearrange and save graph layout behaviours (#307) | product | - An arrangement holds every entity drawn at save time, plus the viewport and direction. Entities are referenced by published identity, never copied, and never matched by label. |
+| [107](#entry-docs-feature-rearrange-and-save-graph-layout-architecture-308) | 2026-12-03 | docs(feature): rearrange and save graph layout architecture (#308) | product | - [ADR 0049](docs/adr/0049-keep-graph-arrangements-in-the-workspace-journal.md): arrangements are workspace journal events with rebuildable projections, so they come back after a rebuild (the user's choice). |
+| [108](#entry-docs-feature-amend-graph-layout-behaviours-for-architect-pushback-307) | 2026-12-03 | docs(feature): amend graph layout behaviours for architect pushback (#307) | product | - The notice appears only when the arrangement's own entities change: a saved entity is no longer available, or a relationship a saved entity has in the arrangement's direction is added or removed, including a link to a newly published… |
+| [109](#entry-docs-feature-amend-graph-layout-architecture-for-b30-and-q9-308) | 2026-12-03 | docs(feature): amend graph layout architecture for B30 and Q9 (#308) | product | - The relationship fingerprint covers every relationship a held entity has in the arrangement's direction, published or contributed, under the default unavailable-endpoint rule. |
+| [110](#entry-docs-feature-rearrange-and-save-graph-layout-implementation-plan-309) | 2026-12-03 | docs(feature): rearrange and save graph layout implementation plan (#309) | product | - **Seven increments.** 1 move and hold (B1, B2, B4–B6); 2 Maximise (B25–B27); 3 save and open (B8–B10, B12, B14, B23); 4 share and defaults (B16–B19); 5 find views (B11, B13, B28); 6 changes since saving (B24, B30); 7 the P2 behaviours… |
 
 ---
 
@@ -2859,9 +2860,29 @@ Refreshed proposals become mergeable without manual intervention. The division-w
 
 ---
 
+<a id="entry-ci-fall-back-to-github-token-when-the-narrative-refresh-cannot-mint-its"></a>
+
+## Entry 105 — 2026-12-03 — ci: fall back to GITHUB_TOKEN when the narrative refresh cannot mint its App token
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+#328 moved the narrative refresh to push with the division-writer App token, so a refreshed proposal would start its required checks. The App's variable and secret are still configured, but the App itself is gone. The refresh failed outright instead of falling back.
+
+## Decision
+
+The narrative refresh treats a failed App-token mint the same way it treats an unconfigured App: it warns and pushes with `GITHUB_TOKEN`. Keeping proposals up to date matters more than having their checks start on their own.
+
+## Consequences
+
+Proposals keep being refreshed whatever state the App is in. While the App is missing, a refreshed proposal's checks again have to be started by hand, and each run shows a warning saying why. Restoring the App, or removing the stale `DIVISION_SYNC_APP_*` settings, is a separate decision.
+
+---
+
 <a id="entry-docs-feature-rearrange-and-save-graph-layout-behaviours-307"></a>
 
-## Entry 105 — 2026-12-03 — docs(feature): rearrange and save graph layout behaviours (#307)
+## Entry 106 — 2026-12-03 — docs(feature): rearrange and save graph layout behaviours (#307)
 
 *Kind: product. Status: accepted.*
 
@@ -2895,7 +2916,7 @@ AI-Fingerprint: sha256:4ce5048d6239
 
 <a id="entry-docs-feature-rearrange-and-save-graph-layout-architecture-308"></a>
 
-## Entry 106 — 2026-12-03 — docs(feature): rearrange and save graph layout architecture (#308)
+## Entry 107 — 2026-12-03 — docs(feature): rearrange and save graph layout architecture (#308)
 
 *Kind: product. Status: accepted.*
 
@@ -2928,7 +2949,7 @@ AI-Fingerprint: sha256:26bbb78783ab
 
 <a id="entry-docs-feature-amend-graph-layout-behaviours-for-architect-pushback-307"></a>
 
-## Entry 107 — 2026-12-03 — docs(feature): amend graph layout behaviours for architect pushback (#307)
+## Entry 108 — 2026-12-03 — docs(feature): amend graph layout behaviours for architect pushback (#307)
 
 *Kind: product. Status: accepted.*
 
@@ -2959,7 +2980,7 @@ AI-Fingerprint: sha256:b0f1a19a0604
 
 <a id="entry-docs-feature-amend-graph-layout-architecture-for-b30-and-q9-308"></a>
 
-## Entry 108 — 2026-12-03 — docs(feature): amend graph layout architecture for B30 and Q9 (#308)
+## Entry 109 — 2026-12-03 — docs(feature): amend graph layout architecture for B30 and Q9 (#308)
 
 *Kind: product. Status: accepted.*
 
@@ -2989,7 +3010,7 @@ AI-Fingerprint: sha256:c1750a32170b
 
 <a id="entry-docs-feature-rearrange-and-save-graph-layout-implementation-plan-309"></a>
 
-## Entry 109 — 2026-12-03 — docs(feature): rearrange and save graph layout implementation plan (#309)
+## Entry 110 — 2026-12-03 — docs(feature): rearrange and save graph layout implementation plan (#309)
 
 *Kind: product. Status: accepted.*
 

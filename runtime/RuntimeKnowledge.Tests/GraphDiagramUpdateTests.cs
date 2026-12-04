@@ -57,6 +57,28 @@ public sealed class GraphDiagramUpdateTests
         Assert.All(edges, edge => Assert.True(edge.GetProperty("parallel").GetBoolean()));
     }
 
+    [Theory]
+    [InlineData("https://example.test/ontology#dependsOn", "dependsOn")]
+    [InlineData("contains", "contains")]
+    [InlineData("https://example.test/ontology#", "https://example.test/ontology#")]
+    public void DiagramEdgeLabelsKeepOnlyTheNameAfterTheHash(string label, string expected) =>
+        Assert.Equal(expected, GraphDiagram.ShortLabel(label));
+
+    [Fact]
+    public void EdgeLabelsSentToTheDiagramAreShortNames()
+    {
+        using var context = GraphTestContext.Create(new HttpClientHandler());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = new GraphExploration(A, "outgoing", 1);
+        var step = new TraversalStep(new PublishedKey("fixture/x", "assertion", "a>b"), null, A, B,
+            "https://example.test/x/ontology#dependsOn", "outgoing", "published", null);
+        graph.Merge(A, new TraversalResult("s1", [new TraversalPath([step])], [], false,
+            new[] { A, B }.Select(key => new TraversalEntity(key, key.Identifier, new Provenance(key, "commit", "s1", null, []), true, ContributionPage.Empty)).ToArray(), null));
+        var diagram = Render(context, graph);
+        diagram.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
+        Assert.Equal("dependsOn", Assert.Single(Sent(canvas).GetProperty("edges").EnumerateArray()).GetProperty("label").GetString());
+    }
+
     [Fact]
     public async Task CandidateIdsAreMappedBackToKeys()
     {

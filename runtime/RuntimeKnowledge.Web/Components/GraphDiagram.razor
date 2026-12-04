@@ -249,7 +249,7 @@ else
         {
             var edge = view.Edges[index];
             var diagramEdge = new DiagramEdge(edge.Id, Id(edge.Step.From), Id(edge.Step.To),
-                $"{edge.Step.Label} · {(edge.Step.RuntimeId is null ? "Published" : "Workspace")}", edge.Step.Origin, parallel);
+                ShortLabel(edge.Step.Label), edge.Step.Origin, parallel);
             if (positions.TryGetValue(index, out var position))
             {
                 edges[position] = diagramEdge;
@@ -277,6 +277,14 @@ else
         var a = Id(from);
         var b = Id(to);
         return string.CompareOrdinal(a, b) <= 0 ? $"{a}\n{b}" : $"{b}\n{a}";
+    }
+
+    // A relationship label is often a full IRI. The diagram shows only its name after the last '#';
+    // the inspector and the list keep the full label, and a dashed line marks a workspace edge.
+    public static string ShortLabel(string label)
+    {
+        var hash = label.LastIndexOf('#');
+        return hash >= 0 && hash < label.Length - 1 ? label[(hash + 1)..] : label;
     }
 
     [JSInvokable]

@@ -293,7 +293,7 @@ public sealed class GraphExplorerMaximiseTests
 
         var heading = children.FindIndex(child => child.LocalName == "h1");
         var toolbar = children.FindIndex(child => child.ClassList.Contains("actions"));
-        var diagram = children.FindIndex(child => child.HasAttribute("data-graph-diagram"));
+        var diagram = children.FindIndex(child => child.HasAttribute("data-graph-diagram") || child.QuerySelector("[data-graph-diagram]") is not null);
 
         Assert.True(heading >= 0 && toolbar > heading && diagram > toolbar);
         Assert.Contains(frame.QuerySelectorAll(".actions button"), button => button.TextContent.Trim() == "Restore");
