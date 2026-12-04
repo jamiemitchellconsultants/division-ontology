@@ -32,7 +32,39 @@ public sealed class ArrangementSession
     /// <summary>Whether a list of views is still on its way.</summary>
     public bool ListingViews => viewsRequest is not null;
 
+    /// <summary>The first sentence of the change notice (B30).</summary>
+    public const string EntitiesChanged = "This arrangement's entities have changed since it was saved.";
+
+    /// <summary>What the open arrangement's last page said about its own entities since the save (B30, R53), or null.
+    /// The explorer says it until the reader leaves the saved view.</summary>
+    public string? ChangeNotice { get; private set; }
+
+    /// <summary>The focus and direction of an arrangement that opened with its focus no longer available, so no graph is
+    /// drawn (B24). They stand in for the drawn graph's in the picker, the controls and the address.</summary>
+    public (PublishedKey Focus, string Direction)? UnavailableFocus { get; private set; }
+
     public void Opened(ArrangementRecord record) => Open = record;
+
+    /// <summary>Says what a last page's <paramref name="change"/> reports, or nothing when nothing changed.</summary>
+    public void SayChanges(ArrangementChange? change) => ChangeNotice = DescribeChange(change);
+
+    public void ForgetChanges() => ChangeNotice = null;
+
+    /// <summary>The open arrangement's focus is no longer available, so nothing of it is drawn (B24).</summary>
+    public void FocusUnavailable(PublishedKey focus, string direction) => UnavailableFocus = (focus, direction);
+
+    /// <summary>A graph is drawn again, or the explorer moved to another route entry.</summary>
+    public void ForgetUnavailableFocus() => UnavailableFocus = null;
+
+    /// <summary>The change notice for a last page (B30, R53): null when nothing changed, else the first sentence, followed
+    /// by how many saved entities are no longer available when any are.</summary>
+    public static string? DescribeChange(ArrangementChange? change) => change switch
+    {
+        null or { Changed: false } => null,
+        { UnavailableCount: <= 0 } => EntitiesChanged,
+        { UnavailableCount: 1 } => $"{EntitiesChanged} 1 saved entity is no longer available.",
+        { UnavailableCount: var count } => $"{EntitiesChanged} {count} saved entities are no longer available."
+    };
 
     /// <summary>Forgets the open arrangement, for example when the explorer moves to another route entry.</summary>
     public void Closed() => Open = null;

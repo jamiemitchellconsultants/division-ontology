@@ -75,7 +75,7 @@ public partial class GraphExplorer
         if (disposed || ViewFocus is not { } focus || ViewDirection is not { } direction) return Task.CompletedTask;
         NewViewEntry();
         arrangements.Closed();
-        changeNotice = null;
+        arrangements.ForgetChanges();
         memory.Replace([]);
         ReplaceWithGraphAddress();
         return Read(new(new GraphQuery(focus, direction), ReadKind.First));
