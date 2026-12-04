@@ -3,7 +3,7 @@ using RuntimeKnowledge.Contracts;
 
 namespace RuntimeKnowledge.Web.Services;
 
-public enum ExpansionStop { None, Covered, AllReachable, CapReached, Failed, OutOfDate }
+public enum ExpansionStop { None, Covered, AllReachable, CapReached, HopLimit, Failed, OutOfDate }
 
 public sealed class GraphExpansionScheduler(GraphExpansionOptions options,
     Func<TraversalRequest, CancellationToken, Task<TraversalResult>> fetch)
@@ -12,10 +12,12 @@ public sealed class GraphExpansionScheduler(GraphExpansionOptions options,
 
     private sealed record Report(long Revision, HashSet<PublishedKey> Inside, bool FullyDrawn);
 
-    private sealed class Run(GraphExploration exploration, PublishedKey focus)
+    private sealed class Run(GraphExploration exploration, PublishedKey focus, int? hops)
     {
         public GraphExploration Exploration { get; } = exploration;
         public PublishedKey Focus { get; set; } = focus;
+        // Nodes this many hops or more from the focus are drawn but not expanded automatically. Null is no limit.
+        public int? Hops { get; } = hops;
         public CancellationTokenSource Cancellation { get; } = new();
         public HashSet<PublishedKey> Active { get; } = [];
         public Queue<Operation> Retries { get; } = new();
@@ -41,13 +43,13 @@ public sealed class GraphExpansionScheduler(GraphExpansionOptions options,
         get { lock (gate) return run?.Stop ?? ExpansionStop.None; }
     }
 
-    public Task Start(GraphExploration exploration, PublishedKey focus)
+    public Task Start(GraphExploration exploration, PublishedKey focus, int? hops = null)
     {
         Run started;
         lock (gate)
         {
             run?.Cancellation.Cancel();
-            started = run = new Run(exploration, focus);
+            started = run = new Run(exploration, focus, hops);
             // A restored arrangement can reach the cap on its own: it is all drawn, and expansion stops there (B14).
             if (exploration.Expansion[exploration.Entry] == NodeExpansion.Unexpanded && !CapReached(started))
                 Dispatch(started, new Operation(exploration.Entry, null));
@@ -185,6 +187,9 @@ public sealed class GraphExpansionScheduler(GraphExpansionOptions options,
             states.TryGetValue(key, out var state) && state == NodeExpansion.Unexpanded && !current.Active.Contains(key)).ToList();
         if (eligible.Count == 0) return null;
         var distances = current.Exploration.HopDistances(current.Focus);
+        if (current.Hops is { } hops)
+            eligible.RemoveAll(key => distances.GetValueOrDefault(key, int.MaxValue) >= hops);
+        if (eligible.Count == 0) return null;
         var arrival = current.Exploration.Arrival.Select((key, index) => (key, index)).ToDictionary(pair => pair.key, pair => pair.index);
         return eligible
             .OrderBy(key => distances.GetValueOrDefault(key, int.MaxValue))
@@ -199,10 +204,18 @@ public sealed class GraphExpansionScheduler(GraphExpansionOptions options,
         var states = current.Exploration.Expansion.Values;
         if (states.All(state => state == NodeExpansion.Expanded)) return ExpansionStop.AllReachable;
         if (CapReached(current)) return ExpansionStop.CapReached;
+        if (current.Hops is { } hops && WithinHopsExpanded(current, hops)) return ExpansionStop.HopLimit;
         if (current.Report is { FullyDrawn: true } report && report.Revision == current.Exploration.Revision &&
             NextCandidate(current) is null)
             return ExpansionStop.Covered;
         return ExpansionStop.None;
+    }
+
+    private static bool WithinHopsExpanded(Run current, int hops)
+    {
+        var distances = current.Exploration.HopDistances(current.Focus);
+        return current.Exploration.Expansion.All(pair => pair.Value != NodeExpansion.Unexpanded ||
+            distances.GetValueOrDefault(pair.Key, int.MaxValue) >= hops);
     }
 
     private void Dispatch(Run current, Operation operation)

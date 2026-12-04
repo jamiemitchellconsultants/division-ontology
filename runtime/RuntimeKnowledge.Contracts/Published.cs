@@ -39,6 +39,12 @@ public sealed record VerifiedBundle(string SnapshotId, BundleManifest Manifest, 
     byte[] ManifestBytes, IReadOnlyDictionary<string, byte[]> ImpactObjects);
 
 public sealed record PageRequest(string? Cursor = null, int Limit = 50);
+
+/// <summary>The record kinds an inventory listing can be filtered by. A relationship is any published edge.</summary>
+public static class InventoryKinds
+{
+    public static readonly IReadOnlyList<string> All = ["concept", "node", "relationshipType", "relationship"];
+}
 public sealed record SnapshotCandidate(string SnapshotId, string State);
 public sealed record InventoryPage(string SnapshotId, IReadOnlyList<PublishedEntity> Entities,
     IReadOnlyList<RelationshipType> RelationshipTypes, IReadOnlyList<CoverageGap> Gaps, string? NextCursor,
