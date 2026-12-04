@@ -266,9 +266,7 @@ public sealed class ViewPickerTests
         var expected = ((ElementReference)typeof(ViewPicker).GetField("summary",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(picker.Instance)!).Id;
         Assert.False(string.IsNullOrEmpty(expected));
-        picker.WaitForAssertion(() => Assert.Equal(expected, context.JSInterop.Invocations
-            .Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
-            .Select(call => call.Arguments[0]).OfType<ElementReference>().LastOrDefault().Id));
+        picker.WaitForAssertion(() => Assert.Equal(expected, GraphTestContext.LastFocused(context)));
     }
 
     // ---- The picker in the explorer (B13, B28, R42, R44, R48) ----

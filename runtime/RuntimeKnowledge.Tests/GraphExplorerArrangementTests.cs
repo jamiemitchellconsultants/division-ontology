@@ -412,7 +412,7 @@ public sealed partial class GraphExplorerArrangementTests
         Assert.Empty(graph.FindAll("button[data-arrangement-copy-link]"));
 
         Button(graph, "Save as").Click();
-        graph.WaitForAssertion(() => Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.showDialog"));
+        graph.WaitForAssertion(() => Assert.Contains(GraphTestContext.Invocations(context), call => call.Identifier == "graphExplorer.showDialog"));
         graph.Find("dialog[data-arrangement-name-dialog] input").Change("My view");
         graph.Find("dialog[data-arrangement-name-dialog] form").Submit();
 
@@ -437,8 +437,8 @@ public sealed partial class GraphExplorerArrangementTests
         Assert.Equal(new HeldPoint(1, 1), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[Hub]);
         Button(graph, "Copy link").Click();
         graph.WaitForAssertion(() => Assert.Equal(Link(context, SavedId),
-            Assert.Single(context.JSInterop.Invocations["graphExplorer.copyText"]).Arguments[0]));
-        graph.WaitForAssertion(() => Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.closeDialog"));
+            Assert.Single(GraphTestContext.Invocations(context, "graphExplorer.copyText")).Arguments[0]));
+        graph.WaitForAssertion(() => Assert.Contains(GraphTestContext.Invocations(context), call => call.Identifier == "graphExplorer.closeDialog"));
     }
 
     [Fact]
@@ -587,7 +587,7 @@ public sealed partial class GraphExplorerArrangementTests
         Button(graph, "Copy link").Click();
 
         graph.WaitForAssertion(() => Assert.Equal("Link copied", ArrangementStatus(graph)));
-        var copy = Assert.Single(context.JSInterop.Invocations["graphExplorer.copyText"]);
+        var copy = Assert.Single(GraphTestContext.Invocations(context, "graphExplorer.copyText"));
         Assert.Equal(Link(context, ArrangementId), copy.Arguments[0]);
         Assert.EndsWith($"/graph/arrangement/{ArrangementId:D}", (string)copy.Arguments[0]!);
     }
@@ -806,7 +806,7 @@ public sealed partial class GraphExplorerArrangementTests
         Assert.Equal(held, diagram.Memory.Held.ToDictionary());
         Button(graph, "Copy link").Click();
         graph.WaitForAssertion(() => Assert.Equal(Link(context, SavedId),
-            context.JSInterop.Invocations["graphExplorer.copyText"].Last().Arguments[0]));
+            GraphTestContext.Invocations(context, "graphExplorer.copyText").Last().Arguments[0]));
         Assert.NotEmpty(graph.FindAll("button[data-arrangement-save]"));
     }
 
@@ -1262,14 +1262,14 @@ public sealed partial class GraphExplorerArrangementTests
 
         var warning = graph.WaitForElement("dialog[data-arrangement-refocus-dialog] [data-arrangement-refocus-warning]");
         Assert.Equal("This will stop being the default for Hub · fixture/ecommerce.", warning.TextContent.Trim());
-        graph.WaitForAssertion(() => Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.showDialog"));
+        graph.WaitForAssertion(() => Assert.Contains(GraphTestContext.Invocations(context), call => call.Identifier == "graphExplorer.showDialog"));
         Assert.Empty(api.Saves);
 
         graph.Find("button[data-arrangement-confirm-save]").Click();
 
         graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
         Assert.Equal(A, Assert.Single(api.Saves).Changes.Focus);
-        graph.WaitForAssertion(() => Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.closeDialog"));
+        graph.WaitForAssertion(() => Assert.Contains(GraphTestContext.Invocations(context), call => call.Identifier == "graphExplorer.closeDialog"));
         Assert.NotNull(Button(graph, "Mark as default"));
         Assert.DoesNotContain("Clear default", Offered(graph));
         // Saved again at the same focus, it is no longer the default, so there is nothing to warn about.
@@ -1380,7 +1380,7 @@ public sealed partial class GraphExplorerArrangementTests
         graph.WaitForAssertion(() => Assert.Equal("Saved “Ordering view”.", ArrangementStatus(graph)));
         Assert.Equal(A, Assert.Single(api.Saves).Changes.Focus);
         Assert.Empty(graph.Find("dialog[data-arrangement-refocus-dialog]").Children);
-        graph.WaitForAssertion(() => Assert.DoesNotContain(context.JSInterop.Invocations, call => call.Identifier == "graphExplorer.showDialog"));
+        graph.WaitForAssertion(() => Assert.DoesNotContain(GraphTestContext.Invocations(context), call => call.Identifier == "graphExplorer.showDialog"));
         Assert.NotNull(Button(graph, "Mark as default"));
     }
 
@@ -2578,10 +2578,7 @@ public sealed partial class GraphExplorerArrangementTests
         var expected = ((Microsoft.AspNetCore.Components.ElementReference)typeof(ViewPicker)
             .GetField("summary", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(picker)!).Id;
         Assert.False(string.IsNullOrEmpty(expected));
-        string? Focused() => context.JSInterop.Invocations.ToArray().Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
-            .Select(call => call.Arguments[0]).LastOrDefault() is Microsoft.AspNetCore.Components.ElementReference element ? element.Id : null;
-        SpinWait.SpinUntil(() => Focused() == expected, TimeSpan.FromSeconds(5));
-        Assert.Equal(expected, Focused());
+        graph.WaitForAssertion(() => Assert.Equal(expected, GraphTestContext.LastFocused(context)));
     }
 
     [Fact]
@@ -2782,11 +2779,8 @@ public sealed partial class GraphExplorerArrangementTests
         var controls = graph.FindComponent<ArrangementControls>().Instance;
         var expected = ((Microsoft.AspNetCore.Components.ElementReference)typeof(ArrangementControls)
             .GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(controls)!).Id;
-        string? Focused() => context.JSInterop.Invocations.ToArray().Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
-            .Select(call => call.Arguments[0]).LastOrDefault() is Microsoft.AspNetCore.Components.ElementReference element ? element.Id : null;
         Assert.False(string.IsNullOrEmpty(expected));
-        SpinWait.SpinUntil(() => Focused() == expected, TimeSpan.FromSeconds(5));
-        Assert.Equal(expected, Focused());
+        graph.WaitForAssertion(() => Assert.Equal(expected, GraphTestContext.LastFocused(context)));
         Assert.False(graph.Find(selector).HasAttribute("disabled"));
     }
 

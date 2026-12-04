@@ -214,7 +214,7 @@ public sealed class GraphExplorerNavigationTests
         Assert.Equal("true", graph.Find("button[data-graph-inspect-edge]").GetAttribute("aria-pressed"));
         graph.Find("button[data-graph-follow]").Click();
         graph.WaitForAssertion(() => Assert.Equal(Warehouse, api.Requests.Last().Start));
-        Assert.DoesNotContain(context.JSInterop.Invocations, invocation => invocation.Identifier == "render");
+        Assert.DoesNotContain(GraphTestContext.Invocations(context), invocation => invocation.Identifier == "render");
     }
 
     [Fact]

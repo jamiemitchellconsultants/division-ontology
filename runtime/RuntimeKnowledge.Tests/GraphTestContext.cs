@@ -25,6 +25,23 @@ internal static class GraphTestContext
                 : inner.InvokeAsync<T>(identifier, cancellationToken, args);
     }
 
+    // bUnit records a JS call on the renderer's dispatcher, into a list that is not safe to read while a render adds to it,
+    // so tests copy it there rather than enumerate it from the test thread ("Collection was modified").
+    public static JSRuntimeInvocation[] Invocations(BunitContext context) =>
+        context.Renderer.Dispatcher.InvokeAsync(() => context.JSInterop.Invocations.ToArray()).GetAwaiter().GetResult();
+
+    public static JSRuntimeInvocation[] Invocations(BunitContext context, string identifier) =>
+        Invocations(context).Where(call => call.Identifier == identifier).ToArray();
+
+    // The elements given focus through ElementReference.FocusAsync, in order.
+    public static string[] Focused(BunitContext context) =>
+        Invocations(context).Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
+            .Select(call => call.Arguments[0]).OfType<Microsoft.AspNetCore.Components.ElementReference>()
+            .Select(element => element.Id).ToArray();
+
+    // The element given focus last, or null when none has been.
+    public static string? LastFocused(BunitContext context) => Focused(context).LastOrDefault();
+
     public static BunitContext Create(HttpMessageHandler handler, IReadOnlyDictionary<string, string>? evidenceRepositories = null)
     {
         var context = new BunitContext();

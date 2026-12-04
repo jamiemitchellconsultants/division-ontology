@@ -28,19 +28,19 @@ public sealed class GraphExplorerMaximiseTests
     }
 
     private static IReadOnlyList<bool> FrameCalls(BunitContext context) =>
-        context.JSInterop.Invocations["graphExplorer.setMaximised"].Select(call => (bool)call.Arguments[0]!).ToList();
+        GraphTestContext.Invocations(context, "graphExplorer.setMaximised").Select(call => (bool)call.Arguments[0]!).ToList();
 
     // What graph-navigation-mark.js does for an Escape keydown anywhere in the document while maximised.
     private static Task PressEscape(BunitContext context, bool moveArmed = false, bool dialogOpen = false, bool formFocused = false,
         bool pickerOpen = false)
     {
-        var call = context.JSInterop.Invocations["graphExplorer.setMaximised"].Last(call => call.Arguments[0] is true);
+        var call = GraphTestContext.Invocations(context, "graphExplorer.setMaximised").Last(call => call.Arguments[0] is true);
         var callbacks = Assert.IsType<DotNetObjectReference<GraphExplorer>>(call.Arguments[1]);
         return callbacks.Value.EscapePressed(new GraphExplorer.EscapeContext(moveArmed, dialogOpen, formFocused, pickerOpen));
     }
 
     private static int Focuses(BunitContext context) =>
-        context.JSInterop.Invocations.Count(call => call.Identifier.EndsWith("domWrapper.focus"));
+        GraphTestContext.Focused(context).Length;
 
     [Fact]
     public void MaximiseTogglesTheFrameTheLabelAndTheStatus()
@@ -83,7 +83,7 @@ public sealed class GraphExplorerMaximiseTests
             Assert.Equal("false", Frame(graph));
             Assert.Equal("Graph restored", Status(graph));
             Assert.Equal(focuses + 1, Focuses(context));
-            Assert.Equal(240.0, Assert.Single(context.JSInterop.Invocations["graphExplorer.scrollTo"]).Arguments[0]);
+            Assert.Equal(240.0, Assert.Single(GraphTestContext.Invocations(context, "graphExplorer.scrollTo")).Arguments[0]);
         });
     }
 
@@ -166,9 +166,7 @@ public sealed class GraphExplorerMaximiseTests
         var expected = ((Microsoft.AspNetCore.Components.ElementReference)typeof(RuntimeKnowledge.Web.Components.ViewPicker)
             .GetField("summary", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(picker)!).Id;
         Assert.False(string.IsNullOrEmpty(expected));
-        graph.WaitForAssertion(() => Assert.Equal(expected, context.JSInterop.Invocations
-            .Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
-            .Select(call => call.Arguments[0]).OfType<Microsoft.AspNetCore.Components.ElementReference>().LastOrDefault().Id));
+        graph.WaitForAssertion(() => Assert.Equal(expected, GraphTestContext.LastFocused(context)));
     }
 
     [Fact]

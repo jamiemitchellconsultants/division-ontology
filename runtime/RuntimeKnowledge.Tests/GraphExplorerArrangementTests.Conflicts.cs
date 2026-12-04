@@ -68,7 +68,7 @@ public sealed partial class GraphExplorerArrangementTests
         Assert.Contains("Ordering view", graph.Find($"#{dialog.GetAttribute("aria-describedby")}").TextContent);
         // A native modal dialog, shown by the page script, whose Cancel takes focus first so Enter loses nothing (Q5).
         var element = Field<SaveConflict>(graph.FindComponent<SaveConflict>().Instance, "dialog");
-        graph.WaitForAssertion(() => Assert.Contains(context.JSInterop.Invocations.ToArray(), call =>
+        graph.WaitForAssertion(() => Assert.Contains(GraphTestContext.Invocations(context), call =>
             call.Identifier == "graphExplorer.showDialog" && call.Arguments[0] is Microsoft.AspNetCore.Components.ElementReference shown &&
             shown.Id == element.Id));
         Assert.True(graph.Find($"{ConflictDialog} button[data-arrangement-cancel]").HasAttribute("autofocus"));

@@ -312,12 +312,12 @@ public sealed class GraphExplorerHoldTests
         GraphTestContext.SetupDiagram(context);
         var graph = Render(context);
         Inspect(graph);
-        var before = context.JSInterop.Invocations.Count(call => call.Identifier.EndsWith("domWrapper.focus"));
+        var before = GraphTestContext.Focused(context).Length;
 
         Button(graph, "Move").Click();
 
         graph.WaitForAssertion(() =>
-            Assert.Equal(before + 1, context.JSInterop.Invocations.Count(call => call.Identifier.EndsWith("domWrapper.focus"))));
+            Assert.Equal(before + 1, GraphTestContext.Focused(context).Length));
     }
 
     [Fact]
@@ -635,8 +635,7 @@ public sealed class GraphExplorerHoldTests
         await Move(graph, WarehouseId, 900, 40);
         string? Target(string field) => ((Microsoft.AspNetCore.Components.ElementReference)typeof(GraphExplorer)
             .GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(graph.Instance)!).Id;
-        string? Focused() => context.JSInterop.Invocations.Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
-            .Select(call => call.Arguments[0]).LastOrDefault() is Microsoft.AspNetCore.Components.ElementReference element ? element.Id : null;
+        string? Focused() => GraphTestContext.LastFocused(context);
 
         ResetDiscarding(graph);
         Button(graph, "Undo reset");

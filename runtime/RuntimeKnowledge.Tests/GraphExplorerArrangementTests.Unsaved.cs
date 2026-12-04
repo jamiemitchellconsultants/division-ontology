@@ -63,7 +63,7 @@ public sealed partial class GraphExplorerArrangementTests
 
     // How many times the element was given focus through ElementReference.FocusAsync.
     private static int Focuses(BunitContext context, Microsoft.AspNetCore.Components.ElementReference element) =>
-        context.JSInterop.Invocations.ToArray().Count(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal) &&
+        GraphTestContext.Invocations(context).Count(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal) &&
             call.Arguments[0] is Microsoft.AspNetCore.Components.ElementReference focused && focused.Id == element.Id);
 
     private static Microsoft.AspNetCore.Components.ElementReference Field<T>(object instance, string name) =>
@@ -71,7 +71,7 @@ public sealed partial class GraphExplorerArrangementTests
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(instance)!;
 
     private static bool[] UnloadGuards(BunitContext context) =>
-        context.JSInterop.Invocations.ToArray().Where(call => call.Identifier == "graphExplorer.guardUnload")
+        GraphTestContext.Invocations(context).Where(call => call.Identifier == "graphExplorer.guardUnload")
             .Select(call => (bool)call.Arguments[0]!).ToArray();
 
     // P1 is open by its link and moved by 5 units; S1 is another view of the same focus.
@@ -144,7 +144,7 @@ public sealed partial class GraphExplorerArrangementTests
         PickS1(graph);
 
         graph.WaitForAssertion(() => Assert.Equal(["Save", "Save as", "Discard", "Cancel"], LeaveChoices(graph)));
-        Assert.Contains(context.JSInterop.Invocations.ToArray(), call => call.Identifier == "graphExplorer.showDialog");
+        Assert.Contains(GraphTestContext.Invocations(context), call => call.Identifier == "graphExplorer.showDialog");
         Assert.Contains("“Ordering view” has unsaved changes.", graph.Find(UnsavedDialog).TextContent);
         var summary = Field<ViewPicker>(graph.FindComponent<ViewPicker>().Instance, "summary");
         var focused = Focuses(context, summary);

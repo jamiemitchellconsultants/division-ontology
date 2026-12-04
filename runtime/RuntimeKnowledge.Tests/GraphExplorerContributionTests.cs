@@ -175,7 +175,7 @@ public sealed class GraphExplorerContributionTests
             Assert.Single(api.Traversals);
             Assert.Empty(graph.FindAll("[data-graph-save-status]"));
             Assert.Contains("Keep my draft text.", Assert.IsType<string>(
-                context.JSInterop.Invocations["sessionStorage.setItem"].Single().Arguments[1]));
+                GraphTestContext.Invocations(context, "sessionStorage.setItem").Single().Arguments[1]));
         });
         if (status != HttpStatusCode.Conflict) return;
         Assert.True(graph.Find("button[type=submit]").HasAttribute("disabled"));
@@ -207,7 +207,7 @@ public sealed class GraphExplorerContributionTests
         Assert.Equal(new Uri(new Uri(navigation.BaseUri), expected).AbsoluteUri, returnUrl);
         Assert.DoesNotContain("Retain this", returnUrl);
 
-        var draft = Assert.IsType<string>(context.JSInterop.Invocations["sessionStorage.setItem"].Last().Arguments[1]);
+        var draft = Assert.IsType<string>(GraphTestContext.Invocations(context, "sessionStorage.setItem").Last().Arguments[1]);
         var reauthenticated = new WriteHandler { HideEdgeAfterWrite = true, EdgeOffFirstPage = true };
         using var resumedContext = GraphTestContext.Create(reauthenticated);
         resumedContext.JSInterop.Setup<string?>("sessionStorage.getItem", _ => true).SetResult(draft);
@@ -227,7 +227,7 @@ public sealed class GraphExplorerContributionTests
         unavailable.WaitForAssertion(() => Assert.Contains("Your tab draft is still available", unavailable.Markup));
         Assert.Empty(unavailable.FindAll("form"));
         Assert.Empty(missing.Writes);
-        Assert.DoesNotContain(missingContext.JSInterop.Invocations, item => item.Identifier == "sessionStorage.setItem");
+        Assert.DoesNotContain(GraphTestContext.Invocations(missingContext), item => item.Identifier == "sessionStorage.setItem");
     }
 
     private static void Open(IRenderedComponent<GraphExplorer> graph, string action)
