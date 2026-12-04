@@ -31,7 +31,9 @@ public partial class GraphExplorer
     private PublishedKey? ViewFocus => frame?.Focus ?? arrangements.UnavailableFocus;
 
     // The open arrangement's exploration whose later pages have not all merged: a stale page or a failed one cut it short.
-    private bool ArrangementUnfinished => frame is not null && frame.View.Generation == arrangementGeneration && !arrangementPaged;
+    // Once it is deleted nothing is open, so there is nothing left to finish opening (#353).
+    private bool ArrangementUnfinished => frame is not null && frame.View.Generation == arrangementGeneration && !arrangementPaged &&
+        arrangements.Open is not null;
 
     // B8, B9: a save records the current frame's focus and direction, the centred view and every drawn entity where it
     // is now: the renderer's position, or the reader's held one, which wins.

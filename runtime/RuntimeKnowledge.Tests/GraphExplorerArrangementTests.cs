@@ -851,6 +851,33 @@ public sealed partial class GraphExplorerArrangementTests
     }
 
     [Fact]
+    public void AFailedDirectionChangeOnAnUnfinishedArrangementOffersReloadToFinishOpeningIt()   // B9, #353
+    {
+        var failures = 0;
+        var api = new ArrangementHandler(_ => Json(PageOne()),
+            _ => Interlocked.Increment(ref failures) == 1 ? Problem(HttpStatusCode.ServiceUnavailable, "unavailable") : Json(PageTwo()),
+            (request, token) => request.Direction == "incoming"
+                ? Task.FromResult(Problem(HttpStatusCode.ServiceUnavailable, "unavailable"))
+                : Traverse(request, token));
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), (Hub, 1, 1), (A, 2, 2));
+        var graph = RenderArrangement(context);
+        AssertSaveWithheld(graph, "Retry to finish opening the arrangement before saving.");
+
+        graph.Find("select[aria-label=Direction]").Change("incoming");
+
+        // The Retry on offer now retries the direction change, so the status names Reload, which is offered with it.
+        graph.WaitForAssertion(() => Assert.Contains("Return to current view", Offered(graph)));
+        AssertSaveWithheld(graph, "Reload to finish opening the arrangement before saving.");
+        Button(graph, "Return to current view").Click();
+        AssertSaveWithheld(graph, "Reload to finish opening the arrangement before saving.");
+
+        Button(graph, "Reload").Click();
+        WaitUntilOpened(graph);
+        AssertSaveOffered(graph);
+    }
+
+    [Fact]
     public async Task BackAfterALaterPageFailsKeepsRetrySoTheArrangementCanStillFinishOpening()  // B9
     {
         var lastPage = new ManualResetEventSlim();

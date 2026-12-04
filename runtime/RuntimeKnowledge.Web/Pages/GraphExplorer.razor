@@ -706,7 +706,9 @@ else
         {
             error = problem;
             failed = read;
-            if (read.Picked && openedRequest != id) KeepUnfinishedArrangement();
+            // #353: a failed pick, or another read that stopped the open arrangement's later pages (a direction change, say),
+            // offers to retry itself, not the arrangement, so the arrangement is kept for Reload to finish opening it.
+            if (read.Picked && openedRequest != id || !OpensArrangement(read)) KeepUnfinishedArrangement();
             else if (read.Kind == ReadKind.Arrangement && problem.Status == System.Net.HttpStatusCode.NotFound)
             {
                 // The arrangement's link names one that is gone, so nothing of it stays on screen (B12), and there is no
