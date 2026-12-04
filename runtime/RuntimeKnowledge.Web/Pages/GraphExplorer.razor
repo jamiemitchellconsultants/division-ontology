@@ -65,12 +65,12 @@ else
         var viewsShown = arrangements.ViewsFocus == viewFocus;
         <ViewPicker @ref="viewPicker" Views="arrangements.Views" Focus="viewFocus" Loading="@(!viewsShown)" More="@(viewsShown && arrangements.MoreViews)"
             Unknown="@(viewsShown && arrangements.ViewsUnknown)" OpenId="arrangements.Open?.Id" OpenName="@arrangements.Open?.Name"
-            OnChoose="ChooseView" OnAutomatic="StartAutomatic" OnRetry="ListViewsAgain" />
+            OnChoose="ChooseView" OnAutomatic="StartAutomatic" CanAutomatic="@(frame is not null)" OnRetry="ListViewsAgain" />
         @* B9: an arrangement whose paging was cut short or went stale is not all drawn, so saving it now would drop the
            entities it has not merged yet. Save waits until Reload or Retry has finished opening it. *@
         <ArrangementControls Open="arrangements.Open" CanManage="@(session?.CanManage == true)" CanSave="diagramAvailable"
             Loading="@(pending is not null || ArrangementUnfinished)" Capture="CaptureArrangement" Entry="routeEntry" Label="Name"
-            OnSaved="ArrangementSaved" OnChanged="ArrangementChanged" OnDeleted="ArrangementDeleted" />
+            OnSaved="ArrangementSaved" OnChanged="ArrangementChanged" OnDeleted="ArrangementDeleted" OnFocusElsewhere="FocusPicker" />
         @if (pending is null && ArrangementUnfinished)
         {
             <p role="status" data-arrangement-unfinished>@(frame.View.OutOfDate ? "Reload" : "Retry") to finish opening the arrangement before saving.</p>
@@ -83,8 +83,11 @@ else
     @if (arrangements.UnavailableFocus is not null)
     {
         @* B24: the arrangement opened, but its focus is gone, so no graph is drawn. Its controls stay, so whoever may
-           change it can delete it, and search is offered as after an error. *@
-        <p role="alert" data-graph-focus-unavailable>This arrangement's focus is no longer available.</p>
+           change it can delete it, and search is offered as after an error. Once it is deleted, only search stays. *@
+        @if (arrangements.Open is not null)
+        {
+            <p role="alert" data-graph-focus-unavailable>This arrangement's focus is no longer available.</p>
+        }
         <a href="./">Back to search</a>
     }
 
@@ -339,6 +342,11 @@ else
             pageMaximised = maximised;
             frameCallbacks ??= DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("graphExplorer.setMaximised", maximised, frameCallbacks);
+        }
+        if (focusPicker)
+        {
+            focusPicker = false;
+            await FocusPicker();
         }
         if (!afterRestore) return;
         afterRestore = false;

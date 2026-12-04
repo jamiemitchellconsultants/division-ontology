@@ -2423,6 +2423,107 @@ public sealed class GraphExplorerArrangementTests
         Assert.Empty(canvas.Invocations["render"]);
     }
 
+    // The picker's summary was the last element given focus.
+    private static void AssertPickerSummaryFocused(BunitContext context, IRenderedComponent<GraphExplorer> graph)
+    {
+        var picker = graph.FindComponent<ViewPicker>().Instance;
+        var expected = ((Microsoft.AspNetCore.Components.ElementReference)typeof(ViewPicker)
+            .GetField("summary", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(picker)!).Id;
+        Assert.False(string.IsNullOrEmpty(expected));
+        string? Focused() => context.JSInterop.Invocations.Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
+            .Select(call => call.Arguments[0]).LastOrDefault() is Microsoft.AspNetCore.Components.ElementReference element ? element.Id : null;
+        SpinWait.SpinUntil(() => Focused() == expected, TimeSpan.FromSeconds(5));
+        Assert.Equal(expected, Focused());
+    }
+
+    [Fact]
+    public void DeletingAnArrangementWhoseFocusIsGoneKeepsFocusOnThePickerAndTheAddressLoadable() // B24, Q5
+    {
+        var api = new ArrangementHandler(_ => Json(FocusUnavailablePage()), _ => throw new InvalidOperationException("No later page"))
+            { List = ListOf(Summary(Record)) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal(FocusGone, graph.Find("[data-graph-focus-unavailable]").TextContent.Trim()));
+
+        Button(graph, "Delete").Click();
+        graph.WaitForElement("button[data-arrangement-confirm-delete]").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("Deleted “Ordering view”.", ArrangementStatus(graph)));
+        // Q5: with no Save as to take it, focus goes to the picker rather than the page body.
+        AssertPickerSummaryFocused(context, graph);
+        // The alert described the arrangement, which is gone; search is still offered.
+        Assert.Empty(graph.FindAll("[data-graph-focus-unavailable]"));
+        Assert.NotNull(graph.Find("a[href='./']"));
+        // The address is left as it was rather than naming a graph that cannot load.
+        Assert.Empty(Navigation(context).History);
+    }
+
+    [Fact]
+    public void WithoutAGraphThePickerOffersNoAutomaticPlacement()                               // B24
+    {
+        var api = new ArrangementHandler(_ => Json(FocusUnavailablePage()), _ => throw new InvalidOperationException("No later page"))
+            { List = ListOf(Summary(Record)) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal("Ordering view · 1 view", graph.Find("details[data-view-picker] > summary").TextContent.Trim()));
+
+        graph.Find("details[data-view-picker] > summary").Click();
+
+        graph.WaitForElement("details[data-view-picker][open]");
+        Assert.DoesNotContain("Automatic placement", graph.FindAll("details[data-view-picker] ul[role=list] button").Select(button => button.TextContent.Trim()));
+        Assert.Empty(api.Requests);
+    }
+
+    [Fact]
+    public void APickedViewWhoseFocusIsGoneMovesFocusToThePickerAndHoldsItsOwnPositions()       // B24, Q5
+    {
+        var other = Record with { Id = SavedId, Name = "Other view", Positions = [new(Hub, 5, 5), new(B, 7, 7)] };
+        var opened = 0;
+        var api = new ArrangementHandler(
+            _ => Json(Interlocked.Increment(ref opened) == 1 ? PageOne(null) : FocusUnavailablePage(other)),
+            _ => throw new InvalidOperationException("No later page"), Traverse) { List = ListOf(Summary(Record), Summary(other)) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal("Ordering view · 2 views", graph.Find("details[data-view-picker] > summary").TextContent.Trim()));
+        graph.Find("details[data-view-picker] > summary").Click();
+
+        PickerEntry(graph, "Other view").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(FocusGone, graph.Find("[data-graph-focus-unavailable]").TextContent.Trim()));
+        Assert.Equal(SavedId, OpenRecord(graph)?.Id);
+        AssertPickerSummaryFocused(context, graph);
+        // As any open does, the held positions are the open arrangement's own (B14).
+        var memory = (LayoutMemory)typeof(GraphExplorer).GetField("memory",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(graph.Instance)!;
+        Assert.Equal(new Dictionary<PublishedKey, HeldPoint> { [Hub] = new(5, 5), [B] = new(7, 7) }, memory.Held.ToDictionary());
+    }
+
+    [Fact]
+    public void ReloadingWhileMaximisedIntoAGoneFocusLeavesTheFrameWithoutSayingTheGraphWasRestored() // B24, Q5
+    {
+        var opened = 0;
+        var api = new ArrangementHandler(
+            _ => Json(Interlocked.Increment(ref opened) == 1 ? PageOne(null) : FocusUnavailablePage()),
+            _ => throw new InvalidOperationException("No later page"), StaleAtTheHub) { List = ListOf(Summary(Record)) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal("These graph results have changed.", Status(graph)));
+        Button(graph, "Maximise").Click();
+        graph.WaitForAssertion(() => Assert.Equal("true", graph.Find(".graph-explorer").GetAttribute("data-graph-maximised")));
+
+        Button(graph, "Reload").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(FocusGone, graph.Find("[data-graph-focus-unavailable]").TextContent.Trim()));
+        graph.WaitForAssertion(() => Assert.Equal("false", graph.Find(".graph-explorer").GetAttribute("data-graph-maximised")));
+        Assert.Equal("", graph.Find("[data-graph-frame-status]").TextContent.Trim());
+        // The Reload button that had focus has gone, so focus moves to the picker rather than the page body.
+        AssertPickerSummaryFocused(context, graph);
+    }
+
     [Fact]
     public void AnArrangementWhoseFocusIsGoneOnlyOffersDeleteToWhoeverMayChangeIt()            // B24
     {

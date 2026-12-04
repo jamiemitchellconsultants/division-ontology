@@ -124,6 +124,9 @@
     /// <summary>The open arrangement changed without a save: a new name, or whether it is the default.</summary>
     [Parameter] public EventCallback<ArrangementRecord> OnChanged { get; set; }
     [Parameter] public EventCallback OnDeleted { get; set; }
+    /// <summary>Puts focus somewhere else on the page when the button that opened a dialog has gone and there is no Save as
+    /// to take it, because no graph is drawn (B24, Q5).</summary>
+    [Parameter] public EventCallback OnFocusElsewhere { get; set; }
     /// <summary>The explorer's route entry. A result that arrives after it changed, or after the controls have gone, only
     /// says what happened: it does not open, rename or close anything, nor change the address.</summary>
     [Parameter] public long Entry { get; set; }
@@ -186,11 +189,13 @@
             if (clash) await Focus(pickAnotherButton);
         }
         // Q5: once a dialog has closed and its request has finished, focus goes back to the button that opened it, or to
-        // Save as when that button has gone (after a delete), never to the page body.
+        // Save as when that button has gone (after a delete), or, without a graph to save, wherever the explorer says;
+        // never to the page body.
         if (restoreFocus && !busy && prompt == Prompt.None)
         {
             restoreFocus = false;
             if (FocusTarget() is { } target) await Focus(target);
+            else await OnFocusElsewhere.InvokeAsync();
         }
     }
 

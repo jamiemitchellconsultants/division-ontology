@@ -30,9 +30,12 @@
                         </button>
                     </li>
                 }
-                <li>
-                    <button type="button" aria-current="@(OpenId is null ? "true" : null)" @onclick="ChooseAutomatic">Automatic placement</button>
-                </li>
+                @if (CanAutomatic)
+                {
+                    <li>
+                        <button type="button" aria-current="@(OpenId is null ? "true" : null)" @onclick="ChooseAutomatic">Automatic placement</button>
+                    </li>
+                }
             </ul>
             @if (More)
             {
@@ -58,6 +61,9 @@
     [Parameter] public Guid? OpenId { get; set; }
     [Parameter] public string? OpenName { get; set; }
     [Parameter] public EventCallback<Guid> OnChoose { get; set; }
+    /// <summary>Whether a graph of the focus can be drawn by automatic placement. Without a drawn graph, an arrangement
+    /// whose focus is no longer available is open (B24), so the picker offers its views but not automatic placement.</summary>
+    [Parameter] public bool CanAutomatic { get; set; } = true;
     [Parameter] public EventCallback OnAutomatic { get; set; }
     /// <summary>Lists the views again, when the picker opens while they are unknown (R48).</summary>
     [Parameter] public EventCallback OnRetry { get; set; }
@@ -99,7 +105,7 @@
     private Task ChooseAutomatic()
     {
         Close();
-        return OpenId is null ? Task.CompletedTask : OnAutomatic.InvokeAsync();
+        return OpenId is null || !CanAutomatic ? Task.CompletedTask : OnAutomatic.InvokeAsync();
     }
 
     private void Close()
@@ -120,6 +126,13 @@
         if (!open) return;
         Close();
         StateHasChanged();
+    }
+
+    /// <summary>Puts focus on the picker's summary, for the explorer when the control that had focus has gone (Q5).</summary>
+    public async Task FocusSummaryAsync()
+    {
+        try { await summary.FocusAsync(); }
+        catch (Exception problem) when (problem is Microsoft.JSInterop.JSException or InvalidOperationException) { }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

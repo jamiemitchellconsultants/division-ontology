@@ -28,7 +28,6 @@ public partial class GraphExplorer
 
     // The focus whose views the picker offers and whose graph the address names: the frame's, or an unavailable focus's.
     private PublishedKey? ViewFocus => frame?.Focus ?? arrangements.UnavailableFocus?.Focus;
-    private string? ViewDirection => frame?.View.Direction ?? arrangements.UnavailableFocus?.Direction;
 
     // The open arrangement's exploration whose later pages have not all merged: a stale page or a failed one cut it short.
     private bool ArrangementUnfinished => frame is not null && frame.View.Generation == arrangementGeneration && !arrangementPaged;
@@ -83,12 +82,18 @@ public partial class GraphExplorer
     }
 
     // Names the graph on screen, at its focus and direction, in the address in place of an arrangement that is gone.
+    // Without a graph on screen (B24) the address stays as it was: the unavailable focus's graph would not load.
     private void ReplaceWithGraphAddress()
     {
-        if (ViewFocus is not { } focus || ViewDirection is not { } direction || !WorkspaceLinks.CanGraph(focus)) return;
-        ReplaceAddress((WorkspaceLinks.Encode(focus), null, direction, null, null),
-            $"{WorkspaceLinks.Graph(focus)}?direction={direction}");
+        if (frame is not { } current || !WorkspaceLinks.CanGraph(current.Focus)) return;
+        var direction = current.View.Direction;
+        ReplaceAddress((WorkspaceLinks.Encode(current.Focus), null, direction, null, null),
+            $"{WorkspaceLinks.Graph(current.Focus)}?direction={direction}");
     }
+
+    // Q5: where focus goes when the control that had it has gone and nothing else on the page takes it.
+    private bool focusPicker;
+    private Task FocusPicker() => viewPicker?.FocusSummaryAsync() ?? Task.CompletedTask;
 
     // Puts the view on screen in the address without opening it again: the route entry is the new address already. Until
     // the address changes again, any parameters the page is given describe that address, even when they arrive in parts
@@ -168,7 +173,7 @@ public partial class GraphExplorer
         if (id != requestId) return;
         if (page.FocusUnavailable)
         {
-            ShowUnavailableFocus(page, picked);
+            ShowUnavailableFocus(page, keepHeld, picked);
             openedRequest = id;
             if (picked) ReplaceAddress(("", arrangementId, null, null, null), $"graph/arrangement/{arrangementId:D}");
             return;
@@ -204,11 +209,15 @@ public partial class GraphExplorer
     // B24: the arrangement's focus is no longer available, so page one has nothing to draw. The arrangement is open, so
     // its controls offer what needs no graph (Delete, for whoever may change it), and the picker lists the views of its
     // focus. Whatever graph was on screen goes, with its explorer history, as when a link names an arrangement that is gone
-    // (B12). Held positions stay as they were: nothing of this arrangement was drawn.
-    private void ShowUnavailableFocus(ArrangementOpenPage page, bool picked)
+    // (B12). The held positions become the record's, as any open makes them, so the open arrangement and the held
+    // positions agree; a restart of the same version keeps the reader's moves (R16).
+    private void ShowUnavailableFocus(ArrangementOpenPage page, bool keepHeld, bool picked)
     {
         var record = page.Arrangement ?? throw new WorkspaceApiException(System.Net.HttpStatusCode.BadGateway,
             detail: "The arrangement's first page did not describe the arrangement.");
+        HoldSavedPositions(record, keepHeld);
+        // Q5: the graph and the toolbar control that had focus (Reload, say) go, so focus moves to the picker.
+        focusPicker = frame is not null;
         arrangements.Opened(record);
         arrangementNotice = null;
         arrangements.ForgetChanges();
@@ -218,21 +227,28 @@ public partial class GraphExplorer
         moveStatus = null;
         diagramAvailable = false;
         diagramFailed = false;
-        if (maximised) Restore();
+        // Nothing is drawn, so the frame closes without saying a graph was restored.
+        maximised = false;
+        frameStatus = null;
         arrangements.FocusUnavailable(record.Focus, WorkspaceLinks.IsGraphDirection(record.Direction) ? record.Direction : "both");
         if (picked) ListViewsAgain();
         else ListViews(record.Focus);
+    }
+
+    // Opening replaces any held positions (B14). A restart (keepHeld) of the same saved version this route entry already
+    // opened keeps what the reader has moved since, because those positions started as this record's (R16).
+    private void HoldSavedPositions(ArrangementRecord record, bool keepHeld)
+    {
+        var restart = keepHeld && arrangements.Open is { } open && open.Id == record.Id && open.Version == record.Version;
+        if (!restart)
+            memory.Replace(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
     }
 
     private GraphExploration ApplyArrangement(ArrangementOpenPage page, bool keepHeld, bool entry, bool picked = false)
     {
         var record = page.Arrangement ?? throw new WorkspaceApiException(System.Net.HttpStatusCode.BadGateway,
             detail: "The arrangement's first page did not describe the arrangement.");
-        // Opening replaces any held positions (B14). A restart (keepHeld) of the same saved version this route entry
-        // already opened keeps what the reader has moved since, because those positions started as this record's (R16).
-        var restart = keepHeld && arrangements.Open is { } open && open.Id == record.Id && open.Version == record.Version;
-        if (!restart)
-            memory.Replace(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
+        HoldSavedPositions(record, keepHeld);
         arrangements.Opened(record);
         arrangementNotice = null;
         arrangements.ForgetChanges();

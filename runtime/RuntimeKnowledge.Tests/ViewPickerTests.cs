@@ -76,6 +76,26 @@ public sealed class ViewPickerTests
             button.TextContent.Trim() == name);
 
     [Fact]
+    public void WithoutAGraphThePickerOffersNoAutomaticPlacement()                               // B24
+    {
+        using var context = PickerContext();
+        var calls = new Calls();
+        var picker = context.Render<ViewPicker>(args => args
+            .Add(p => p.Views, new[] { P1 })
+            .Add(p => p.Focus, Hub)
+            .Add(p => p.OpenId, P1.Id)
+            .Add(p => p.OpenName, P1.Name)
+            .Add(p => p.CanAutomatic, false)
+            .Add(p => p.OnAutomatic, () => calls.Automatic++));
+
+        OpenPicker(picker);
+
+        Assert.Equal(new[] { "P1" }, picker.FindAll("ul[role=list] > li > button").Select(button =>
+            button.QuerySelector("[data-view-name]")?.TextContent ?? button.TextContent.Trim()));
+        Assert.Equal(0, calls.Automatic);
+    }
+
+    [Fact]
     public void ThePickerNamesTheOpenViewAndListsTheFocussViewsInOrderThenAutomaticPlacement()
     {
         using var context = PickerContext();

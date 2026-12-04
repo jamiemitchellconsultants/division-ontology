@@ -72,13 +72,14 @@ public partial class GraphExplorer
     // best view again.
     private Task StartAutomatic()
     {
-        if (disposed || ViewFocus is not { } focus || ViewDirection is not { } direction) return Task.CompletedTask;
+        // Without a graph (B24) the picker offers no automatic placement: the focus is not available to draw.
+        if (disposed || frame is not { } current) return Task.CompletedTask;
         NewViewEntry();
         arrangements.Closed();
         arrangements.ForgetChanges();
         memory.Replace([]);
         ReplaceWithGraphAddress();
-        return Read(new(new GraphQuery(focus, direction), ReadKind.First));
+        return Read(new(new GraphQuery(current.Focus, current.View.Direction), ReadKind.First));
     }
 
     // Leaving one view for another moves the route entry on, which drops a views list still running for the focus. That
