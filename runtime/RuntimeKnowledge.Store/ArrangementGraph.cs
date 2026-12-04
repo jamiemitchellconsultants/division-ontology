@@ -112,8 +112,8 @@ internal static class ArrangementGraph
     /// Lowercase hex SHA-256 over the sorted, <c>\n</c>-joined identities of every relationship a held key has in
     /// the direction: <c>p:&lt;edge storage key&gt;</c> for the active snapshot's relationships, and
     /// <c>r:&lt;guid D&gt;</c> for runtime relationships whose endpoints are both available, as traversal decides by
-    /// default. Identities are compared ordinally and counted once. The held keys are read set by set, a bounded
-    /// chunk per graph query, and the runtime relationships and their endpoints in one batch each.
+    /// default. Identities are compared ordinally and counted once. The relationships of every held key are read in
+    /// one query (R55), and the runtime relationships and their endpoints in one batch each.
     /// </summary>
     public static async Task<string> FingerprintAsync(NpgsqlTransaction tx, ProjectionState state,
         IReadOnlyCollection<PublishedKey> keys, string direction, CancellationToken token)
@@ -121,11 +121,11 @@ internal static class ArrangementGraph
         var snapshot = state.RequireSnapshot();
         var identities = new HashSet<string>(StringComparer.Ordinal);
         var runtimeKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var chunk in keys.Select(key => key.StorageKey).Distinct(StringComparer.Ordinal).Chunk(FingerprintChunk))
+        var held = keys.Select(key => key.StorageKey).Distinct(StringComparer.Ordinal).ToArray();
+        foreach (var (scope, edgeKey) in await AgeGraph.EdgeKeysAtAsync(tx, state.GraphName, held, snapshot, direction, token))
         {
-            foreach (var edgeKey in await AgeGraph.EdgeKeysAtAsync(tx, state.GraphName, chunk, snapshot, direction, token))
-                identities.Add("p:" + edgeKey);
-            runtimeKeys.UnionWith(await AgeGraph.EdgeKeysAtAsync(tx, state.GraphName, chunk, "runtime", direction, token));
+            if (scope == "runtime") runtimeKeys.Add(edgeKey);
+            else identities.Add("p:" + edgeKey);
         }
 
         var runtimes = await RuntimeRelationshipsAsync(tx, state, runtimeKeys.Select(Guid.Parse).Distinct().ToArray(), token);
@@ -141,9 +141,6 @@ internal static class ArrangementGraph
         bool Available(PublishedKey key) =>
             resolved.TryGetValue(key.StorageKey, out var entity) && entity.Provenance.SnapshotId == snapshot;
     }
-
-    // The keys of the held entities per fingerprint graph query: AGE checks list membership row by row, so the list is bounded.
-    private const int FingerprintChunk = AgeGraph.MaxAmongKeys;
 
     // Every runtime relationship an AGE edge names, in one read. An edge without an active runtime relationship is a broken
     // projection, as it was when each edge was read on its own.

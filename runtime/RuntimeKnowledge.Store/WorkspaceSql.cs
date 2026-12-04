@@ -130,31 +130,43 @@ internal static class AgeGraph
     public const int MaxAmongKeys = ArrangementGraph.PageSize;
 
     /// <summary>
-    /// The keys of every relationship of one scope that one of <paramref name="atKeys"/> has in the direction, as
-    /// <see cref="NeighborsAsync"/> finds them key by key: <c>outgoing</c> leaves the key, <c>incoming</c> reaches it and
-    /// <c>both</c> does either. Each edge key is returned once, in no particular order. At most <see cref="MaxAmongKeys"/> keys at a time.
+    /// The scope and key of every relationship of <paramref name="snapshotScope"/> or runtime that one of <paramref name="atKeys"/> has
+    /// in the direction, as <see cref="NeighborsAsync"/> finds them key by key: <c>outgoing</c> leaves the key,
+    /// <c>incoming</c> reaches it and <c>both</c> does either. Each relationship is returned once, in no particular order.
     /// </summary>
-    public static async Task<IReadOnlyList<string>> EdgeKeysAtAsync(NpgsqlTransaction tx, string graph,
-        IReadOnlyCollection<string> atKeys, string scope, string direction, CancellationToken token)
+    /// <remarks>R55: this reads the graph's label tables in plain SQL rather than through Cypher, so that every key is
+    /// matched in one hash or merge join. Cypher checked <c>a.key IN $at</c> against each vertex in turn, which grows with
+    /// the key count, and planned the undirected pattern as a nested loop over every vertex pair and edge, which ran past
+    /// the command timeout at a few hundred keys. Every vertex is an <c>Entity</c> and every edge a <c>Relationship</c>,
+    /// and an AGE edge's endpoints always exist, so this matches what <c>(a:Entity)-[r:Relationship]-(b:Entity)</c>
+    /// matches.</remarks>
+    public static async Task<IReadOnlyList<(string Scope, string EdgeKey)>> EdgeKeysAtAsync(NpgsqlTransaction tx,
+        string graph, IReadOnlyCollection<string> atKeys, string snapshotScope, string direction, CancellationToken token)
     {
-        if (atKeys.Count > MaxAmongKeys) throw new ArgumentOutOfRangeException(nameof(atKeys));
-        if (atKeys.Count == 0) return [];
-        var pattern = direction switch
+        var at = direction switch
         {
-            "outgoing" => "(a:Entity)-[r:Relationship]->(b:Entity)",
-            "incoming" => "(a:Entity)<-[r:Relationship]-(b:Entity)",
-            "both" => "(a:Entity)-[r:Relationship]-(b:Entity)",
+            "outgoing" => "r.start_id IN (SELECT id FROM held)",
+            "incoming" => "r.end_id IN (SELECT id FROM held)",
+            "both" => "(r.start_id IN (SELECT id FROM held) OR r.end_id IN (SELECT id FROM held))",
             _ => throw new ArgumentOutOfRangeException(nameof(direction))
         };
-        await using var command = await PrepareAsync(tx, graph, $"""
-            MATCH {pattern}
-            WHERE a.key IN $at AND r.scope = $scope
-            RETURN DISTINCT r.key
-            """, "edge_key ag_catalog.agtype", "edge_key::text", new { at = atKeys.ToArray(), scope }, token);
+        if (atKeys.Count == 0) return [];
+        RequireGraph(graph);
+        await using var command = new NpgsqlCommand($"""
+            WITH held AS MATERIALIZED (
+                SELECT v.id FROM "{graph}"."Entity" v
+                  JOIN unnest($1::text[]) AS k(key) ON v.properties::text::jsonb ->> 'key' = k.key),
+            edges AS (
+                SELECT r.start_id, r.end_id, r.properties::text::jsonb AS p FROM "{graph}"."Relationship" r)
+            SELECT DISTINCT p ->> 'scope', p ->> 'key' FROM edges r
+             WHERE p ->> 'scope' IN ($2, 'runtime') AND {at}
+            """, tx.Connection!, tx);
+        command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = atKeys.ToArray() });
+        command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = snapshotScope });
         await using var rows = await command.ExecuteReaderAsync(token);
-        var result = new List<string>();
+        var result = new List<(string, string)>();
         while (await rows.ReadAsync(token))
-            result.Add(rows.GetString(0));
+            result.Add((rows.GetString(0), rows.GetString(1)));
         return result;
     }
 
@@ -204,13 +216,19 @@ internal static class AgeGraph
         await command.ExecuteNonQueryAsync(token);
     }
 
-    private static async Task<NpgsqlCommand> PrepareAsync(NpgsqlTransaction tx, string graph, string cypher,
-        string columns, string select, object args, CancellationToken token)
+    // The graph name is spliced into SQL, so it must be one of the workspace's own: workspace_g and lowercase hex.
+    private static void RequireGraph(string graph)
     {
         const string prefix = "workspace_g";
         if (!graph.StartsWith(prefix, StringComparison.Ordinal) || graph.Length is < 12 or > 43 ||
             !graph[prefix.Length..].All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f'))
             throw new InvalidOperationException("Invalid internal workspace graph name.");
+    }
+
+    private static async Task<NpgsqlCommand> PrepareAsync(NpgsqlTransaction tx, string graph, string cypher,
+        string columns, string select, object args, CancellationToken token)
+    {
+        RequireGraph(graph);
         var command = new NpgsqlCommand($"""
             SELECT {select} FROM ag_catalog.cypher('{graph}', $cypher$ {cypher} $cypher$, $1)
                 AS result ({columns})

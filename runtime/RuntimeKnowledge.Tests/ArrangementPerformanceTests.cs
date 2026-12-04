@@ -164,11 +164,14 @@ public sealed class ArrangementPerformanceTests(ITestOutputHelper output)
             $"The only page's median {openMedian:F1} ms is {ratio:F2} times the one-hop traversal median {traverseMedian:F1} ms, over 1.10");
     }
 
-    // A parked note: how long the fingerprint takes at the 5000 held-entity cap, on the "wide" fixture (6041 entities, a
-    // hub with 40 mids of 150 leaves each). Reported only; there is no target. It uses outgoing: with both, one 200-key
-    // chunk of the save's fingerprint query ran past the database command timeout here (Task 21 report).
-    [Fact]
-    public async Task Reports_the_fingerprint_and_the_last_page_at_the_5000_entity_cap()
+    // R55: at the 5000 held-entity cap, on the "wide" fixture (6041 entities, a hub with 40 mids of 150 leaves each), a
+    // save and the last open page, each of which computes the relationship fingerprint, take no more than 10 s in every
+    // direction. Before R55, one 200-key chunk of the undirected fingerprint query ran past the 30 s command timeout.
+    [Theory]
+    [InlineData("both")]
+    [InlineData("outgoing")]
+    [InlineData("incoming")]
+    public async Task A_save_and_the_last_page_at_the_5000_entity_cap_take_no_more_than_10_seconds(string direction)
     {
         await using var scenario = await Scenario.OpenAsync();
         await scenario.ActivateTraversalAsync("wide");
@@ -188,7 +191,7 @@ public sealed class ArrangementPerformanceTests(ITestOutputHelper output)
         {
             watch.Restart();
             var saved = await store.CreateAsync(scenario.Actor, false, new ArrangementDraft($"Cap {n}", "personal",
-                scenario.Hub, "outgoing", new ArrangementViewport(0, 0, 1), positions), None);
+                scenario.Hub, direction, new ArrangementViewport(0, 0, 1), positions), None);
             watch.Stop();
             if (n == 0) { id = saved.Id; continue; }                                       // warm-up
             createMs.Add(watch.Elapsed.TotalMilliseconds);
@@ -213,7 +216,7 @@ public sealed class ArrangementPerformanceTests(ITestOutputHelper output)
         output.WriteLine(JsonSerializer.Serialize(new
         {
             environment = "local",
-            fixture = "wide (hub, 40 mids of 150 leaves), 5000 held, direction outgoing",
+            fixture = $"wide (hub, 40 mids of 150 leaves), 5000 held, direction {direction}",
             samples = Samples,
             pages = cursors.Count,
             save = new
@@ -223,6 +226,9 @@ public sealed class ArrangementPerformanceTests(ITestOutputHelper output)
             },
             lastPage = new { medianMs = Median(lastPageMs), samplesMs = lastPageMs }
         }, WorkspaceJson.Options));
+
+        Assert.True(Median(createMs) <= 10_000, $"A save at the cap took a median {Median(createMs):F0} ms, over 10 s");
+        Assert.True(Median(lastPageMs) <= 10_000, $"The last page at the cap took a median {Median(lastPageMs):F0} ms, over 10 s");
     }
 
     private const int ArrangementPageSize = 200;
