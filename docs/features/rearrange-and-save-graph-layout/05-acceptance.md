@@ -122,4 +122,38 @@ Each walkthrough below is a numbered script with its expected results. Its execu
 
 ## Results
 
-To be recorded after the runs.
+### Local build — Mac mini Docker demo, 4 December 2026
+
+Claude ran every walkthrough through its executable check. The application was built from `14da461` (which contains #346), and the harness came from this branch. Playwright was 1.63.0 with its bundled headless Chromium, at display scale 1. The standard fixture snapshot was `b8bfec86e193c1cb79acef1331d20cd16e73d8084fc05611ab2036ee698bfa65`. The measurements ran on seed 17, `135dedd8b3d2a924d17aeeb2f502a6ef9ae006cb2a5420d1dab9ba6bc6b3a6b9`, after seeds 18 and 19 were also activated, so the store held five activated snapshots. Evidence is in `fixture305/evidence` in the session scratchpad.
+
+| Walkthrough | Behaviours | Walkthrough and executable result |
+| --- | --- | --- |
+| W1 [L1] | B1, B2, B5, B6 | Pass. Dragged 41, 27 graph units; held through Follow, Back, two direction changes and a saved note. A node dragged while expansion ran stayed put as the graph grew from 4 to 10 nodes. |
+| W2 [L3] | B3 | Pass. Shift-click pair and a two-node box moved together; a plain drag panned. |
+| W3 [L4] | B4 | Pass. Arrow and Shift+arrow moved 10 and 50 units; Move then click placed within 1 unit. |
+| W4 [L7] | B7 | Pass. |
+| W5 [L8] | B8–B12, B14, B28 | Pass. 8 positions recorded; list and link restored with 0 misses, centre shift 0.000, zoom change 0.000%. |
+| W6 [L13] | B13, B16, B18, B28, B29 | Pass. Default, own latest and automatic all opened as B13 orders them. Marking a personal arrangement was refused with 422. |
+| W7 [L15] | B15 | Pass. The page cancels `beforeunload`; headless Chromium closes without drawing its prompt. |
+| W8 [L16] | B16, B17, B19 | Pass. 8 refused requests with 403, signed-out 401. |
+| W9 [L20] | B20 | Pass. After **Open newer**, focus is on **Save**. |
+| W10 [L30] | B22, B23, B30 | Pass. Two off-screen nodes kept the **(new)** text in the diagram's data after **Dismiss marks**, clearing when brought into view ([#357](https://github.com/jamiemitchellconsultants/division-ontology/issues/357)). |
+| W11 [L24] | B24 | Pass. |
+| W12 [L25] | B25, B26, B27 | Pass on the standard fixture. Q8 below covers the large fixture. |
+
+The full run had 97 passes and one failure, E14 from #277. E14 compared the raw pan offset, which now moves because the details panel narrows the diagram. It now compares the centre point and zoom, which define the viewport (U32), and it passes with E19. The earlier explorer checks B1–B15 and E1–E19 all passed, and the cleanup removed 114 temporary records.
+
+| Quality | Check | Result |
+| --- | --- | --- |
+| Q1 | Executable, three runs | Pass. Arrangement median 660, 660 and 661 ms against automatic 633, 640 and 631 ms (ratios 1.042, 1.032, 1.049). Every saved entity drawn after a median 835–845 ms. Saving 389 and 377 positions took 55 and 49 ms with five snapshots. |
+| Q3 | Executable, three runs | **Fail, intermittent.** Runs 1 and 2 held every node through all seven steps. In run 3, a held node (`graph#n1`) that left the graph on a direction change came back away from its held position when the direction was restored, and stayed there. W1 and W12 passed. |
+| Q4 | Executable, three runs | Pass. Longest drag gap 29–30 ms against 200 ms. |
+| Q5 | Executable | Pass. Four axe scans with no WCAG 2.2 AA violations, keyboard routes, focus kept, polite live regions. The VoiceOver listening pass is not done yet. |
+| Q6 | Executable [L16, L8] | Pass. |
+| Q7 | Executable | Pass. Reopened unchanged at version 1 after restarting db, api and web. |
+| Q8 | Executable, three runs | **Fail, intermittent.** Run 1 passed every step. Run 2: after **Restore** at 1280 × 800, the graph point at the centre moved 53.7 px, half the drop in diagram size. Run 3: after resizing back to 1280 × 800 while maximised, it moved 459.7 px. Sizes always fitted within 1 px and 500 ms. Twenty Maximise and Restore cycles on the standard fixture kept the centre exactly. |
+| Q9 | Executable | Pass. 12 checks of 353–389 held entities, normal and maximised, centre shift 0.000 units; standard fixture by list, link and entity also 0.000. |
+
+### Deployed — home lab
+
+Pending: the home lab is being redeployed at `14da461`.

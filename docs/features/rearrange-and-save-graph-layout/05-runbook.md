@@ -43,15 +43,19 @@ Open `http://workspace.localhost:18877` and sign in as `workspace-reader` or `wo
 
 ### Home lab (ai-mcp-server, Administrator PowerShell)
 
-Deploy `main` at or after `458adee` with the existing acceptance script. It installs the release through the LocalAI installer, waits for the migration job (which applies `010`), publishes the retained Order Fulfilment fixture and runs the workspace checks. Keep the PostgreSQL and MinIO volumes.
+Deploy `main` at or after `458adee`. First run **Publish workspace images** on `main` (`gh workflow run workspace-images.yml --ref main`) and wait for it to succeed. Then, in an interactive Administrator PowerShell 7 session on `ai-mcp-server`, pull that commit's images and run the host's redeploy script. Docker reaches its credential store only from an interactive session, not over SSH. The script records the running deployment as the rollback point. It then installs the commit through the staged-image installer, which runs the migration job (applying `010`), and keeps the standard Order Fulfilment snapshot active. The PostgreSQL and MinIO volumes are kept.
 
 ```powershell
-$RunRoot = 'C:\mcp\division-277-acceptance'
-$Checkout = 'C:\mcp\division-acceptance-src'
-Set-Location -LiteralPath $Checkout
-git pull --ff-only
-& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot
+$Commit = '<40-character main commit with published images>'
+$Root = 'C:\mcp\division-277-acceptance'
+foreach ($Component in 'api', 'worker', 'web', 'db', 'minio') {
+    docker pull "ghcr.io/jamiemitchellconsultants/division-ontology-workspace-${Component}:sha-$Commit"
+    if ($LASTEXITCODE -ne 0) { throw "Pull of $Component failed." }
+}
+& "$Root\issue-305-redeploy.ps1" -Expected $Commit
 ```
+
+The acceptance checkout is `C:\mcp\division-277-acceptance\src`. Move it to the harness revision with `git fetch https://github.com/jamiemitchellconsultants/division-ontology.git <branch>`, then `git checkout --detach FETCH_HEAD` and `npm ci`.
 
 ### Configuration and health
 
@@ -98,7 +102,7 @@ bash deploy/workspace/local/graph-measure.sh
 
 The two runs with seeds 18 and 19 leave two more large snapshots in the journal, so the seed 17 run measures save and reopen with several activated snapshots, as the build's handoff asked.
 
-**ai-mcp-server, Administrator PowerShell.** Set the pins first. The wrapper prompts for each fixture account's password with masked input and keeps it only in the process environment.
+**ai-mcp-server, Administrator PowerShell.** `C:\mcp\division-277-acceptance\issue-305-acceptance.ps1` runs everything below in order after one masked prompt per fixture account, carries on past a failure, and prints a summary. The steps it runs are as follows. The wrapper prompts for each fixture account's password with masked input and keeps it only in the process environment.
 
 ```powershell
 $FixtureRunRoot = 'C:\mcp\division-277-acceptance'
