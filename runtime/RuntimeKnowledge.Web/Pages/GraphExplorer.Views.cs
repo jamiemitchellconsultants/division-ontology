@@ -112,8 +112,6 @@ public partial class GraphExplorer
     // the address stays, and no arrangement route is called. Focus moves to Undo reset, which the reset brings. Unsaved
     // changes are asked about first (B15), and Cancel puts focus back on Reset layout.
     private ElementReference resetButton, undoButton;
-    // true: Undo reset takes focus after the next render; false: Reset layout does.
-    private bool? focusAfterReset;
 
     private async Task ResetLayout()
     {
@@ -121,7 +119,7 @@ public partial class GraphExplorer
         if (disposed || frame is not { } current || memory.Held.Count == 0) return;
         memory.Reset();
         moveStatus = "Layout reset";
-        focusAfterReset = true;
+        pendingFocus = FocusTarget.UndoReset;
         await Read(new(new GraphQuery(current.Focus, current.View.Direction), ReadKind.First));
     }
 
@@ -132,7 +130,7 @@ public partial class GraphExplorer
         if (disposed || frame is not { } current || !memory.CanUndoReset) return Task.CompletedTask;
         memory.UndoReset();
         moveStatus = "Layout restored";
-        focusAfterReset = false;
+        pendingFocus = FocusTarget.ResetLayout;
         return Read(new(new GraphQuery(current.Focus, current.View.Direction), ReadKind.First));
     }
 }

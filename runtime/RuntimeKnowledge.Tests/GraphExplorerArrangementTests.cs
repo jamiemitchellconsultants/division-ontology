@@ -2552,9 +2552,10 @@ public sealed partial class GraphExplorerArrangementTests
 
         graph.WaitForAssertion(() => Assert.Equal(new[] { Hub, A, B, C },
             graph.FindComponent<GraphDiagram>().Instance.Exploration.Arrival));
-        var paged = typeof(GraphExplorer).GetField("arrangementPaged",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        Assert.True(SpinWait.SpinUntil(() => GraphTestContext.OnRenderer(context, () => (bool)paged.GetValue(graph.Instance)!),
+        var lifecycle = typeof(GraphExplorer).GetField("lifecycle",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(graph.Instance)!;
+        var paged = lifecycle.GetType().GetProperty("ArrangementPaged")!;
+        Assert.True(SpinWait.SpinUntil(() => GraphTestContext.OnRenderer(context, () => (bool)paged.GetValue(lifecycle)!),
             TimeSpan.FromSeconds(5)));
         await Task.Delay(200);
         Assert.Equal("", ChangeNotice(graph));

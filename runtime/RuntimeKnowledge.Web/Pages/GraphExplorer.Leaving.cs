@@ -31,7 +31,7 @@ public partial class GraphExplorer
         ? arrangements.HasUnsavedChanges(memory, focus, frame?.View.Direction ?? SavedDirection)
         : arrangements.Open is null && memory.Held.Count > 0);
 
-    private bool OpeningAfresh => pending is { Kind: ReadKind.Arrangement, KeepHeld: false } && openedRequest != requestId;
+    private bool OpeningAfresh => lifecycle.Pending is { Kind: ReadKind.Arrangement, KeepHeld: false } && !lifecycle.OpenedByCurrent;
 
     private string SavedDirection =>
         arrangements.Open?.Direction is { } saved && WorkspaceLinks.IsGraphDirection(saved) ? saved : "both";
