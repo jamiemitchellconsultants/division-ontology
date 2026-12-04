@@ -9,7 +9,7 @@ param(
     [string] $Reader = 'readknowledgegraph',
     [string] $Manager = 'manageknowledgegraph',
     [string] $Operator = [Environment]::UserName,
-    [ValidatePattern('^(B([1-9]|1[0-5])|E(1|4|6|7|8|9|11|12|14|17|19))$')] [string[]] $Behaviour,
+    [ValidatePattern('^(B([1-9]|1[0-5])|E(1|4|6|7|8|9|11|12|14|17|19)|L(1|3|4|7|8|13|15|16|20|24|25|30)|Q5|Q7SAVE|Q7CHECK)$')] [string[]] $Behaviour,
     [switch] $AllowFixtureWrites,
     [switch] $UseSystemDns
 )

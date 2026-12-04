@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { checkDragGap, checkFidelity, checkFirstView, checkFit, checkHeld, checkMaximisedLayout, checkResponseTime, checkStability, checkStop, coverage, dragBoundMs, firstViewSamples, fitBoundMs, responseBoundMs } from './measure.mjs';
+import { checkDragGap, checkFidelity, median, checkFirstView, checkFit, checkHeld, checkMaximisedLayout, checkResponseTime, checkStability, checkStop, coverage, dragBoundMs, firstViewSamples, fitBoundMs, responseBoundMs } from './measure.mjs';
 import { arrangementUrl, graphAuthorization, removeArrangement, seedArrangement } from './fixture.mjs';
 
 const start = { sourceId: 'fixture/synthetic-landscape', kind: 'node', identifier: 'https://example.test/landscape/graph#Start' };
@@ -447,7 +447,7 @@ export async function measureArrangement({ page, origin, run, stage, pass, resul
   const saved = await drawnNodes();
   const savedView = await withDiagram(page, 'captureView');
   const arrangement = await seedArrangement(session, { run, focus: start, positions: saved, view: savedView });
-  report.saved = { stopReason: seedStop.stopReason, held: arrangement.held, view: savedView };
+  report.saved = { stopReason: seedStop.stopReason, held: arrangement.held, view: savedView, saveMs: arrangement.saveMs };
   const link = arrangementUrl(origin, arrangement.id);
 
   try {
@@ -496,7 +496,9 @@ export async function measureArrangement({ page, origin, run, stage, pass, resul
     report.fidelity = fidelity;
     if (firstView.ok) {
       pass('measure arrangement first view', 'arrangement median within 10% of the automatic median over five samples',
-        firstView.arrangementMedianMs + ' ms against ' + firstView.automaticMedianMs + ' ms (ratio ' + firstView.ratio?.toFixed(3) + ')');
+        Math.round(firstView.arrangementMedianMs) + ' ms against ' + Math.round(firstView.automaticMedianMs) + ' ms (ratio ' + firstView.ratio?.toFixed(3) +
+        '); save of ' + arrangement.held + ' positions ' + Math.round(arrangement.saveMs) + ' ms; every saved entity drawn after a median ' +
+        Math.round(median(allSavedDrawnMs)) + ' ms (reported without a target)');
     } else {
       result('FAIL', 'measure arrangement first view', 'arrangement median within 10% of the automatic median over five samples', firstView.reasons.join('; '));
       errors.push(new Error(firstView.reasons[0]));
