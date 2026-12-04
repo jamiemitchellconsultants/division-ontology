@@ -25,6 +25,10 @@ public sealed class ArrangementSession
     /// <summary>Whether the focus has more views than <see cref="Views"/> holds.</summary>
     public bool MoreViews { get; private set; }
 
+    /// <summary>Whether the views of <see cref="ViewsFocus"/> could not be listed, so how many there are is unknown (R48).
+    /// <see cref="Views"/> is then empty, and the picker lists them again when it opens.</summary>
+    public bool ViewsUnknown { get; private set; }
+
     public void Opened(ArrangementRecord record) => Open = record;
 
     /// <summary>Forgets the open arrangement, for example when the explorer moves to another route entry.</summary>
@@ -35,21 +39,28 @@ public sealed class ArrangementSession
     public void ShowViews(PublishedKey focus, IReadOnlyList<ArrangementSummary> views, bool more)
     {
         CancelViews();
-        (ViewsFocus, Views, MoreViews) = (focus, views, more);
+        (ViewsFocus, Views, MoreViews, ViewsUnknown) = (focus, views, more, false);
+    }
+
+    /// <summary>Says the views of <paramref name="focus"/> could not be loaded (R48). A list still on its way is dropped.</summary>
+    public void ShowUnknownViews(PublishedKey focus)
+    {
+        CancelViews();
+        (ViewsFocus, Views, MoreViews, ViewsUnknown) = (focus, [], false, true);
     }
 
     /// <summary>Forgets every view and drops a list still on its way, for a new route entry or when the page goes.</summary>
     public void ForgetViews()
     {
         CancelViews();
-        (ViewsFocus, Views, MoreViews) = (null, [], false);
+        (ViewsFocus, Views, MoreViews, ViewsUnknown) = (null, [], false, false);
     }
 
     /// <summary>
     /// Lists the views of <paramref name="focus"/> again (R43). It never opens or moves anything. The answer is dropped
     /// when a later list or <see cref="ShowViews"/> superseded it, or when <paramref name="shown"/> says the focus is no
-    /// longer on screen. A failure keeps the views the focus already has, or shows none for a focus that had none, and
-    /// never throws.
+    /// longer on screen. A failure keeps the views the focus already has, or says the views of a focus that had none known
+    /// are unknown (R48), and never throws.
     /// </summary>
     /// <returns>Whether the views changed, so the page renders them.</returns>
     public async Task<bool> RefreshViews(WorkspaceClient api, PublishedKey focus, Func<PublishedKey, bool> shown)
@@ -60,7 +71,7 @@ public sealed class ArrangementSession
         {
             var page = await api.ListArrangements(focus: focus, limit: MaxViews, cancellationToken: request.Token);
             if (request != viewsRequest || !shown(focus)) return false;
-            (ViewsFocus, Views, MoreViews) = (focus, page.Items, page.NextCursor is not null);
+            (ViewsFocus, Views, MoreViews, ViewsUnknown) = (focus, page.Items, page.NextCursor is not null, false);
             return true;
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
@@ -70,7 +81,7 @@ public sealed class ArrangementSession
         catch (Exception) when (request == viewsRequest)
         {
             if (!shown(focus) || ViewsFocus == focus) return false;
-            (ViewsFocus, Views, MoreViews) = (focus, [], false);
+            (ViewsFocus, Views, MoreViews, ViewsUnknown) = (focus, [], false, true);
             return true;
         }
         catch (Exception)

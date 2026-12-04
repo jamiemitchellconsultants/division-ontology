@@ -1,0 +1,131 @@
+@page "/graph/arrangements"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@implements IDisposable
+@inject WorkspaceClient Api
+
+@* B11: the reader's own personal arrangements and every shared one, across every focus. Typing filters by name or focus
+   label after a pause, and each row opens its arrangement through its link (B12, B14). *@
+<PageTitle>Arrangements</PageTitle>
+<h1>Arrangements</h1>
+
+<label>Search arrangements
+    <input type="search" value="@query" @oninput="Typed" autocomplete="off" />
+</label>
+
+@if (error is not null)
+{
+    <ApiError Error="error" ReturnRoute="graph/arrangements" />
+    <button type="button" @onclick="TryAgain">Try again</button>
+}
+else if (loaded && rows.Count == 0)
+{
+    <p data-arrangements-empty>@(searched is null ? "No arrangements have been saved yet." : $"No arrangements match “{searched}”.")</p>
+}
+
+@if (rows.Count > 0)
+{
+    <table>
+        <caption>Arrangements you can open</caption>
+        <thead>
+            <tr><th scope="col">Name</th><th scope="col">Focus</th><th scope="col">Scope</th><th scope="col">Default</th><th scope="col">Saved</th></tr>
+        </thead>
+        <tbody>
+            @foreach (var row in rows)
+            {
+                <tr @key="row.Id" data-arrangement-row="@row.Id.ToString("D")">
+                    <td><a href="@($"graph/arrangement/{row.Id:D}")">@row.Name</a></td>
+                    <td>
+                        @row.FocusLabel · @row.Focus.SourceId
+                        @if (!row.FocusAvailable)
+                        {
+                            <span> · Focus unavailable</span>
+                        }
+                    </td>
+                    <td>@(row.Scope == Shared ? "Shared" : "Personal")</td>
+                    <td>@(row.IsDefault ? "Default" : "")</td>
+                    <td>@row.SavedAt.ToString("u")</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+@if (nextCursor is not null && error is null)
+{
+    <button type="button" disabled="@busy" @onclick="LoadMore">Load more</button>
+}
+
+@code {
+    private const string Shared = "shared";
+    private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(300);
+
+    private readonly List<ArrangementSummary> rows = [];
+    private string query = "";
+    // The filter the rows were listed with, and the request that failed, for Try again.
+    private string? searched, nextCursor;
+    private (string? Q, string? Cursor)? failedRequest;
+    private WorkspaceApiException? error;
+    private bool loaded, busy;
+    // Each new filter cancels the pause and any request of the one before, so a late answer never replaces newer rows.
+    private CancellationTokenSource? search;
+
+    protected override Task OnInitializedAsync() => Load(null, null, Renew());
+
+    private async Task Typed(ChangeEventArgs args)
+    {
+        query = args.Value as string ?? "";
+        var token = Renew();
+        try { await Task.Delay(Pause, token); }
+        catch (OperationCanceledException) { return; }
+        await Load(string.IsNullOrWhiteSpace(query) ? null : query.Trim(), null, token);
+    }
+
+    private Task LoadMore() => busy || nextCursor is null ? Task.CompletedTask : Load(searched, nextCursor, search?.Token ?? Renew());
+
+    private Task TryAgain() => failedRequest is { } failed ? Load(failed.Q, failed.Cursor, Renew()) : Task.CompletedTask;
+
+    private CancellationToken Renew()
+    {
+        search?.Cancel();
+        search?.Dispose();
+        search = new CancellationTokenSource();
+        busy = false;
+        return search.Token;
+    }
+
+    // A first page (no cursor) replaces the rows; a later one appends to them.
+    private async Task Load(string? q, string? cursor, CancellationToken token)
+    {
+        busy = true;
+        try
+        {
+            var page = await Api.ListArrangements(q, cursor: cursor, cancellationToken: token);
+            if (token.IsCancellationRequested) return;
+            if (cursor is null) rows.Clear();
+            // B11: another reader's personal arrangement is unlisted, so it is never shown even if a page carried it.
+            rows.AddRange(page.Items.Where(row => row.Mine || row.Scope == Shared));
+            (searched, nextCursor, error, failedRequest, loaded) = (q, page.NextCursor, null, null, true);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (WorkspaceApiException problem) when (!token.IsCancellationRequested)
+        {
+            (error, failedRequest) = (problem, (q, cursor));
+            // Rows listed with an earlier filter would read as this one's.
+            if (cursor is null)
+            {
+                rows.Clear();
+                (nextCursor, loaded) = (null, false);
+            }
+        }
+        if (!token.IsCancellationRequested) busy = false;
+    }
+
+    public void Dispose()
+    {
+        search?.Cancel();
+        search?.Dispose();
+        search = null;
+    }
+}

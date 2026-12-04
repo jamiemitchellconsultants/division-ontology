@@ -2089,8 +2089,8 @@ public sealed class GraphExplorerArrangementTests
         WaitUntilOpened(graph);
         var arranged = graph.FindComponent<GraphDiagram>().Instance.Exploration;
 
-        graph.InvokeAsync(() => (Task)typeof(GraphExplorer).GetMethod("StartAutomatic",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(graph.Instance, null)!);
+        graph.Find("details[data-view-picker] > summary").Click();
+        Button(graph, "Automatic placement").Click();
 
         graph.WaitForAssertion(() => Assert.NotSame(arranged, graph.FindComponent<GraphDiagram>().Instance.Exploration));
         Assert.Single(api.ForEntity);
@@ -2098,6 +2098,7 @@ public sealed class GraphExplorerArrangementTests
         Assert.Empty(graph.FindComponent<GraphDiagram>().Instance.Memory!.Held);
         Assert.Equal("outgoing", graph.FindComponent<GraphDiagram>().Instance.Exploration.Direction);
         Assert.Equal(new[] { Summary(Record) }, Session(graph).Views);
+        Assert.Equal("Automatic placement · 1 view", graph.Find("details[data-view-picker] > summary").TextContent.Trim());
         Assert.EndsWith($"{WorkspaceLinks.Graph(Hub)}?direction=outgoing", Navigation(context).Uri);
     }
 

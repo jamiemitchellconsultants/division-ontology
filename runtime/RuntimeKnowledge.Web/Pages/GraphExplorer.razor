@@ -62,6 +62,10 @@ else
 
     @if (frame is not null)
     {
+        var viewsShown = arrangements.ViewsFocus == frame.Focus;
+        <ViewPicker Views="arrangements.Views" Focus="frame.Focus" More="@(viewsShown && arrangements.MoreViews)"
+            Unknown="@(viewsShown && arrangements.ViewsUnknown)" OpenId="arrangements.Open?.Id" OpenName="@arrangements.Open?.Name"
+            OnChoose="ChooseView" OnAutomatic="StartAutomatic" OnRetry="ListViewsAgain" />
         @* B9: an arrangement whose paging was cut short or went stale is not all drawn, so saving it now would drop the
            entities it has not merged yet. Save waits until Reload or Retry has finished opening it. *@
         <ArrangementControls Open="arrangements.Open" CanManage="@(session?.CanManage == true)" CanSave="diagramAvailable"
@@ -439,12 +443,24 @@ else
         }
     }
 
-    // Automatic placement (B13, R42): the reader leaves the open arrangement for the focus drawn afresh. It forgets the
-    // arrangement and the held positions, names the graph in the address, and does not ask for the best view again. The view
-    // picker offers it (Task 20).
+    // B28, R44: choosing a view in the picker opens it as its link would (B14). As after Save as, the address names it in
+    // place of the view left, replacing that history entry, and arriving there keeps the view. A save still running belongs
+    // to the view left, so the route entry moves on and its result only says what happened (ArrangementControls).
+    private Task ChooseView(Guid id)
+    {
+        if (disposed || frame is null) return Task.CompletedTask;
+        routeEntry++;
+        ReplaceAddress(("", id, null, null, null), $"graph/arrangement/{id:D}");
+        return Read(new(null, ReadKind.Arrangement, id));
+    }
+
+    // Automatic placement (B13, R42), from the view picker: the reader leaves the open arrangement for the focus drawn
+    // afresh. It forgets the arrangement and the held positions, names the graph in the address, and does not ask for the
+    // best view again.
     private Task StartAutomatic()
     {
         if (disposed || frame is not { } current) return Task.CompletedTask;
+        routeEntry++;
         arrangements.Closed();
         memory.Replace([]);
         ReplaceWithGraphAddress();
@@ -774,7 +790,8 @@ else
             }
             if (id != requestId) return;
             var views = best?.Views ?? [];
-            arrangements.ShowViews(query.Focus, views, views.Count >= ArrangementSession.MaxViews);
+            if (best is null) arrangements.ShowUnknownViews(query.Focus);
+            else arrangements.ShowViews(query.Focus, views, views.Count >= ArrangementSession.MaxViews);
             if (best is { Chosen: { } chosen })
             {
                 traversalRequest.Cancel();

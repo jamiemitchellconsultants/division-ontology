@@ -49,3 +49,16 @@ li { margin-block: .5rem; }
 .graph-arrangement-dialog h2 { margin-block-start: 0; }
 .graph-arrangement-dialog input { width: 100%; box-sizing: border-box; }
 .graph-arrangement-dialog::backdrop { background: rgb(0 0 0 / .35); }
+/* B28: the view picker. Its list opens over the page rather than pushing the diagram down, so a maximised frame keeps
+   its size (Q8), and it is a top layer above the diagram. */
+.graph-view-picker { position: relative; margin-block: .5rem; }
+.graph-view-picker > summary { cursor: pointer; width: fit-content; }
+.graph-view-picker > summary:focus-visible,
+.graph-view-picker-panel :is(button, a):focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+.graph-view-picker-panel { position: absolute; z-index: 60; inset-inline-start: 0; margin-top: .25rem; padding: .5rem;
+  width: min(28rem, calc(100vw - 2rem)); box-sizing: border-box; max-height: min(24rem, 60svh); overflow: auto;
+  background: Canvas; color: CanvasText; border: 1px solid #9aabbf; border-radius: .375rem; }
+.graph-view-picker-panel ul { list-style: none; margin: 0; padding: 0; }
+.graph-view-picker-panel button { display: block; width: 100%; text-align: start; }
+.graph-view-picker-panel button[aria-current=true] { font-weight: bold; }
+.graph-view-picker-saved { display: block; font-size: .875em; }

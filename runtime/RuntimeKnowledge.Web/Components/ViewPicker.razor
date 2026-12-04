@@ -1,0 +1,110 @@
+@* B28: the view picker for the current focus, in the explorer's toolbar in both layouts. A native disclosure (Q5): the
+   summary is its button, and it opens a list of buttons, each chosen with one click, Enter or Space. The component owns
+   whether it is open, so choosing an entry can close it and put focus back on the summary (R44). *@
+<details class="graph-view-picker" data-view-picker open="@open">
+    <summary @ref="summary" @onclick="Toggle" @onclick:preventDefault>@Label</summary>
+    @if (open)
+    {
+        <div class="graph-view-picker-panel">
+            @if (Unknown)
+            {
+                <p role="status" data-view-picker-unavailable>The saved views for this entity couldn't be loaded.</p>
+            }
+            <ul role="list" aria-label="Views">
+                @foreach (var view in Shown)
+                {
+                    <li @key="view.Id">
+                        <button type="button" aria-current="@(view.Id == OpenId ? "true" : null)" @onclick="() => Choose(view.Id)">
+                            <span data-view-name>@view.Name</span>
+                            <span>@(view.Scope == Shared ? " · Shared" : " · Personal")</span>
+                            @if (view.IsDefault)
+                            {
+                                <span class="graph-view-picker-default"> · Default</span>
+                            }
+                            <span class="graph-view-picker-saved">Saved by @view.LastSavedBy.Subject on @view.SavedAt.ToString("u")</span>
+                        </button>
+                    </li>
+                }
+                <li>
+                    <button type="button" aria-current="@(OpenId is null ? "true" : null)" @onclick="ChooseAutomatic">Automatic placement</button>
+                </li>
+            </ul>
+            @if (More)
+            {
+                <p>Only the first @ArrangementSession.MaxViews views are listed here.</p>
+            }
+            <a href="graph/arrangements" data-view-picker-all>All arrangements</a>
+        </div>
+    }
+</details>
+
+@code {
+    /// <summary>The views the explorer knows, in picker order. Only those of <see cref="Focus"/> are offered.</summary>
+    [Parameter] public IReadOnlyList<ArrangementSummary> Views { get; set; } = [];
+    /// <summary>The focus on screen.</summary>
+    [Parameter] public PublishedKey? Focus { get; set; }
+    /// <summary>Whether the focus has more views than <see cref="Views"/> holds (R41).</summary>
+    [Parameter] public bool More { get; set; }
+    /// <summary>Whether the views could not be listed, so their number is unknown (R48).</summary>
+    [Parameter] public bool Unknown { get; set; }
+    /// <summary>The open arrangement, or null for automatic placement.</summary>
+    [Parameter] public Guid? OpenId { get; set; }
+    [Parameter] public string? OpenName { get; set; }
+    [Parameter] public EventCallback<Guid> OnChoose { get; set; }
+    [Parameter] public EventCallback OnAutomatic { get; set; }
+    /// <summary>Lists the views again, when the picker opens while they are unknown (R48).</summary>
+    [Parameter] public EventCallback OnRetry { get; set; }
+
+    private const string Shared = "shared";
+    private ElementReference summary;
+    private bool open, refocus;
+
+    // B11, B28: another reader's personal arrangement is unlisted, so it is never offered here even if a list carried it.
+    private IEnumerable<ArrangementSummary> Shown => Views.Where(view => view.Focus == Focus && (view.Mine || view.Scope == Shared));
+
+    private string Label => $"{OpenName ?? "Automatic placement"} · {Count}";
+
+    private string Count
+    {
+        get
+        {
+            if (Unknown) return "views unavailable";
+            if (More) return $"{ArrangementSession.MaxViews}+ views";
+            var count = Shown.Count();
+            return count == 1 ? "1 view" : $"{count} views";
+        }
+    }
+
+    private Task Toggle()
+    {
+        open = !open;
+        return open && Unknown ? OnRetry.InvokeAsync() : Task.CompletedTask;
+    }
+
+    // One activation chooses: the picker closes first, and choosing the view already open only closes it (R44).
+    private Task Choose(Guid id)
+    {
+        Close();
+        return id == OpenId ? Task.CompletedTask : OnChoose.InvokeAsync(id);
+    }
+
+    private Task ChooseAutomatic()
+    {
+        Close();
+        return OpenId is null ? Task.CompletedTask : OnAutomatic.InvokeAsync();
+    }
+
+    private void Close()
+    {
+        open = false;
+        refocus = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!refocus) return;
+        refocus = false;
+        try { await summary.FocusAsync(); }
+        catch (Exception problem) when (problem is Microsoft.JSInterop.JSException or InvalidOperationException) { }
+    }
+}
