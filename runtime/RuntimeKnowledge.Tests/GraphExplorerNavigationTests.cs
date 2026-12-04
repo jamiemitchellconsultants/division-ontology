@@ -127,6 +127,40 @@ public sealed class GraphExplorerNavigationTests
     }
 
     [Fact]
+    public async Task DoubleClickingADiagramNodeFollowsItAndShowsItsDetails()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(Page(request.Start, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        graph.WaitForElement("button[data-graph-inspect-node]");
+        var diagram = graph.FindComponent<GraphDiagram>().Instance;
+        await graph.InvokeAsync(() => diagram.FollowGraphNode(WorkspaceLinks.GraphNodeId(Warehouse)));
+        graph.WaitForAssertion(() =>
+        {
+            Assert.Contains(Warehouse.SourceId, graph.Find("h1").TextContent);
+            Assert.Contains(Warehouse.SourceId, graph.Find(".graph-details section[aria-label='Graph details'] h3").TextContent);
+        });
+    }
+
+    [Fact]
+    public async Task ClickingADiagramNodeShowsItsDetailsBesideTheDiagram()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(Page(request.Start, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = Render(context);
+        graph.WaitForElement("button[data-graph-inspect-node]");
+        var diagram = graph.FindComponent<GraphDiagram>().Instance;
+        await graph.InvokeAsync(() => diagram.InspectGraphItem(WorkspaceLinks.GraphNodeId(Warehouse)));
+        graph.WaitForAssertion(() =>
+        {
+            Assert.NotNull(graph.Find(".graph-stage.inspecting > .graph-details section[aria-label='Graph details']"));
+            Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent);
+        });
+    }
+
+    [Fact]
     public void FollowFliesAndBackRestoresTheViewWithoutAnyRequest()
     {
         var api = new ReadHandler((request, _) => Task.FromResult(Json(request.Start == Warehouse
