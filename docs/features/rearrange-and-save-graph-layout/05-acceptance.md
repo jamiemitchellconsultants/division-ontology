@@ -146,12 +146,12 @@ The full run had 97 passes and one failure, E14 from #277. E14 compared the raw 
 | Quality | Check | Result |
 | --- | --- | --- |
 | Q1 | Executable, three runs | Pass. Arrangement median 660, 660 and 661 ms against automatic 633, 640 and 631 ms (ratios 1.042, 1.032, 1.049). Every saved entity drawn after a median 835–845 ms. Saving 389 and 377 positions took 55 and 49 ms with five snapshots. |
-| Q3 | Executable, three runs | **Fail, intermittent.** Runs 1 and 2 held every node through all seven steps. In run 3, a held node (`graph#n1`) that left the graph on a direction change came back away from its held position when the direction was restored, and stayed there. W1 and W12 passed. |
+| Q3 | Executable, three runs | **Fail, intermittent (accepted, #359).** Runs 1 and 2 held every node through all seven steps. In run 3, a held node (`graph#n1`) that left the graph on a direction change came back away from its held position when the direction was restored, and stayed there. W1 and W12 passed. |
 | Q4 | Executable, three runs | Pass. Longest drag gap 29–30 ms against 200 ms. |
 | Q5 | Executable | Pass. Four axe scans with no WCAG 2.2 AA violations, keyboard routes, focus kept, polite live regions. The VoiceOver listening pass is not done yet. |
 | Q6 | Executable [L16, L8] | Pass. |
 | Q7 | Executable | Pass. Reopened unchanged at version 1 after restarting db, api and web. |
-| Q8 | Executable, three runs | **Fail, intermittent.** Run 1 passed every step. Run 2: after **Restore** at 1280 × 800, the graph point at the centre moved 53.7 px, half the drop in diagram size. Run 3: after resizing back to 1280 × 800 while maximised, it moved 459.7 px. Sizes always fitted within 1 px and 500 ms. Twenty Maximise and Restore cycles on the standard fixture kept the centre exactly. |
+| Q8 | Executable, three runs | **Fail, intermittent (accepted, #359).** Run 1 passed every step. Run 2: after **Restore** at 1280 × 800, the graph point at the centre moved 53.7 px, half the drop in diagram size. Run 3: after resizing back to 1280 × 800 while maximised, it moved 459.7 px. Sizes always fitted within 1 px and 500 ms. Twenty Maximise and Restore cycles on the standard fixture kept the centre exactly. |
 | Q9 | Executable | Pass. 12 checks of 353–389 held entities, normal and maximised, centre shift 0.000 units; standard fixture by list, link and entity also 0.000. |
 
 ### Deployed — home lab, 4 December 2026
@@ -171,11 +171,15 @@ The large-fixture measurements in the first run did not start. The fixture gener
 | Quality | Result |
 | --- | --- |
 | Q1 | Pass. Arrangement median 1,115 ms against automatic 1,078 ms (ratio 1.034). Saving 373 positions took 88 ms with the seed 17, 18 and 19 snapshots in the store. Every saved entity drawn after a median 1,382 ms. |
-| Q3 | **Fail.** Same as local run 3. The held node `graph#n1` left the graph on the direction change, came back away from its held position when the direction was restored, and stayed there through the follow, the second direction change and the reloading Back. The other two held nodes stayed put. |
+| Q3 | **Fail (accepted, #359).** Same as local run 3. The held node `graph#n1` left the graph on the direction change, came back away from its held position when the direction was restored, and stayed there through the follow, the second direction change and the reloading Back. The other two held nodes stayed put. |
 | Q4 | Pass. Longest drag gap 39 ms against 200 ms, with expansion running at the first drag. The cap sample's longest pan or zoom gap was 104 ms. |
 | Q8 | Pass on this run. Every step fitted within 1 px in 100–284 ms and kept the centre. It stays open because of the intermittent local misses. |
 | Q9 | Pass. 12 checks of 373 held entities, normal and maximised, centre shift 0.000 units. |
 
 ### Outcome
 
-Every behaviour walkthrough and its executable check passed in both environments. Q1, Q4, Q5 (automated), Q6, Q7 and Q9 passed in both. Q3 failed in two of four large-fixture runs: a held entity that drops out on a direction change can return away from its held position (B6). Q8 failed in two of three local runs and passed on the home lab: the graph point at the centre can move after **Restore** or a resize while maximised (B26, B27). Both are open findings: it is not yet established whether the cause is in the build or in the measurement harness. The VoiceOver listening pass for Q5 is still to do.
+Every behaviour walkthrough and its executable check passed in both environments. Q1, Q4, Q5 (automated), Q6, Q7 and Q9 passed in both. Q3 failed in two of four large-fixture runs: a held entity that drops out on a direction change can return away from its held position (B6). Q8 failed in two of three local runs and passed on the home lab: the graph point at the centre can move after **Restore** or a resize while maximised (B26, B27). Both are open findings: it is not yet established whether the cause is in the build or in the measurement harness.
+
+### Completion decision
+
+On 4 December 2026, Jamie accepted the intermittent Q3 and Q8 misses as a known limitation, so they do not block the User phase. Whether the cause is the build or the measurement checks is not yet established. [#359](https://github.com/jamiemitchellconsultants/division-ontology/issues/359) tracks them, to pick up if they become significant. Jamie also accepted the picker naming the saver by subject ID ([#358](https://github.com/jamiemitchellconsultants/division-ontology/issues/358)). The VoiceOver listening pass for Q5 is optional and not done. The VoiceOver listening pass for Q5 is still to do.
