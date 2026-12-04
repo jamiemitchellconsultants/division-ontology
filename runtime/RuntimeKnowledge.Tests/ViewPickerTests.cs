@@ -245,11 +245,12 @@ public sealed class ViewPickerTests
     [Fact]
     public void ChoosingAViewInTheExplorerOpensItAsItsLinkWouldAndPutsItInTheAddress()       // B28, R44
     {
-        var api = new PickerApi { OpenBest = Offering(S1, P1) };
+        var api = new PickerApi { OpenBest = Offering(S1, P1), List = (_, _) => Task.FromResult(Json(new ArrangementPage([S1, P1], null))) };
         using var context = GraphTestContext.Create(api);
         GraphTestContext.SetupDiagram(context);
         var graph = RenderHub(context);
         graph.WaitForAssertion(() => Assert.Equal("Automatic placement · 2 views", ExplorerSummary(graph)));
+        Assert.Empty(api.Listed);
         OpenExplorerPicker(graph);
 
         ExplorerEntry(graph, "S1").Click();
@@ -257,6 +258,8 @@ public sealed class ViewPickerTests
         graph.WaitForAssertion(() => Assert.Equal("S1 · 2 views", ExplorerSummary(graph)));
         Assert.Equal(new[] { $"/api/arrangements/{S1.Id:D}/open" }, api.OpenPaths);
         Assert.Single(api.ForEntity);
+        // R43: the focus is the same, but a view opened from the picker lists the focus's views again.
+        graph.WaitForAssertion(() => Assert.Equal($"?focus={Uri.EscapeDataString(Hub.StorageKey)}&limit=100", Assert.Single(api.Listed)));
         var diagram = graph.FindComponent<GraphDiagram>().Instance;
         Assert.Equal(new HeldPoint(7, 8), diagram.Memory!.Held[Hub]);
         // As after Save as, the address names the open arrangement in place of the entity's, so Back leaves the explorer
@@ -339,12 +342,110 @@ public sealed class ViewPickerTests
         var graph = RenderHub(context);
         graph.WaitForAssertion(() => Assert.Equal("Automatic placement · views unavailable", ExplorerSummary(graph)));
         Assert.Empty(api.Listed);
+        graph.WaitForAssertion(() => Assert.Equal(ViewsNotLoaded, Notice(graph)));
 
         OpenExplorerPicker(graph);
 
         graph.WaitForAssertion(() => Assert.Equal("Automatic placement · 1 view", ExplorerSummary(graph)));
         Assert.Single(api.Listed);
         Assert.NotNull(ExplorerEntry(graph, "S1"));
+        // The views are known now, so the notice that they couldn't be loaded no longer describes them.
+        graph.WaitForAssertion(() => Assert.Equal("", Notice(graph)));
+    }
+
+    private const string ViewsNotLoaded = "The saved views for this entity couldn't be loaded.";
+
+    private static string Notice(IRenderedComponent<GraphExplorer> graph) =>
+        graph.Find("[data-graph-arrangement-notice]").TextContent.Trim();
+
+    // An entity whose best view is P1 opens on it, and the picker offers S1 and P1.
+    private static ArrangementOpenPage OpensP1 => ReadHandler.NoViews with
+    {
+        Arrangement = RecordOf(P1), Entities = [Entity(Hub, "Hub")], Views = [S1, P1], Chosen = P1.Id
+    };
+
+    [Fact]
+    public async Task AViewDeletedSinceThePickerListedItKeepsTheOpenViewAndSaysSo()             // R49, R24
+    {
+        var lists = 0;
+        var api = new PickerApi
+        {
+            OpenBest = (_, _) => Task.FromResult(Json(OpensP1)),
+            List = (query, _) => Task.FromResult(Json(new ArrangementPage(
+                query.Contains(Uri.EscapeDataString(Elsewhere.StorageKey), StringComparison.Ordinal) && Interlocked.Increment(ref lists) == 1
+                    ? [S2] : [], null))),
+            Answer = view => view == S2 ? Problem(HttpStatusCode.NotFound, "arrangementNotFound") : null
+        };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderHub(context);
+        graph.WaitForAssertion(() => Assert.Equal("P1 · 2 views", ExplorerSummary(graph)));
+        graph.WaitForAssertion(() => Assert.Contains(Elsewhere, graph.FindComponent<GraphDiagram>().Instance.Exploration.Nodes.Keys));
+        var diagram = graph.FindComponent<GraphDiagram>().Instance;
+        await graph.InvokeAsync(() => diagram.FollowGraphNode(WorkspaceLinks.GraphNodeId(Elsewhere)));
+        graph.WaitForAssertion(() => Assert.Equal("P1 · 1 view", ExplorerSummary(graph)));
+        var exploration = diagram.Exploration;
+        var held = diagram.Memory!.Held.ToDictionary();
+        var address = Navigation(context).Uri;
+        var heading = graph.Find("h1").TextContent;
+        Assert.EndsWith("fixture/warehouse", heading);
+        OpenExplorerPicker(graph);
+
+        ExplorerEntry(graph, "S2").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("That view no longer exists.", Notice(graph)));
+        Assert.Equal("polite", graph.Find("[data-graph-arrangement-notice]").GetAttribute("aria-live"));
+        // The views are listed again, and S2 has gone from them.
+        graph.WaitForAssertion(() => Assert.Equal("P1 · 0 views", ExplorerSummary(graph)));
+        Assert.Equal(2, api.Listed.Count);
+        Assert.Equal(new[] { $"/api/arrangements/{S2.Id:D}/open" }, api.OpenPaths);
+        // Nothing the reader had is lost: the frame, its explorer history, the held positions, the open view and the address.
+        Assert.Empty(graph.FindAll("[role=alert]"));
+        Assert.DoesNotContain("Back to search", graph.Markup);
+        Assert.DoesNotContain("Could not load", graph.Markup);
+        Assert.Equal(heading, graph.Find("h1").TextContent);
+        Assert.Same(exploration, graph.FindComponent<GraphDiagram>().Instance.Exploration);
+        Assert.Equal(held, graph.FindComponent<GraphDiagram>().Instance.Memory!.Held.ToDictionary());
+        Assert.Equal(P1.Id, graph.FindComponent<ArrangementControls>().Instance.Open?.Id);
+        Assert.Contains(graph.FindAll("button"), button => button.TextContent.Trim() == "Back");
+        Assert.Equal(address, Navigation(context).Uri);
+        Assert.Empty(Navigation(context).History);
+        Assert.False(graph.Find("details[data-view-picker]").HasAttribute("open"));
+    }
+
+    [Fact]
+    public void APickThatFailsLeavesTheOpenViewAndTheAddressAndRetryOpensIt()                 // R49
+    {
+        var fails = 1;
+        var api = new PickerApi
+        {
+            OpenBest = (_, _) => Task.FromResult(Json(OpensP1)),
+            List = (_, _) => Task.FromResult(Json(new ArrangementPage([S1, P1], null))),
+            Answer = view => view == S1 && Interlocked.Exchange(ref fails, 0) == 1
+                ? Problem(HttpStatusCode.ServiceUnavailable, "snapshotUnavailable") : null
+        };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderHub(context);
+        graph.WaitForAssertion(() => Assert.Equal("P1 · 2 views", ExplorerSummary(graph)));
+        var address = Navigation(context).Uri;
+        OpenExplorerPicker(graph);
+
+        ExplorerEntry(graph, "S1").Click();
+
+        graph.WaitForAssertion(() => Assert.Contains("Could not load the arrangement.", graph.Markup));
+        Assert.Equal(address, Navigation(context).Uri);
+        Assert.Empty(Navigation(context).History);
+        Assert.Equal(P1.Id, graph.FindComponent<ArrangementControls>().Instance.Open?.Id);
+        Assert.Equal("P1 · 2 views", ExplorerSummary(graph));
+        Assert.NotEmpty(graph.FindAll("[data-graph-diagram]"));
+
+        graph.Find("button[data-graph-retry]").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("S1 · 2 views", ExplorerSummary(graph)));
+        Assert.EndsWith($"graph/arrangement/{S1.Id:D}", Navigation(context).Uri);
+        Assert.True(Assert.Single(Navigation(context).History).Options.ReplaceHistoryEntry);
+        Assert.DoesNotContain("Could not load", graph.Markup);
     }
 
     [Fact]
@@ -368,10 +469,11 @@ public sealed class ViewPickerTests
         Assert.Empty(session.Views);
     }
 
-    // Answers an arrangement's open by id with its only page, as the link route would read it.
+    // Answers an arrangement's open by id with its only page, as the link route would read it, unless Answer says otherwise.
     private sealed class PickerApi() : ReadHandler(HubToElsewhere)
     {
         public ConcurrentQueue<string> OpenPaths { get; } = new();
+        public Func<ArrangementSummary, HttpResponseMessage?> Answer { get; init; } = _ => null;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -380,8 +482,8 @@ public sealed class ViewPickerTests
                 !path.StartsWith("/api/arrangements/", StringComparison.Ordinal) || !path.EndsWith("/open", StringComparison.Ordinal))
                 return await base.SendAsync(request, token);
             OpenPaths.Enqueue(path);
-            var view = new[] { S1, P1 }.Single(view => path == $"/api/arrangements/{view.Id:D}/open");
-            return Json(new ArrangementOpenPage("snapshot", RecordOf(view), [Entity(view.Focus, view.FocusLabel)], [], [], null));
+            var view = new[] { S1, P1, S2 }.Single(view => path == $"/api/arrangements/{view.Id:D}/open");
+            return Answer(view) ?? Json(new ArrangementOpenPage("snapshot", RecordOf(view), [Entity(view.Focus, view.FocusLabel)], [], [], null));
         }
     }
 
@@ -579,6 +681,53 @@ public sealed class ViewPickerTests
         page.WaitForAssertion(() => Assert.Equal("No arrangements have been saved yet.", page.Find("[data-arrangements-empty]").TextContent.Trim()));
         Assert.Empty(page.FindAll("[role=alert]"));
         Assert.Equal(2, api.Queries.Count);
+    }
+
+    private static string ListStatus(IRenderedComponent<Arrangements> page) =>
+        page.Find("[data-arrangements-status]").TextContent.Trim();
+
+    [Fact]
+    public void AStatusSaysTheListIsLoadingThenHowManyArrangementsItShows()                  // B11, Q5
+    {
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var filtered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var api = new ListApi(async query =>
+        {
+            switch (query)
+            {
+                case "":
+                    await first.Task;
+                    return Json(new ArrangementPage([S1, P1, S2], null));
+                case "?q=p":
+                    await filtered.Task;
+                    return Json(new ArrangementPage([P1], null));
+                case "?q=s":
+                    return Json(new ArrangementPage([S1, S2], "next/1"));
+                default:
+                    return Json(new ArrangementPage([], null));
+            }
+        });
+        using var context = ListContext(api);
+        var page = context.Render<Arrangements>();
+        var status = page.Find("[data-arrangements-status]");
+        Assert.Equal("status", status.GetAttribute("role"));
+        Assert.Equal("polite", status.GetAttribute("aria-live"));
+        Assert.Equal("Loading arrangements…", ListStatus(page));
+
+        first.SetResult();
+        page.WaitForAssertion(() => Assert.Equal("3 arrangements", ListStatus(page)));
+
+        page.Find("input[type=search]").Input("p");
+        page.WaitForAssertion(() => Assert.Equal("Loading arrangements…", ListStatus(page)), Debounced);
+        filtered.SetResult();
+        page.WaitForAssertion(() => Assert.Equal("1 arrangement", ListStatus(page)));
+
+        page.Find("input[type=search]").Input("s");
+        page.WaitForAssertion(() => Assert.Equal("2 arrangements shown, more available", ListStatus(page)), Debounced);
+
+        page.Find("input[type=search]").Input("zzz");
+        page.WaitForAssertion(() => Assert.Equal("No arrangements match “zzz”.", ListStatus(page)), Debounced);
+        Assert.Equal("No arrangements match “zzz”.", page.Find("[data-arrangements-empty]").TextContent.Trim());
     }
 
     [Fact]

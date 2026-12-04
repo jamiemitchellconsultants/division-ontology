@@ -12,14 +12,26 @@
     <input type="search" value="@query" @oninput="Typed" autocomplete="off" />
 </label>
 
+@* Q5: says politely that the list is loading, then how many arrangements it shows or that none match. *@
+<p role="status" aria-live="polite" data-arrangements-status>
+    @if (busy && loadingFirst)
+    {
+        @("Loading arrangements…")
+    }
+    else if (error is null && loaded && rows.Count == 0)
+    {
+        <span data-arrangements-empty>@(searched is null ? "No arrangements have been saved yet." : $"No arrangements match “{searched}”.")</span>
+    }
+    else if (error is null && loaded)
+    {
+        @($"{rows.Count} {(rows.Count == 1 ? "arrangement" : "arrangements")}{(nextCursor is null ? "" : " shown, more available")}")
+    }
+</p>
+
 @if (error is not null)
 {
     <ApiError Error="error" ReturnRoute="graph/arrangements" />
     <button type="button" @onclick="TryAgain">Try again</button>
-}
-else if (loaded && rows.Count == 0)
-{
-    <p data-arrangements-empty>@(searched is null ? "No arrangements have been saved yet." : $"No arrangements match “{searched}”.")</p>
 }
 
 @if (rows.Count > 0)
@@ -65,7 +77,8 @@ else if (loaded && rows.Count == 0)
     private (string? Q, string? Cursor)? failedRequest;
     private WorkspaceApiException? error;
     // Pausing: a typed filter is waiting for the reader to stop, so the rows on screen are about to be replaced.
-    private bool loaded, busy, pausing;
+    // LoadingFirst: the load running lists a first page, which replaces the rows rather than adding to them.
+    private bool loaded, busy, pausing, loadingFirst;
     // Each new filter cancels the pause and any request of the one before, so a late answer never replaces newer rows.
     private CancellationTokenSource? search;
 
@@ -106,7 +119,10 @@ else if (loaded && rows.Count == 0)
     // A first page (no cursor) replaces the rows; a later one appends to them.
     private async Task Load(string? q, string? cursor, CancellationToken token)
     {
-        busy = true;
+        (busy, loadingFirst) = (true, cursor is null);
+        // A filter's load starts after its pause, when the handler that typed it no longer renders until it ends, so the
+        // loading status is shown now.
+        StateHasChanged();
         try
         {
             var page = await Api.ListArrangements(q, cursor: cursor, cancellationToken: token);

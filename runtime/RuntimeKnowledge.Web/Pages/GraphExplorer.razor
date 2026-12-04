@@ -63,7 +63,7 @@ else
     @if (frame is not null)
     {
         var viewsShown = arrangements.ViewsFocus == frame.Focus;
-        <ViewPicker Views="arrangements.Views" Focus="frame.Focus" Loading="@(!viewsShown)" More="@(viewsShown && arrangements.MoreViews)"
+        <ViewPicker @ref="viewPicker" Views="arrangements.Views" Focus="frame.Focus" Loading="@(!viewsShown)" More="@(viewsShown && arrangements.MoreViews)"
             Unknown="@(viewsShown && arrangements.ViewsUnknown)" OpenId="arrangements.Open?.Id" OpenName="@arrangements.Open?.Name"
             OnChoose="ChooseView" OnAutomatic="StartAutomatic" OnRetry="ListViewsAgain" />
         @* B9: an arrangement whose paging was cut short or went stale is not all drawn, so saving it now would drop the
@@ -208,8 +208,9 @@ else
     // An arrangement read has no query until its first page names the focus and direction. KeepHeld marks a restart of the
     // arrangement already open (Reload, a save's refresh or Retry), which keeps what the reader has moved since (R16, R18).
     // BestView marks the First read of a fresh entity route entry, which opens the entity on its best view (B13, R42).
+    // Picked marks an arrangement chosen in the view picker, which only replaces the view on screen once it opens (R49).
     private sealed record GraphRead(GraphQuery? Query, ReadKind Kind, Guid? Arrangement = null, bool KeepHeld = false,
-        bool BestView = false);
+        bool BestView = false, bool Picked = false);
     private sealed record Frame(GraphExploration View, PublishedKey Focus, string SelectedId, bool InspectorOpen = false,
         bool InspectedFromList = false, GraphEditorRequest? ResumeEditor = null, Guid? DetachedRelationshipId = null, long FocusRequest = 0);
     private sealed record BackEntry(PublishedKey Focus, string Direction, long Generation,
@@ -241,6 +242,8 @@ else
     private WorkspaceSession? session;
     private CancellationTokenSource? request;
     private long requestId;
+    // The request whose arrangement's page one is on screen: a later page that is gone then finds the view kept (R24, R49).
+    private long openedRequest = -1;
     private long focusRequest;
     private int diagramAttempt;
     private (string Key, Guid? Arrangement, string? Direction, string? Action, string? Id)? entry;
@@ -255,6 +258,8 @@ else
     // entity's views could not be loaded, so it opened on automatic placement.
     private string? arrangementNotice;
     private const string ViewsUnavailable = "The saved views for this entity couldn't be loaded.";
+    private const string DeletedKept = "This arrangement was deleted. Your view is kept.";
+    private ViewPicker? viewPicker;
     // The address Save as or Delete put the view in, while it is still the address (ReplaceAddress).
     private string? replacedAddress;
 
@@ -316,12 +321,19 @@ else
     }
 
     // What the page script saw when Escape went down anywhere in the document while maximised.
-    public sealed record EscapeContext(bool MoveArmed, bool DialogOpen, bool FormFocused);
+    public sealed record EscapeContext(bool MoveArmed, bool DialogOpen, bool FormFocused, bool PickerOpen = false);
 
-    // One key, one action: an armed Move takes Escape (R8), and so do an open dialog and a form holding focus.
+    // One key, one action: an armed Move takes Escape (R8), and so do an open dialog and a form holding focus. An open view
+    // picker takes it too and closes, even with focus outside it; the picker closes itself when it holds focus, so whichever
+    // comes first closes it and the other finds it closed. Only the next Escape restores.
     [JSInvokable]
     public Task EscapePressed(EscapeContext context) => InvokeAsync(() =>
     {
+        if (context.PickerOpen)
+        {
+            viewPicker?.Dismiss();
+            return;
+        }
         if (!maximised || context.MoveArmed || context.DialogOpen || context.FormFocused) return;
         Restore();
         StateHasChanged();
@@ -438,20 +450,24 @@ else
 
         async Task Listed()
         {
-            if (await arrangements.RefreshViews(Api, focus, key => !disposed && routeEntry == entered && frame?.Focus == key))
-                StateHasChanged();
+            if (!await arrangements.RefreshViews(Api, focus, key => !disposed && routeEntry == entered && frame?.Focus == key))
+                return;
+            // The views of the focus on screen are known now, so a notice that they couldn't be loaded is out of date.
+            if (!arrangements.ViewsUnknown && arrangementNotice == ViewsUnavailable) arrangementNotice = null;
+            StateHasChanged();
         }
     }
 
-    // B28, R44: choosing a view in the picker opens it as its link would (B14). As after Save as, the address names it in
-    // place of the view left, replacing that history entry, and arriving there keeps the view. A save still running belongs
-    // to the view left, so the route entry moves on and its result only says what happened (ArrangementControls).
+    // B28, R44, R49: choosing a view in the picker opens it as its link would (B14). Once its page one is on screen, the
+    // address names it in place of the view left, as after Save as, replacing that history entry, and arriving there keeps
+    // the view. Until then the address and the open view stay as they were, so a pick that fails leaves both. A save still
+    // running belongs to the view left, so the route entry moves on and its result only says what happened
+    // (ArrangementControls).
     private Task ChooseView(Guid id)
     {
         if (disposed || frame is null) return Task.CompletedTask;
         NewViewEntry();
-        ReplaceAddress(("", id, null, null, null), $"graph/arrangement/{id:D}");
-        return Read(new(null, ReadKind.Arrangement, id));
+        return Read(new(null, ReadKind.Arrangement, id, Picked: true));
     }
 
     // Automatic placement (B13, R42), from the view picker: the reader leaves the open arrangement for the focus drawn
@@ -717,7 +733,7 @@ else
 
             if (read.Kind == ReadKind.Arrangement)
             {
-                await OpenArrangement(read.Arrangement!.Value, read.KeepHeld, id, cancellation.Token);
+                await OpenArrangement(read.Arrangement!.Value, read.KeepHeld, id, cancellation.Token, picked: read.Picked);
                 return;
             }
             if (read.BestView)
@@ -733,16 +749,28 @@ else
         {
             // A later read owns the current view.
         }
-        catch (WorkspaceApiException problem) when (id == requestId &&
-            read is { Kind: ReadKind.Arrangement, KeepHeld: true } && problem.Status == System.Net.HttpStatusCode.NotFound &&
-            frame is not null)
+        catch (WorkspaceApiException problem) when (id == requestId && read.Picked && openedRequest != id &&
+            problem.Status == System.Net.HttpStatusCode.NotFound && frame is not null)
+        {
+            // R49: the view chosen in the picker was deleted after the picker listed it. Nothing on screen was replaced
+            // yet, so the frame, its explorer history, the held positions, the open arrangement and the address stay as
+            // they are, and the views are listed again without it.
+            arrangementNotice = "That view no longer exists.";
+            KeepUnfinishedArrangement();
+            ListViewsAgain();
+        }
+        catch (WorkspaceApiException problem) when (id == requestId && problem.Status == System.Net.HttpStatusCode.NotFound &&
+            frame is not null && (read is { Kind: ReadKind.Arrangement, KeepHeld: true } ||
+                openedRequest == id && (read.BestView || read.Picked)))
         {
             // R24: the open arrangement was deleted elsewhere while the reader had it on screen. Restarting it (Reload,
             // Retry, a save's refresh or a new snapshot) keeps the view: nothing is open any more, and the graph reloads at
             // the current focus and direction with the held positions as they are. As after a delete here (B10), the
             // address names that graph rather than the deleted arrangement, and arriving there keeps the view.
+            // R49: so does a later page of a view the reader picked, or that an entity's entry chose: only a fresh route
+            // open by link clears the view (B12).
             arrangements.Closed();
-            arrangementNotice = "This arrangement was deleted. Your view is kept.";
+            arrangementNotice = DeletedKept;
             fallback = new(new GraphQuery(frame.Focus, frame.View.Direction), ReadKind.Reload);
             ReplaceWithGraphAddress();
             ListViewsAgain();
@@ -751,7 +779,8 @@ else
         {
             error = problem;
             failed = read;
-            if (read.Kind == ReadKind.Arrangement && problem.Status == System.Net.HttpStatusCode.NotFound)
+            if (read.Picked && openedRequest != id) KeepUnfinishedArrangement();
+            else if (read.Kind == ReadKind.Arrangement && problem.Status == System.Net.HttpStatusCode.NotFound)
             {
                 // The arrangement's link names one that is gone, so nothing of it stays on screen (B12), and there is no
                 // earlier focus of it to go back to.
@@ -773,6 +802,13 @@ else
             }
         }
         if (fallback is not null) await Read(fallback);
+    }
+
+    // A pick that never opened stopped the open arrangement's later pages, if they were still loading (Read cancels the
+    // read before it). The arrangement stays open, so Reload finishes opening it before it can be saved (B9).
+    private void KeepUnfinishedArrangement()
+    {
+        if (ArrangementUnfinished && !frame!.View.OutOfDate) MarkStale();
     }
 
     // B13, R42: an entity's route entry asks for its best view and its first traversal together. A chosen arrangement opens
@@ -826,12 +862,15 @@ else
     // Opens an arrangement (B14): page one replaces the held positions, starts an exploration at the saved focus and
     // direction and draws it on the saved view; each later page merges into it. Automatic expansion starts after the last.
     // An entity's entry passes the page one its best view came with (`first`) rather than asking for it again.
+    // A view picked in the picker is named in the address once its page one is on screen (R44, R49).
     private async Task OpenArrangement(Guid arrangementId, bool keepHeld, long id, CancellationToken token,
-        ArrangementOpenPage? first = null)
+        ArrangementOpenPage? first = null, bool picked = false)
     {
         var page = first ?? await Api.OpenArrangement(arrangementId, null, token);
         if (id != requestId) return;
-        var view = ApplyArrangement(page, keepHeld, entry: first is not null);
+        var view = ApplyArrangement(page, keepHeld, entry: first is not null, picked);
+        openedRequest = id;
+        if (picked) ReplaceAddress(("", arrangementId, null, null, null), $"graph/arrangement/{arrangementId:D}");
         for (var cursor = page.NextCursor; cursor is not null; cursor = page.NextCursor)
         {
             StateHasChanged();
@@ -856,7 +895,7 @@ else
         _ = scheduler.Start(view, frame?.View == view ? frame.Focus : view.Entry);
     }
 
-    private GraphExploration ApplyArrangement(ArrangementOpenPage page, bool keepHeld, bool entry)
+    private GraphExploration ApplyArrangement(ArrangementOpenPage page, bool keepHeld, bool entry, bool picked = false)
     {
         var record = page.Arrangement ?? throw new WorkspaceApiException(System.Net.HttpStatusCode.BadGateway,
             detail: "The arrangement's first page did not describe the arrangement.");
@@ -879,7 +918,9 @@ else
         arrangementView = record.Viewport;
         arrangementPaged = false;
         frame = entry ? EntryFrame(view, record.Focus) : new(view, record.Focus, WorkspaceLinks.GraphNodeId(record.Focus));
-        ListViews(record.Focus);
+        // R43: a view picked at the same focus still lists the views again, as opening one by link does.
+        if (picked) ListViewsAgain();
+        else ListViews(record.Focus);
         return view;
     }
 

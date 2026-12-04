@@ -2138,6 +2138,97 @@ public sealed class GraphExplorerArrangementTests
             graph.Find("details[data-view-picker] > summary").TextContent.Trim()));
     }
 
+    private const string DeletedKept = "This arrangement was deleted. Your view is kept.";
+
+    [Fact]
+    public void AChosenViewDeletedBeforeItsLaterPagesLoadKeepsTheViewAsAReloadWould()          // B13, R24, R49
+    {
+        var api = new ArrangementHandler(_ => throw new InvalidOperationException("Page one came with the entity"),
+            _ => Problem(HttpStatusCode.NotFound, "arrangementNotFound"), Traverse)
+        { OpenBest = Choose(Chosen(Record)) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+
+        var graph = RenderEntity(context);
+
+        graph.WaitForAssertion(() => Assert.Equal(DeletedKept, graph.Find("[data-graph-arrangement-notice]").TextContent.Trim()));
+        graph.WaitForAssertion(() => Assert.Contains(api.Requests, request => request == new TraversalRequest(Hub, "outgoing", 1, false)));
+        graph.WaitForAssertion(() => Assert.DoesNotContain("Loading the arrangement…", graph.Markup));
+        Assert.DoesNotContain("Could not load", graph.Markup);
+        Assert.DoesNotContain("no longer exists", graph.Markup);
+        Assert.NotEmpty(graph.FindAll("[data-graph-diagram]"));
+        Assert.StartsWith("Hub ·", graph.Find("h1").TextContent);
+        Assert.Null(OpenRecord(graph));
+        Assert.Equal(new HeldPoint(10, 0), graph.FindComponent<GraphDiagram>().Instance.Memory!.Held[A]);
+        Assert.EndsWith($"{WorkspaceLinks.Graph(Hub)}?direction=outgoing", Navigation(context).Uri);
+    }
+
+    [Fact]
+    public void APickedViewDeletedBeforeItsLaterPagesLoadKeepsTheViewAsAReloadWould()          // R24, R49
+    {
+        var other = Record with { Id = SavedId, Name = "Other view" };
+        // The open by link has one page; the picked view's page one names a later page that is gone.
+        var opened = 0;
+        var api = new ArrangementHandler(_ => Json(Interlocked.Increment(ref opened) == 1 ? PageOne(null) : PageOne("cursor-1", other)),
+            _ => Problem(HttpStatusCode.NotFound, "arrangementNotFound"), Traverse) { List = ListOf(Summary(Record), Summary(other)) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        graph.WaitForAssertion(() => Assert.Equal("Ordering view · 2 views", graph.Find("details[data-view-picker] > summary").TextContent.Trim()));
+        graph.Find("details[data-view-picker] > summary").Click();
+
+        PickerEntry(graph, "Other view").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(DeletedKept, graph.Find("[data-graph-arrangement-notice]").TextContent.Trim()));
+        Assert.Equal(new[] { $"/api/arrangements/{ArrangementId:D}/open", $"/api/arrangements/{SavedId:D}/open", $"/api/arrangements/{SavedId:D}/open" },
+            api.OpenPaths);
+        Assert.DoesNotContain("Could not load", graph.Markup);
+        Assert.DoesNotContain("no longer exists", graph.Markup);
+        Assert.NotEmpty(graph.FindAll("[data-graph-diagram]"));
+        Assert.Null(OpenRecord(graph));
+        graph.WaitForAssertion(() => Assert.EndsWith($"{WorkspaceLinks.Graph(Hub)}?direction=outgoing", Navigation(context).Uri));
+    }
+
+    [Fact]
+    public void AViewGoneWhenPickedWhileTheOpenOnesPagesLoadLeavesReloadToFinishOpeningIt()   // B9, R49
+    {
+        var lastPage = new ManualResetEventSlim();
+        var opened = 0;
+        var gone = Summary(Record with { Id = SavedId, Name = "Gone view" });
+        var api = new ArrangementHandler(
+            _ => Interlocked.Increment(ref opened) == 2 ? Problem(HttpStatusCode.NotFound, "arrangementNotFound") : Json(PageOne()),
+            _ =>
+            {
+                lastPage.Wait(TimeSpan.FromSeconds(10));
+                return Json(PageTwo());
+            }, Traverse) { List = ListOf(Summary(Record), gone) };
+        using var context = GraphTestContext.Create(api);
+        GraphTestContext.SetupDiagram(context);
+        var graph = RenderArrangement(context);
+        Assert.True(SpinWait.SpinUntil(() => api.Opens.Count == 2, TimeSpan.FromSeconds(5)));
+        graph.WaitForAssertion(() => Assert.Equal("Ordering view · 2 views", graph.Find("details[data-view-picker] > summary").TextContent.Trim()));
+        graph.Find("details[data-view-picker] > summary").Click();
+
+        PickerEntry(graph, "Gone view").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal("That view no longer exists.", graph.Find("[data-graph-arrangement-notice]").TextContent.Trim()));
+        Assert.Equal(ArrangementId, OpenRecord(graph)?.Id);
+        // Choosing the view stopped the open arrangement's later pages, so Reload finishes opening it before it can be saved.
+        AssertSaveWithheld(graph, "Reload to finish opening the arrangement before saving.");
+        lastPage.Set();
+        Button(graph, "Reload").Click();
+        WaitUntilOpened(graph);
+        AssertSaveOffered(graph);
+        Assert.Equal(ArrangementId, OpenRecord(graph)?.Id);
+    }
+
+    private static AngleSharp.Dom.IElement PickerEntry(IRenderedComponent<GraphExplorer> graph, string name)
+    {
+        graph.WaitForElement("details[data-view-picker][open]");
+        return graph.FindAll("details[data-view-picker] ul[role=list] > li > button")
+            .Single(button => (button.QuerySelector("[data-view-name]")?.TextContent ?? button.TextContent.Trim()) == name);
+    }
+
     [Fact]
     public async Task TheClientOpensAnEntityAndListsArrangementsOnTheirRoutes()                 // R46
     {
