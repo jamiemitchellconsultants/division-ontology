@@ -15,11 +15,17 @@ import { runFalseClicks } from './false-clicks.mjs';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { e1, e4, e6, e7, e8, e9, e11, e12, e14, e17, e19 } from './expansion.mjs';
+import { l1, l3, l4, l7, l8, l13, l15, l16, l20, l24, l25, l30, preflight as arrangementPreflight, q5, q7check, q7save } from './arrangements.mjs';
 
 const cases = { B1: [b1], B2: [b2], B3: [b3, b33], B4: [b4, b43], B5: [b5], B6: [b6], B7: [b7],
   B8: [b8], B9: [b9], B10: [b10], B11: [b11], B12: [b12], B13: [b13], B14: [b14], B15: [],
-  E1: [e1], E4: [e4], E6: [e6], E7: [e7], E8: [e8], E9: [e9], E11: [e11], E12: [e12], E14: [e14], E17: [e17], E19: [e19] };
-const writes = new Set(['B3', 'B4', 'B5', 'B7', 'B8', 'B10', 'B11', 'B12', 'B13', 'B14', 'B15', 'E9']);
+  E1: [e1], E4: [e4], E6: [e6], E7: [e7], E8: [e8], E9: [e9], E11: [e11], E12: [e12], E14: [e14], E17: [e17], E19: [e19],
+  // #305 rearrange and save graph layout. Q7SAVE and Q7CHECK run only when named, with a workspace restart between them.
+  L1: [l1], L3: [l3], L4: [l4], L7: [l7], L8: [l8], L13: [l13], L15: [l15], L16: [l16], L20: [l20], L24: [l24], L25: [l25],
+  Q5: [q5], L30: [l30], Q7SAVE: [q7save], Q7CHECK: [q7check] };
+const arrangementCases = new Set(['L1', 'L3', 'L4', 'L7', 'L8', 'L13', 'L15', 'L16', 'L20', 'L24', 'L25', 'Q5', 'L30', 'Q7SAVE', 'Q7CHECK']);
+const optIn = new Set(['Q7SAVE', 'Q7CHECK']);
+const writes = new Set(['B3', 'B4', 'B5', 'B7', 'B8', 'B10', 'B11', 'B12', 'B13', 'B14', 'B15', 'E9', ...arrangementCases]);
 const paging = new Set(['B3', 'B4', 'B5', 'B8', 'B10', 'B11', 'B12', 'B14', 'E9']);
 const digest = /^[a-f0-9]{64}$/;
 const usage = 'Usage: run.mjs --fixture-root PATH --snapshot DIGEST --evidence-dir PATH ' +
@@ -67,7 +73,7 @@ async function main() {
 
   const snapshot = options.snapshot;
   assert.ok(digest.test(snapshot) && options['fixture-root'] && options['evidence-dir']);
-  const requested = new Set((options.measure || options['false-clicks']) ? [] : (options.case ?? Object.keys(cases)).map(id => id.toUpperCase()));
+  const requested = new Set((options.measure || options['false-clicks']) ? [] : (options.case ?? Object.keys(cases).filter(id => !optIn.has(id))).map(id => id.toUpperCase()));
   assert.ok([...requested].every(id => Object.hasOwn(cases, id)), 'Unknown Graph Explorer behaviour');
   const selected = new Set(requested);
   if (selected.has('B15')) selected.add('B13');
@@ -259,6 +265,11 @@ async function main() {
       }
       pass('preflight snapshot', snapshot, snapshot);
       if (revision) pass('preflight deployed revision', revision, revision);
+      if ([...selected].some(id => arrangementCases.has(id) && id !== 'Q7CHECK')) {
+        stage('confirm no fixture account has arrangements for the acceptance foci');
+        for (const session of [reader, manager]) await arrangementPreflight({ page: session.page, token: session.authorization });
+        pass('preflight arrangements', 'no arrangements for the acceptance foci', 'none for reader or manager');
+      }
       readyToRun = true;
       originalConnections = await traverse(reader, snapshot);
       if (selected.has('B1')) {
