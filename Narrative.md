@@ -119,6 +119,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [109](#entry-docs-feature-amend-graph-layout-architecture-for-b30-and-q9-308) | 2026-12-03 | docs(feature): amend graph layout architecture for B30 and Q9 (#308) | product | - The relationship fingerprint covers every relationship a held entity has in the arrangement's direction, published or contributed, under the default unavailable-endpoint rule. |
 | [110](#entry-docs-feature-rearrange-and-save-graph-layout-implementation-plan-309) | 2026-12-03 | docs(feature): rearrange and save graph layout implementation plan (#309) | product | - **Seven increments.** 1 move and hold (B1, B2, B4–B6); 2 Maximise (B25–B27); 3 save and open (B8–B10, B12, B14, B23); 4 share and defaults (B16–B19); 5 find views (B11, B13, B28); 6 changes since saving (B24, B30); 7 the P2 behaviours… |
 | [111](#entry-build-rearrange-and-save-graph-layout-305) | 2026-12-04 | Build rearrange and save graph layout (#305) | product | - **Default events (R29).** `arrangementDefaultMarked` and `arrangementDefaultCleared` are journalled with no aggregate, carrying the arrangement id, version and focus in the payload. Replay validates them strictly. |
+| [112](#entry-docs-feature-rearrange-and-save-graph-layout-docs-and-acceptance-311) | 2026-12-04 | docs(feature): rearrange and save graph layout docs and acceptance (#311) | product | Jamie accepted both as a known limitation for this release, so they do not block the User phase, and tracked them in #359 to pick up if they become significant. |
 
 ---
 
@@ -3078,3 +3079,32 @@ The architecture (ADRs 0049–0052) fixed the shape: arrangements as journal eve
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
 AI-Fingerprint: sha256:6a991d44ee81
+
+---
+
+<a id="entry-docs-feature-rearrange-and-save-graph-layout-docs-and-acceptance-311"></a>
+
+## Entry 112 — 2026-12-04 — docs(feature): rearrange and save graph layout docs and acceptance (#311)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Acceptance on the reference large fixture found two intermittent misses:
+
+- Q3: a held entity that left the graph on a direction change came back away from its held position in two of four runs.
+- Q8: the view centre moved after Restore or a maximised resize in two of three Mac runs. It passed on the home lab.
+
+It is not established whether the cause is the build or the measurement checks.
+
+## Decision
+
+Jamie accepted both as a known limitation for this release, so they do not block the User phase, and tracked them in #359 to pick up if they become significant. The view picker showing the saver's subject ID, not a name, was also accepted and parked in #358. A pushback to the build was raised and then withdrawn.
+
+## Consequences
+
+The feature can close with Q3 and Q8 open as a tracked limitation. Readers may occasionally see a held entity, or the view centre, shift on very large graphs. The next step on #359 is to record coordinates and timings in the two checks, which would tell a build defect from a measurement artefact. The VoiceOver listening pass stays optional.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+AI-Fingerprint: sha256:d7bdb0f9026a
