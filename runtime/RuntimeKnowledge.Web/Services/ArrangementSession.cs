@@ -66,6 +66,32 @@ public sealed class ArrangementSession
         { UnavailableCount: var count } => $"{EntitiesChanged} {count} saved entities are no longer available."
     };
 
+    /// <summary>How far, in graph units, a held position may be from the open record's and still count as saved (B15).</summary>
+    public const double UnsavedTolerance = 0.5;
+
+    /// <summary>
+    /// Whether the layout on screen has changes no arrangement holds (B15). With an arrangement open, the held positions
+    /// are compared with the record's by key, within <see cref="UnsavedTolerance"/> units, so a key held on one side only is
+    /// a change; so are another focus and another direction. The viewport is not compared. With none open, any held
+    /// position is unsaved.
+    /// </summary>
+    public bool HasUnsavedChanges(LayoutMemory memory, PublishedKey focus, string direction)
+    {
+        if (Open is not { } open) return memory.Held.Count > 0;
+        // The explorer draws an arrangement whose direction it does not know in both directions, as it opens it.
+        var saved = WorkspaceLinks.IsGraphDirection(open.Direction) ? open.Direction : "both";
+        if (open.Focus != focus || saved != direction) return true;
+        var keys = new HashSet<PublishedKey>();
+        foreach (var position in open.Positions)
+        {
+            if (!memory.Held.TryGetValue(position.Key, out var held)) return true;
+            var (dx, dy) = (held.X - position.X, held.Y - position.Y);
+            if (Math.Sqrt(dx * dx + dy * dy) > UnsavedTolerance) return true;
+            keys.Add(position.Key);
+        }
+        return memory.Held.Count != keys.Count;
+    }
+
     /// <summary>Forgets the open arrangement, for example when the explorer moves to another route entry.</summary>
     public void Closed() => Open = null;
 

@@ -79,7 +79,8 @@ else
            entities it has not merged yet. Save waits until Reload or Retry has finished opening it. *@
         <ArrangementControls Open="arrangements.Open" CanManage="@(session?.CanManage == true)" CanSave="diagramAvailable"
             Loading="@(pending is not null || ArrangementUnfinished)" Capture="CaptureArrangement" Entry="routeEntry" Label="Name"
-            OnSaved="ArrangementSaved" OnChanged="ArrangementChanged" OnDeleted="ArrangementDeleted" OnFocusElsewhere="FocusPicker" />
+            OnSaved="ArrangementSaved" OnChanged="ArrangementChanged" OnDeleted="ArrangementDeleted" OnFocusElsewhere="FocusPicker"
+            @ref="arrangementControls" />
         @if (pending is null && ArrangementUnfinished)
         {
             <p role="status" data-arrangement-unfinished>@(frame.View.OutOfDate ? "Reload" : "Retry") to finish opening the arrangement before saving.</p>
@@ -89,6 +90,8 @@ else
     @* B30, R53: whether the open arrangement's own entities changed since it was saved, said once its last page has
        merged. A line of its own, so it and the notice above never replace each other. *@
     <p role="status" aria-live="polite" data-graph-arrangement-change>@arrangements.ChangeNotice</p>
+    @* B15: said once when the layout comes to differ from the open arrangement, or to hold positions none holds. *@
+    <p role="status" aria-live="polite" data-graph-unsaved>@(Unsaved ? "Unsaved changes" : null)</p>
     @if (arrangements.UnavailableFocus is not null)
     {
         @* B24: the arrangement opened, but its focus is gone, so no graph is drawn. Its controls stay, so whoever may
@@ -155,7 +158,7 @@ else
             else
             {
                 @* A retry starts again from the same place, so an arrangement already open keeps the reader's moves (R18). *@
-                <button type="button" data-graph-retry @onclick="() => Read(attempted with { KeepHeld = true })">@RetryLabel(attempted)</button>
+                <button type="button" data-graph-retry @onclick="() => RetryRead(attempted)">@RetryLabel(attempted)</button>
             }
             @if (frame is not null && attempted.Query is { } other && other != new GraphQuery(frame.Focus, frame.View.Direction))
             {
@@ -201,6 +204,7 @@ else
             View="@(view.Generation == arrangementGeneration ? arrangementView : null)" />
     }
 }
+<UnsavedChangesDialog @ref="unsavedDialog" />
 </div>
 @* The neighbour list and inspector follow the stage, so a maximised frame scrolls down to them. *@
 @if (!invalidEntry && frame is { View: var listView, Focus: var listFocus } shown)
@@ -278,6 +282,7 @@ else
     {
         scheduler = new GraphExpansionScheduler(ExpansionOptions, (request, token) => Api.Traverse(request, token));
         scheduler.Changed += OnExpansionChanged;
+        GuardLocations();
     }
 
     private void OnExpansionChanged(ExpansionStop stop) => _ = InvokeAsync(StateHasChanged);
@@ -346,6 +351,7 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        await GuardUnload(!disposed && Unsaved);
         // Q5: while maximised the page behind the frame is inert, so focus cannot reach controls hidden under it.
         if (maximised != pageMaximised)
         {
@@ -770,6 +776,7 @@ else
         memory.ForgetUndo();
         scheduler.Cancel();
         history.Clear();
+        await ReleaseLeavingGuards();
         if (pageMaximised)
         {
             pageMaximised = false;

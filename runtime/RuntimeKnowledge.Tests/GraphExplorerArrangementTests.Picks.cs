@@ -123,7 +123,7 @@ public sealed partial class GraphExplorerArrangementTests
         Assert.Equal(ArrangementId, OpenRecord(graph)?.Id);
         lastPage.Set();
 
-        graph.Find("button[data-graph-retry]").Click();
+        graph.InvokeAsync(() => graph.Find("button[data-graph-retry]").Click()).GetAwaiter().GetResult();
 
         graph.WaitForAssertion(() => Assert.Equal(SavedId, OpenRecord(graph)?.Id));
         Assert.Equal($"/api/arrangements/{SavedId:D}/open", api.OpenPaths.Last());

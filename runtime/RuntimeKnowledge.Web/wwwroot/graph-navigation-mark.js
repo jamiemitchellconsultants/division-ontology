@@ -46,6 +46,7 @@
     return found;
   }
   var frameState = null;
+  var unloadGuard = null;
   // The explorer's Maximise frame (B25-B27, Q5): the page scroll to return to and, while maximised, an inert page
   // behind the frame and a document-level Escape that reaches .NET wherever focus is, even on blank frame space.
   window.graphExplorer = {
@@ -66,6 +67,20 @@
       if (!dialog.open) dialog.showModal();
     },
     closeDialog: function (dialog) { if (dialog && dialog.open) dialog.close(); },
+    // B15: while the layout has unsaved changes, leaving or reloading the page asks first, as far as the browser lets a
+    // page ask. Leaving within the app is asked about by the explorer itself.
+    guardUnload: function (on) {
+      if (on && !unloadGuard) {
+        unloadGuard = function (event) {
+          event.preventDefault();
+          event.returnValue = '';
+        };
+        window.addEventListener('beforeunload', unloadGuard);
+      } else if (!on && unloadGuard) {
+        window.removeEventListener('beforeunload', unloadGuard);
+        unloadGuard = null;
+      }
+    },
     // Copy link (B12). A browser without clipboard access rejects, and .NET then shows the link instead.
     copyText: function (text) { return navigator.clipboard.writeText(text); },
     setMaximised: function (on, callbacks) {

@@ -424,6 +424,8 @@ public sealed class ViewPickerTests
         OpenExplorerPicker(graph);
 
         ExplorerEntry(graph, "S2").Click();
+        // Following moved the focus away from P1's, which is a change P1 does not hold, so choosing asks first (B15).
+        graph.WaitForElement("dialog[data-graph-unsaved-dialog] button[data-graph-unsaved-discard]").Click();
 
         graph.WaitForAssertion(() => Assert.Equal("That view no longer exists.", Notice(graph)));
         Assert.Equal("polite", graph.Find("[data-graph-arrangement-notice]").GetAttribute("aria-live"));

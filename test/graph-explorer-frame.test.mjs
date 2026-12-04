@@ -78,7 +78,15 @@ function page({ navigator = {} } = {}) {
     },
     querySelector: selector => [...html.walk()].find(node => node.matches(selector)) ?? null
   };
-  const window = {};
+  const windowListeners = [];
+  const window = {
+    listeners: windowListeners,
+    addEventListener: (type, listener) => windowListeners.push({ type, listener }),
+    removeEventListener: (type, listener) => {
+      const index = windowListeners.findIndex(item => item.type === type && item.listener === listener);
+      if (index >= 0) windowListeners.splice(index, 1);
+    }
+  };
   vm.runInNewContext(source, { window, document, navigator, performance: { now: () => 0 } });
   const calls = [];
   const callbacks = { invokeMethodAsync: (name, ...args) => { calls.push({ name, args }); return Promise.resolve(); } };
@@ -225,4 +233,28 @@ test('Escape is refused while an arrangement dialog waits for its request, and a
   assert.equal(cancel(), true);
   attributes.delete('data-arrangement-busy');
   assert.equal(cancel(), false);
+});
+
+test('Unsaved changes guard leaving the page once, and the guard goes when they are saved or discarded', () => {
+  const { window } = page();
+  const unload = () => {
+    const event = { defaultPrevented: false, returnValue: undefined, preventDefault() { this.defaultPrevented = true; } };
+    for (const item of window.listeners.filter(entry => entry.type === 'beforeunload')) item.listener(event);
+    return event;
+  };
+
+  assert.equal(unload().defaultPrevented, false);
+  window.graphExplorer.guardUnload(true);
+  window.graphExplorer.guardUnload(true);
+
+  assert.equal(window.listeners.filter(item => item.type === 'beforeunload').length, 1);
+  const asked = unload();
+  assert.equal(asked.defaultPrevented, true);
+  // Older browsers ask only when returnValue is set.
+  assert.equal(asked.returnValue, '');
+
+  window.graphExplorer.guardUnload(false);
+  window.graphExplorer.guardUnload(false);
+  assert.equal(window.listeners.filter(item => item.type === 'beforeunload').length, 0);
+  assert.equal(unload().defaultPrevented, false);
 });

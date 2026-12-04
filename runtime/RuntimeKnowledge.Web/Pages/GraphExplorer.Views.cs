@@ -61,25 +61,28 @@ public partial class GraphExplorer
     // the view. Until then the address, the open view and the route entry stay as they were, so a pick that fails leaves
     // all three, and a save still running for the open view applies to it. Once the pick's page one is on screen the
     // route entry moves on (OpenArrangement), so a save still running then only says what happened (R57).
-    private Task ChooseView(Guid id)
+    // B15: unsaved changes are asked about first; Cancel puts focus back on the picker, whose entry has gone (Q5).
+    private async Task ChooseView(Guid id)
     {
-        if (disposed || ViewFocus is null) return Task.CompletedTask;
-        return Read(new(null, ReadKind.Arrangement, id, Picked: true));
+        if (disposed || ViewFocus is null || !await ConfirmLeaving(FocusPicker)) return;
+        if (disposed || ViewFocus is null) return;
+        await Read(new(null, ReadKind.Arrangement, id, Picked: true));
     }
 
     // Automatic placement (B13, R42), from the view picker: the reader leaves the open arrangement for the focus drawn
     // afresh. It forgets the arrangement and the held positions, names the graph in the address, and does not ask for the
-    // best view again.
-    private Task StartAutomatic()
+    // best view again. Unsaved changes are asked about first (B15).
+    private async Task StartAutomatic()
     {
         // Without a graph (B24) the picker offers no automatic placement: the focus is not available to draw.
-        if (disposed || frame is not { } current) return Task.CompletedTask;
+        if (disposed || frame is null || !await ConfirmLeaving(FocusPicker)) return;
+        if (disposed || frame is not { } current) return;
         NewViewEntry();
         arrangements.Closed();
         arrangements.ForgetChanges();
         memory.Replace([]);
         ReplaceWithGraphAddress();
-        return Read(new(new GraphQuery(current.Focus, current.View.Direction), ReadKind.First));
+        await Read(new(new GraphQuery(current.Focus, current.View.Direction), ReadKind.First));
     }
 
     // Leaving one view for another moves the route entry on, which drops a views list still running for the focus. That
@@ -92,7 +95,8 @@ public partial class GraphExplorer
 
     // B7, Q5: Reset layout makes no entity held and draws the focus on screen afresh, at its direction, by automatic
     // placement. Unlike automatic placement from the picker it changes only the screen: an open arrangement stays open,
-    // the address stays, and no arrangement route is called. Focus moves to Undo reset, which the reset brings.
+    // the address stays, and no arrangement route is called. Focus moves to Undo reset, which the reset brings. Unsaved
+    // changes are asked about first (B15), and Cancel puts focus back on Reset layout.
     private ElementReference resetButton, undoButton;
     // true: Undo reset takes focus after the next render; false: Reset layout does.
     private bool? focusAfterReset;
@@ -100,14 +104,15 @@ public partial class GraphExplorer
     // no reset or undo came since: the reset wins on screen, but the saved record and version are always applied.
     private long layoutChanges, capturedLayoutChanges;
 
-    private Task ResetLayout()
+    private async Task ResetLayout()
     {
-        if (disposed || frame is not { } current || memory.Held.Count == 0) return Task.CompletedTask;
+        if (disposed || frame is null || memory.Held.Count == 0 || !await ConfirmLeaving(() => FocusOn(resetButton))) return;
+        if (disposed || frame is not { } current || memory.Held.Count == 0) return;
         layoutChanges++;
         memory.Reset();
         moveStatus = "Layout reset";
         focusAfterReset = true;
-        return Read(new(new GraphQuery(current.Focus, current.View.Direction), ReadKind.First));
+        await Read(new(new GraphQuery(current.Focus, current.View.Direction), ReadKind.First));
     }
 
     // B7: brings back the held positions from before the reset, as the reader had them (B6). Follow and direction change

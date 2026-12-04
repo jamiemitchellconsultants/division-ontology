@@ -168,7 +168,48 @@
     // Whether a request that started under the given route entry may still change the explorer.
     private bool Current(long started) => !disposed && Entry == started;
 
-    public void Dispose() => disposed = true;
+    public void Dispose()
+    {
+        disposed = true;
+        var asked = leaving;
+        leaving = null;
+        asked?.TrySetResult(false);
+    }
+
+    // B15: a save the explorer asked for before it replaces the view or leaves, and whether it saved. It settles once its
+    // request has finished and its dialog, if any, has closed, so a Save as whose name clashed can still be finished.
+    private TaskCompletionSource<bool>? leaving;
+    private bool savedForLeaving;
+
+    /// <summary>Whether Save may update the open arrangement now (B9, B15).</summary>
+    public bool CanSaveOpen => CanSave && !Loading && Changeable;
+    /// <summary>Whether Save as may make a new arrangement now (B8, B15).</summary>
+    public bool CanSaveNew => CanSave && !Loading;
+
+    /// <summary>
+    /// Saves before the explorer replaces the view or leaves (B15): the open arrangement, or with <paramref name="asNew"/>
+    /// a new one named in the Save as dialog. True once it saved; false when it could not start, failed, was refused or
+    /// was cancelled, and the explorer then stays as it is.
+    /// </summary>
+    public async Task<bool> SaveBeforeLeavingAsync(bool asNew)
+    {
+        if (busy || prompt != Prompt.None || leaving is not null || !(asNew ? CanSaveNew : CanSaveOpen)) return false;
+        var asked = leaving = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        savedForLeaving = false;
+        // Asked from the explorer rather than a click here, so the dialog, a B18 warning or the result is rendered here.
+        if (asNew) Ask(Prompt.SaveAs);
+        else await Save();
+        if (!disposed) StateHasChanged();
+        SettleLeaving();
+        return await asked.Task;
+    }
+
+    private void SettleLeaving()
+    {
+        if (leaving is not { } asked || busy || prompt != Prompt.None) return;
+        leaving = null;
+        asked.TrySetResult(savedForLeaving);
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -277,6 +318,7 @@
         finally
         {
             busy = false;
+            SettleLeaving();
         }
     }
 
@@ -292,6 +334,7 @@
         finally
         {
             busy = false;
+            SettleLeaving();
         }
     }
 
@@ -314,6 +357,7 @@
             Tell($"Could not save “{open.Name}”. {problem.Message}");
             return;
         }
+        savedForLeaving = true;
         if (disposed) return;
         if (prompt != Prompt.None) await ClosePrompt();
         status = $"Saved “{open.Name}”.";
@@ -455,6 +499,7 @@
         finally
         {
             busy = false;
+            SettleLeaving();
         }
     }
 
@@ -470,6 +515,7 @@
         finally
         {
             busy = false;
+            SettleLeaving();
         }
     }
 
@@ -517,6 +563,7 @@
             Tell($"Could not save “{draft.Name}”. {problem.Message}");
             return;
         }
+        savedForLeaving = true;
         if (disposed) return;
         await ClosePrompt();
         // A save that finishes after the reader moved on is not opened over what they moved to.
@@ -656,6 +703,7 @@
         showPrompt = false;
         focusName = false;
         focusPickAnother = false;
+        SettleLeaving();
     }
 
     private async Task CallPage(string identifier, ElementReference element)

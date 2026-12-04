@@ -504,6 +504,13 @@ public sealed class GraphExplorerHoldTests
     private static bool HasButton(IRenderedComponent<GraphExplorer> graph, string text) =>
         graph.FindAll("button").Any(button => button.TextContent.Trim() == text);
 
+    // The positions moved here are held by no arrangement, so Reset layout asks first and Discard lets it go on (B15).
+    private static void ResetDiscarding(IRenderedComponent<GraphExplorer> graph)
+    {
+        Button(graph, "Reset layout").Click();
+        graph.WaitForElement("dialog[data-graph-unsaved-dialog] button[data-graph-unsaved-discard]").Click();
+    }
+
     [Fact]
     public async Task ResetLayoutIsOfferedOnlyWhileSomethingIsHeld()
     {
@@ -533,7 +540,7 @@ public sealed class GraphExplorerHoldTests
         var reads = api.Requests.Count;
         var firstGeneration = Model(canvas, renders - 1).GetProperty("generation").GetInt64();
 
-        Button(graph, "Reset layout").Click();
+        ResetDiscarding(graph);
 
         graph.WaitForAssertion(() =>
         {
@@ -571,7 +578,7 @@ public sealed class GraphExplorerHoldTests
         var graph = Render(context);
         Inspect(graph);
         await Move(graph, WarehouseId, 900, 40);
-        Button(graph, "Reset layout").Click();
+        ResetDiscarding(graph);
         Button(graph, "Undo reset");
 
         await Move(graph, WarehouseId, 10, 10);
@@ -588,7 +595,7 @@ public sealed class GraphExplorerHoldTests
         var graph = Render(context);
         Inspect(graph);
         await Move(graph, WarehouseId, 900, 40);
-        Button(graph, "Reset layout").Click();
+        ResetDiscarding(graph);
         Button(graph, "Undo reset");
         var memory = graph.FindComponent<GraphDiagram>().Instance.Memory!;
 
@@ -610,7 +617,7 @@ public sealed class GraphExplorerHoldTests
         var opens = api.ForEntity.Count;
         var listed = api.Listed.Count;
 
-        Button(graph, "Reset layout").Click();
+        ResetDiscarding(graph);
         Button(graph, "Undo reset").Click();
         Button(graph, "Reset layout");
 
@@ -631,7 +638,7 @@ public sealed class GraphExplorerHoldTests
         string? Focused() => context.JSInterop.Invocations.Where(call => call.Identifier.EndsWith("domWrapper.focus", StringComparison.Ordinal))
             .Select(call => call.Arguments[0]).LastOrDefault() is Microsoft.AspNetCore.Components.ElementReference element ? element.Id : null;
 
-        Button(graph, "Reset layout").Click();
+        ResetDiscarding(graph);
         Button(graph, "Undo reset");
         graph.WaitForAssertion(() => Assert.Equal(Target("undoButton"), Focused()));
 

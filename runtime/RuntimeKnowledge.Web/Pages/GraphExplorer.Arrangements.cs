@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Components;
 using RuntimeKnowledge.Contracts;
 using RuntimeKnowledge.Web.Services;
 
@@ -107,7 +108,8 @@ public partial class GraphExplorer
         if (disposed) return;
         entry = route;
         replacedAddress = Navigation.ToAbsoluteUri(address).AbsoluteUri;
-        Navigation.NavigateTo(address, replace: true);
+        // The view on screen stays, so nothing is lost and leaving is not asked about (B15).
+        NavigateOwn(address, new NavigationOptions { ReplaceHistoryEntry = true });
     }
 
     // A read that opens an arrangement: by its link or a restart, or an entity's entry that may choose one.

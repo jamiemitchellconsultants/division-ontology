@@ -2245,6 +2245,8 @@ public sealed partial class GraphExplorerArrangementTests
         graph.Find("details[data-view-picker] > summary").Click();
 
         PickerEntry(graph, "Other view").Click();
+        // The reset left the open arrangement's positions unheld, so leaving it asks first (B15).
+        graph.WaitForElement("dialog[data-graph-unsaved-dialog] button[data-graph-unsaved-discard]").Click();
 
         graph.WaitForAssertion(() => Assert.Equal(SavedId, OpenRecord(graph)?.Id));
         graph.WaitForAssertion(() => Assert.DoesNotContain(graph.FindAll("button"), b => b.TextContent.Trim() == "Undo reset"));
@@ -2261,6 +2263,8 @@ public sealed partial class GraphExplorerArrangementTests
         graph.Find("details[data-view-picker] > summary").Click();
 
         Button(graph, "Automatic placement").Click();
+        // The reset left the open arrangement's positions unheld, so leaving it asks first (B15).
+        graph.WaitForElement("dialog[data-graph-unsaved-dialog] button[data-graph-unsaved-discard]").Click();
 
         graph.WaitForAssertion(() => Assert.Null(OpenRecord(graph)));
         Assert.DoesNotContain(graph.FindAll("button"), b => b.TextContent.Trim() == "Undo reset");
