@@ -114,11 +114,32 @@ public partial class GraphExplorer
     private static bool OpensArrangement(GraphRead? read) => read is { Kind: ReadKind.Arrangement } or { BestView: true };
 
     // A pick that never opened stopped the open arrangement's later pages, if they were still loading (Read cancels the
-    // read before it). The arrangement stays open, so Reload finishes opening it before it can be saved (B9).
+    // read before it). The arrangement stays open, so Reload finishes opening it before it can be saved (B9). Its results
+    // did not change, so the status says the view is kept and how to finish it, not that the results changed (R57).
     private void KeepUnfinishedArrangement()
     {
-        if (ArrangementUnfinished && !frame!.View.OutOfDate) MarkStale();
+        if (!ArrangementUnfinished || frame!.View.OutOfDate) return;
+        MarkStale();
+        interruptedGeneration = frame.View.Generation;
     }
+
+    // The exploration a failed pick cut short (KeepUnfinishedArrangement); a Reload starts another and leaves it behind.
+    private long interruptedGeneration = -1;
+    private const string PickInterrupted = "Your current view is kept. Reload to finish loading it.";
+
+    // R57: what a failed read offers to retry. A failed pick tries that view again, by name, so it is never confused with
+    // Reload, which finishes the view still on screen.
+    private string RetryLabel(GraphRead attempted) => attempted.Picked ? $"Try opening {PickedName(attempted)} again" : "Retry";
+
+    private string FailedReadMessage(GraphRead attempted) => attempted switch
+    {
+        { Picked: true } => $"Could not open {PickedName(attempted)}.",
+        { Query: { } query } => $"Could not load the graph for {Name(query.Focus)}.",
+        _ => "Could not load the arrangement."
+    };
+
+    private string PickedName(GraphRead attempted) =>
+        arrangements.Views.FirstOrDefault(view => view.Id == attempted.Arrangement) is { } picked ? $"“{picked.Name}”" : "that view";
 
     // B13, R42: an entity's route entry asks for its best view and its first traversal together. A chosen arrangement opens
     // from the page one that came with the answer, and the traversal is discarded unread, however late it arrives. With no
@@ -174,6 +195,8 @@ public partial class GraphExplorer
     {
         var page = first ?? await Api.OpenArrangement(arrangementId, null, token);
         if (id != requestId) return;
+        // R57: the picked view replaces the one on screen only now, so only now does a save of the view left stop applying.
+        if (picked) NewViewEntry();
         if (page.FocusUnavailable)
         {
             ShowUnavailableFocus(page, keepHeld, picked);

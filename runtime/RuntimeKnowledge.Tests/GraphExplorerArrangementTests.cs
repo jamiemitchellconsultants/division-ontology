@@ -16,7 +16,7 @@ namespace RuntimeKnowledge.Tests;
 
 // Task 12 (B12, B14): opening a saved arrangement in the explorer, page by page.
 // Task 13 (B8, B9, B10, B12, Q5): saving, renaming, deleting and linking to arrangements from the explorer.
-public sealed class GraphExplorerArrangementTests
+public sealed partial class GraphExplorerArrangementTests
 {
     private static readonly Guid ArrangementId = Guid.Parse("0b6f4f3e-8f7a-4c1e-9d55-2a7f0c1d9e01");
     private static readonly PublishedKey Hub = new("fixture/ecommerce", "concept", "https://example.test/ecommerce#Hub");

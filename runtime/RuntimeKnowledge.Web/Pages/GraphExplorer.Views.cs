@@ -58,13 +58,12 @@ public partial class GraphExplorer
 
     // B28, R44, R49: choosing a view in the picker opens it as its link would (B14). Once its page one is on screen, the
     // address names it in place of the view left, as after Save as, replacing that history entry, and arriving there keeps
-    // the view. Until then the address and the open view stay as they were, so a pick that fails leaves both. A save still
-    // running belongs to the view left, so the route entry moves on and its result only says what happened
-    // (ArrangementControls).
+    // the view. Until then the address, the open view and the route entry stay as they were, so a pick that fails leaves
+    // all three, and a save still running for the open view applies to it. Once the pick's page one is on screen the
+    // route entry moves on (OpenArrangement), so a save still running then only says what happened (R57).
     private Task ChooseView(Guid id)
     {
         if (disposed || ViewFocus is null) return Task.CompletedTask;
-        NewViewEntry();
         return Read(new(null, ReadKind.Arrangement, id, Picked: true));
     }
 

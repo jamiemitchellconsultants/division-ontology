@@ -146,7 +146,7 @@ else
         }
         else
         {
-            <p>@(attempted.Query is { } query ? $"Could not load the graph for {Name(query.Focus)}." : "Could not load the arrangement.")</p>
+            <p>@FailedReadMessage(attempted)</p>
             <ApiError Error="error" />
             @if (error.Status == System.Net.HttpStatusCode.NotFound)
             {
@@ -155,7 +155,7 @@ else
             else
             {
                 @* A retry starts again from the same place, so an arrangement already open keeps the reader's moves (R18). *@
-                <button type="button" data-graph-retry @onclick="() => Read(attempted with { KeepHeld = true })">Retry</button>
+                <button type="button" data-graph-retry @onclick="() => Read(attempted with { KeepHeld = true })">@RetryLabel(attempted)</button>
             }
             @if (frame is not null && attempted.Query is { } other && other != new GraphQuery(frame.Focus, frame.View.Direction))
             {
@@ -283,7 +283,7 @@ else
     private void OnExpansionChanged(ExpansionStop stop) => _ = InvokeAsync(StateHasChanged);
 
     private string ExpansionStatus => diagramFailed ? "The diagram is unavailable. Use the list of connections."
-        : frame?.View.OutOfDate == true ? "These graph results have changed."
+        : frame?.View.OutOfDate == true ? (frame.View.Generation == interruptedGeneration ? PickInterrupted : "These graph results have changed.")
         : scheduler.Stop switch
         {
             ExpansionStop.Covered when awaitingFlight => "Filling in the graph…",

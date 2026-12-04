@@ -465,7 +465,7 @@ public sealed class ViewPickerTests
 
         ExplorerEntry(graph, "S1").Click();
 
-        graph.WaitForAssertion(() => Assert.Contains("Could not load the arrangement.", graph.Markup));
+        graph.WaitForAssertion(() => Assert.Contains("Could not open “S1”.", graph.Markup));
         Assert.Equal(address, Navigation(context).Uri);
         Assert.Empty(Navigation(context).History);
         Assert.Equal(P1.Id, graph.FindComponent<ArrangementControls>().Instance.Open?.Id);
@@ -477,7 +477,7 @@ public sealed class ViewPickerTests
         graph.WaitForAssertion(() => Assert.Equal("S1 · 2 views", ExplorerSummary(graph)));
         Assert.EndsWith($"graph/arrangement/{S1.Id:D}", Navigation(context).Uri);
         Assert.True(Assert.Single(Navigation(context).History).Options.ReplaceHistoryEntry);
-        Assert.DoesNotContain("Could not load", graph.Markup);
+        Assert.DoesNotContain("Could not open", graph.Markup);
     }
 
     [Fact]
