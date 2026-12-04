@@ -799,6 +799,41 @@ public sealed class ArrangementStoreTests
         Assert.Equal(Hash(leaving), await FingerprintAsync(scenario, [scenario.Hub], "outgoing"));
     }
 
+    private static string P(string edge) => "p:" + Scenario.TraversalEdgeKey(edge).StorageKey;
+
+    private static string R(Guid id) => "r:" + id.ToString("D");
+
+    [Fact]
+    public async Task Incoming_and_both_fingerprints_read_runtime_relationships_and_count_each_once()  // ADR 0050
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var __ = scenario;
+        var contributions = new ContributionStore(scenario.Db);
+        var meaning = RelationshipMeaning.Published(Scenario.TraversalType);
+        var into = (await contributions.ApplyAsync(scenario.Actor, new CreateRelationship(Spoke(7), Spoke(0), meaning), None)).Id;
+        var between = (await contributions.ApplyAsync(scenario.Actor, new CreateRelationship(Spoke(0), Spoke(1), meaning), None)).Id;
+
+        // s0 has the hub's edge and s7's runtime relationship coming in; its outgoing s0-s1 and `between` are left out.
+        Assert.Equal(Hash([P("hub-s0"), R(into)]), await FingerprintAsync(scenario, [Spoke(0)], "incoming"));
+        Assert.Equal(Hash([P("hub-s1"), P("s0-s1"), R(between)]), await FingerprintAsync(scenario, [Spoke(1)], "incoming"));
+        // With s0 and s1 held, s0-s1 and `between` join two held keys and each counts once.
+        Assert.Equal(Hash([P("hub-s0"), P("hub-s1"), P("s0-s1"), R(into), R(between)]),
+            await FingerprintAsync(scenario, [Spoke(0), Spoke(1)], "both"));
+    }
+
+    [Fact]
+    public async Task A_runtime_self_loop_counts_once_in_every_direction()  // ADR 0050
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var __ = scenario;
+        var loop = (await new ContributionStore(scenario.Db).ApplyAsync(scenario.Actor,
+            new CreateRelationship(Spoke(9), Spoke(9), RelationshipMeaning.Published(Scenario.TraversalType)), None)).Id;
+
+        Assert.Equal(Hash([R(loop)]), await FingerprintAsync(scenario, [Spoke(9)], "outgoing"));
+        Assert.Equal(Hash([P("hub-s9"), R(loop)]), await FingerprintAsync(scenario, [Spoke(9)], "incoming"));
+        Assert.Equal(Hash([P("hub-s9"), R(loop)]), await FingerprintAsync(scenario, [Spoke(9)], "both"));
+    }
+
     [Fact]
     public async Task Saving_an_arrangement_leaves_contribution_history_readable()
     {
@@ -864,7 +899,8 @@ public sealed class ArrangementStoreTests
         Assert.DoesNotContain(page.Items, item => item.Id == views.P2);
 
         var s1 = page.Items[0];
-        Assert.Equal(("Hub overview", "shared", true, false, false), (s1.Name, s1.Scope, s1.IsDefault, s1.Mine, s1.NewOrChanged));
+        // The reader has never opened S1, so it is new to them (B29).
+        Assert.Equal(("Hub overview", "shared", true, false, true), (s1.Name, s1.Scope, s1.IsDefault, s1.Mine, s1.NewOrChanged));
         Assert.Equal((scenario.Hub, "hub", true), (s1.Focus, s1.FocusLabel, s1.FocusAvailable));
         Assert.Equal(Manager, s1.LastSavedBy);
         var p1 = page.Items[1];
@@ -1066,6 +1102,132 @@ public sealed class ArrangementStoreTests
         var rest = await store.ListAsync(scenario.Actor, null, scenario.Hub, first.NextCursor, 100, None);
         Assert.Single(rest.Items);
         Assert.Null(rest.NextCursor);
+    }
+
+    // ---- Task 28 (B29): new or changed shared views ----
+
+    private static async Task<(Guid Id, bool NewOrChanged)[]> NewOrChangedAsync(ArrangementStore store, Actor viewer) =>
+        (await store.ListAsync(viewer, null, null, null, 50, None)).Items.Select(item => (item.Id, item.NewOrChanged)).ToArray();
+
+    private static Task<long> ViewMarks(Scenario scenario) =>
+        ScalarAsync<long>(scenario, "SELECT count(*) FROM workspace_state.arrangement_views");
+
+    [Fact]
+    public async Task A_shared_view_is_new_or_changed_until_the_reader_opens_it_and_again_once_it_is_saved()  // B29
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var _ = scenario;
+        var views = await ViewsAsync(scenario);
+
+        // Never opened: every shared view is new to every reader, and a personal one never is.
+        Assert.Equal([(views.S1, true), (views.P1, false), (views.S2, true)], await NewOrChangedAsync(views.Store, scenario.Actor));
+        Assert.Equal([(views.S1, true), (views.P2, false), (views.S2, true)], await NewOrChangedAsync(views.Store, Other));
+
+        // Opening S2's first page marks it for this reader only.
+        views.Clock.Now = views.Clock.Now.AddMinutes(1);
+        Assert.NotNull((await views.Store.OpenAsync(scenario.Actor, false, views.S2, null, None))!.Arrangement);
+        Assert.Equal([(views.S1, true), (views.P1, false), (views.S2, false)], await NewOrChangedAsync(views.Store, scenario.Actor));
+        Assert.Equal([(views.S1, true), (views.P2, false), (views.S2, true)], await NewOrChangedAsync(views.Store, Other));
+
+        // Opening a personal view, even one's own, records nothing.
+        await views.Store.OpenAsync(scenario.Actor, false, views.P1, null, None);
+        await views.Store.OpenAsync(scenario.Actor, false, views.P2, null, None);
+        Assert.Equal(1L, await ViewMarks(scenario));
+
+        // A manager saves S2 again: it is changed for the reader until they open it again.
+        views.Clock.Now = views.Clock.Now.AddMinutes(1);
+        await views.Store.SaveAsync(Manager, true, views.S2, Changes(scenario, 1, Spoke(0)), None);
+        Assert.Equal([(views.S1, true), (views.P1, false), (views.S2, true)], await NewOrChangedAsync(views.Store, scenario.Actor));
+        await views.Store.OpenAsync(scenario.Actor, false, views.S2, null, None);
+        Assert.Equal([(views.S1, true), (views.P1, false), (views.S2, false)], await NewOrChangedAsync(views.Store, scenario.Actor));
+        Assert.Equal(1L, await ViewMarks(scenario));
+
+        // The reader's own personal view saved again is still never marked.
+        views.Clock.Now = views.Clock.Now.AddMinutes(1);
+        await views.Store.SaveAsync(scenario.Actor, false, views.P1, Changes(scenario, 1, scenario.Hub), None);
+        Assert.False((await NewOrChangedAsync(views.Store, scenario.Actor)).Single(item => item.Id == views.P1).NewOrChanged);
+    }
+
+    [Fact]
+    public async Task A_view_marked_as_the_default_after_the_reader_opened_it_is_new_or_changed()  // B29
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var _ = scenario;
+        var views = await ViewsAsync(scenario);
+
+        // C has no view of their own, so opening the hub chooses its default, S1, which the views the open returns
+        // already show as seen.
+        var hub = await views.Store.OpenForEntityAsync(ReaderC, false, scenario.Hub, None);
+        Assert.Equal(views.S1, hub.Chosen);
+        Assert.Equal([(views.S1, false)], hub.Views!.Select(view => (view.Id, view.NewOrChanged)));
+        await views.Store.OpenAsync(ReaderC, false, views.S2, null, None);
+        Assert.Equal([(views.S1, false), (views.S2, false)], await NewOrChangedAsync(views.Store, ReaderC));
+
+        views.Clock.Now = views.Clock.Now.AddMinutes(1);
+        await views.Store.MarkDefaultAsync(Manager, true, views.S2, 1, None);
+        Assert.Equal([(views.S1, false), (views.S2, true)], await NewOrChangedAsync(views.Store, ReaderC));
+        var s0 = await views.Store.OpenForEntityAsync(ReaderC, false, Spoke(0), None);
+        Assert.Equal(views.S2, s0.Chosen);
+        Assert.Equal([(views.S2, false)], s0.Views!.Select(view => (view.Id, view.NewOrChanged)));
+        Assert.Equal([(views.S1, false), (views.S2, false)], await NewOrChangedAsync(views.Store, ReaderC));
+
+        // Opening the hub on the reader's own personal view opens nothing shared, so the default stays new to them.
+        var own = await views.Store.OpenForEntityAsync(scenario.Actor, false, scenario.Hub, None);
+        Assert.Equal(views.P1, own.Chosen);
+        Assert.Equal([(views.S1, true), (views.P1, false)], own.Views!.Select(view => (view.Id, view.NewOrChanged)));
+        Assert.Equal([(views.S1, true), (views.S2, true), (views.P1, false)], await NewOrChangedAsync(views.Store, scenario.Actor));
+    }
+
+    // R61: the view marks live outside the rebuildable projections and changed_at replays from the events' times, so a
+    // rebuild leaves every reader's marks as they were.
+    [Fact]
+    public async Task A_rebuild_leaves_what_is_new_or_changed_for_each_reader_as_it_was()  // B29, R61
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var _ = scenario;
+        var views = await ViewsAsync(scenario);
+        await views.Store.OpenAsync(scenario.Actor, false, views.S1, null, None);
+        views.Clock.Now = views.Clock.Now.AddMinutes(1);
+        await views.Store.OpenAsync(Other, false, views.S2, null, None);
+        views.Clock.Now = views.Clock.Now.AddMinutes(1);
+        await views.Store.MarkDefaultAsync(Manager, true, views.S2, 1, None);
+        Actor[] readers = [scenario.Actor, Other, ReaderC];
+        var before = new List<(Guid, bool)[]>();
+        foreach (var reader in readers) before.Add(await NewOrChangedAsync(views.Store, reader));
+        Assert.Equal([(views.S1, false), (views.S2, true), (views.P1, false)], before[0]);
+        Assert.Equal([(views.S1, true), (views.S2, true), (views.P2, false)], before[1]);
+
+        var replay = new ReplayStore(scenario.Db, scenario.Bundles);
+        var live = await replay.DescribeCurrentAsync(None);
+        var rebuilt = await replay.RebuildAsync(live.ThroughPosition, None);
+        await replay.SetWritesPausedAsync(true, None);
+        await replay.CutoverAsync(rebuilt.Generation, rebuilt.ThroughPosition, None);
+        await replay.SetWritesPausedAsync(false, None);
+        Assert.NotEqual(live.Generation, (await replay.DescribeCurrentAsync(None)).Generation);
+
+        for (var index = 0; index < readers.Length; index++)
+            Assert.Equal(before[index], await NewOrChangedAsync(views.Store, readers[index]));
+    }
+
+    // Two opens of one view by one reader can race to mark it. The later mark meets the earlier one's row, which its
+    // snapshot cannot see; the view still opens and stays marked.
+    [Fact]
+    public async Task A_view_opened_twice_at_once_by_one_reader_opens_both_times()  // B29
+    {
+        var (scenario, _) = await OpenAsync();
+        await using var _ = scenario;
+        var views = await ViewsAsync(scenario);
+        var elsewhere = new ArrangementStore(scenario.Db);
+        var raced = 0;
+        views.Store.BeforeSeen = async () =>
+        {
+            if (raced++ == 0) Assert.NotNull(await elsewhere.OpenAsync(scenario.Actor, false, views.S1, null, None));
+        };
+
+        Assert.NotNull((await views.Store.OpenAsync(scenario.Actor, false, views.S1, null, None))!.Arrangement);
+        Assert.Equal(1, raced);
+        Assert.Equal(1L, await ViewMarks(scenario));
+        Assert.False((await NewOrChangedAsync(views.Store, scenario.Actor)).Single(item => item.Id == views.S1).NewOrChanged);
     }
 
     private static string Hash(IEnumerable<string> identities) =>

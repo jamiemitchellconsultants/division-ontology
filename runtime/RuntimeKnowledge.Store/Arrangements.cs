@@ -34,6 +34,9 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
     /// <summary>Test hook, awaited just after the journal head lock is taken.</summary>
     internal Func<Task>? AfterLock { get; set; }
 
+    /// <summary>Test hook, awaited after an open's read and just before it marks a shared arrangement seen (B29).</summary>
+    internal Func<Task>? BeforeSeen { get; set; }
+
     /// <summary>How many relationship fingerprints this store has computed, for tests.</summary>
     internal int Fingerprints => _fingerprints;
     private int _fingerprints;
@@ -303,6 +306,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
     /// which carries the arrangement and starts with its focus; each page's <c>NextCursor</c> asks for the next.
     /// Null when the arrangement is unknown or deleted. A cursor issued before a new activation or a later version of
     /// the arrangement is refused with <c>staleCursor</c>, and one that is not this store's with <c>invalidCursor</c>.
+    /// The first page of a shared arrangement marks it seen by the viewer (B29).
     /// </summary>
     public async Task<ArrangementOpenPage?> OpenAsync(Actor viewer, bool canManage, Guid id, string? cursor,
         CancellationToken token)
@@ -329,7 +333,40 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
             if (resume.Gone > resume.Page * ArrangementGraph.PageSize) throw OpenCursor.Invalid();
             page = resume.Page;
         }
-        return await PageAsync(tx, state, id, row, ordered, page, resume?.Gone ?? 0, viewer, canManage, token);
+        var opened = await PageAsync(tx, state, id, row, ordered, page, resume?.Gone ?? 0, viewer, canManage, token);
+        if (page == 0) await MarkSeenAsync(tx, state, viewer, id, row, token);
+        return opened;
+    }
+
+    /// <summary>
+    /// B29: opening a shared arrangement's first page marks it seen by the reader, in the open's own repeatable-read
+    /// transaction, which commits for this one write. The mark records the <c>changed_at</c> this read saw, not the
+    /// clock, so a change committed after the read but stamped before it still shows as new or changed. A personal
+    /// arrangement is never marked. Another open of the same arrangement by the same reader that commits after this read
+    /// began makes this write a serialization failure; that open has already marked it, so this one leaves it and still
+    /// opens. Any other failure fails the open.
+    /// </summary>
+    private async Task MarkSeenAsync(NpgsqlTransaction tx, ProjectionState state, Actor viewer, Guid id,
+        StoredArrangement row, CancellationToken token)
+    {
+        if (row.Scope != "shared") return;
+        if (BeforeSeen is { } hook) await hook();
+        await tx.SaveAsync("seen", token);
+        try
+        {
+            await ExecuteAsync(tx, """
+                INSERT INTO workspace_state.arrangement_views (reader_issuer, reader_subject, arrangement_id, seen_at)
+                SELECT $2, $3, arrangement_id, changed_at
+                  FROM workspace_projection.arrangements
+                 WHERE generation = $1 AND arrangement_id = $4 AND scope = 'shared' AND NOT deleted
+                ON CONFLICT (reader_issuer, reader_subject, arrangement_id) DO UPDATE SET seen_at = EXCLUDED.seen_at
+                """, token, state.Generation, viewer.Issuer, viewer.Subject, id);
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.SerializationFailure)
+        {
+            await tx.RollbackAsync("seen", token);
+        }
+        await tx.CommitAsync(token);
     }
 
     /// <summary>Page <paramref name="page"/> of a live arrangement opened in <paramref name="ordered"/> order, after

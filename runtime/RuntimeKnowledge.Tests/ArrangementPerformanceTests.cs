@@ -31,7 +31,8 @@ public sealed class ArrangementPerformanceTests(ITestOutputHelper output)
         // The focus hub at (0, 0), then s0 ... s448 at x = index * 10, as ArrangementOpenTests holds them.
         var positions = Enumerable.Range(0, 450).Select(index =>
             new HeldPosition(index == 0 ? scenario.Hub : Scenario.TraversalKey($"s{index - 1}"), index * 10, 0)).ToArray();
-        ArrangementDraft Draft(int n) => new($"Performance {n}", "personal", scenario.Hub, "outgoing",
+        // Shared, so each timed page one also marks the arrangement seen by the reader (B29).
+        ArrangementDraft Draft(int n) => new($"Performance {n}", "shared", scenario.Hub, "outgoing",
             new ArrangementViewport(0, 0, 1), positions);
 
         // R21, R22: the fingerprint is read before the journal head lock. BeforeLock marks the end of that read,
@@ -42,12 +43,12 @@ public sealed class ArrangementPerformanceTests(ITestOutputHelper output)
         store.BeforeLock = () => { preparedMs = watch.Elapsed.TotalMilliseconds; return Task.CompletedTask; };
         store.AfterLock = () => { lockedMs = watch.Elapsed.TotalMilliseconds; return Task.CompletedTask; };
         store.BeforeCommit = () => { beforeCommitMs = watch.Elapsed.TotalMilliseconds; return Task.CompletedTask; };
-        var saved = await store.CreateAsync(scenario.Actor, false, Draft(0), None);       // warm-up
+        var saved = await store.CreateAsync(scenario.Actor, true, Draft(0), None);       // warm-up
         List<double> createMs = [], preLockMs = [], lockHoldMs = [], lockedUntilCommitMs = [];
         for (var n = 1; n <= Samples; n++)
         {
             watch.Restart();
-            await store.CreateAsync(scenario.Actor, false, Draft(n), None);
+            await store.CreateAsync(scenario.Actor, true, Draft(n), None);
             watch.Stop();
             createMs.Add(watch.Elapsed.TotalMilliseconds);
             preLockMs.Add(preparedMs);
@@ -121,7 +122,8 @@ public sealed class ArrangementPerformanceTests(ITestOutputHelper output)
         var store = new ArrangementStore(scenario.Db);
         var positions = Enumerable.Range(0, ArrangementPageSize).Select(index =>
             new HeldPosition(index == 0 ? scenario.Hub : Scenario.TraversalKey($"s{index - 1}"), index * 10, 0)).ToArray();
-        var saved = await store.CreateAsync(scenario.Actor, false, new ArrangementDraft("One page", "personal", scenario.Hub,
+        // Shared, so each timed open also marks the arrangement seen by the reader (B29).
+        var saved = await store.CreateAsync(scenario.Actor, true, new ArrangementDraft("One page", "shared", scenario.Hub,
             "outgoing", new ArrangementViewport(0, 0, 1), positions), None);
 
         var traversal = new TraversalRequest(scenario.Hub, "outgoing", MaxDepth: 1);

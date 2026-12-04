@@ -584,6 +584,25 @@ public sealed class ArrangementApiTests
     }
 
     [Fact]
+    public async Task A_shared_view_lists_as_new_or_changed_until_the_reader_opens_it()                   // B29
+    {
+        await using var api = await OpenAsync();
+        var views = await ViewsAsync(api);
+        var a = api.ClientWithToken(Read);
+
+        Assert.Equal([(views.S1, true), (views.P1, false), (views.S2, true)],
+            (await ListAsync(a)).Items.Select(item => (item.Id, item.NewOrChanged)));
+        using (var opened = await OpenPageAsync(a, views.S2, null)) await ReadOpenAsync(opened);
+        var hub = await ReadOpenAsync(await OpenForEntityAsync(api.ClientWithToken(Read, subject: "third-reader"), api.Scenario.Hub));
+        Assert.Equal([(views.S1, false)], hub.Views!.Select(view => (view.Id, view.NewOrChanged)));
+
+        Assert.Equal([(views.S1, true), (views.P1, false), (views.S2, false)],
+            (await ListAsync(a)).Items.Select(item => (item.Id, item.NewOrChanged)));
+        Assert.Equal([(views.S1, false), (views.S2, true)],
+            (await ListAsync(api.ClientWithToken(Read, subject: "third-reader"))).Items.Select(item => (item.Id, item.NewOrChanged)));
+    }
+
+    [Fact]
     public async Task Opening_an_entity_with_a_large_chosen_view_links_its_next_page()                     // B14, R38
     {
         await using var api = await OpenAsync();

@@ -54,7 +54,7 @@ public sealed partial class ArrangementStore
     /// Opens an entity on its best view (B13, R38): the viewer's newest personal arrangement for it, else its default,
     /// as the first page <see cref="OpenAsync"/> returns, with <c>Views</c> listing up to 100 of the entity's
     /// arrangements in the list's order. With neither, or when the entity is unavailable, <c>Chosen</c> is null and the
-    /// page holds only the views.
+    /// page holds only the views. A chosen shared arrangement is marked seen by the viewer, and listed so (B29).
     /// </summary>
     public async Task<ArrangementOpenPage> OpenForEntityAsync(Actor viewer, bool canManage, PublishedKey focus,
         CancellationToken token)
@@ -80,7 +80,10 @@ public sealed partial class ArrangementStore
             throw new InvalidOperationException("A listed arrangement is missing from the same read.");
         var page = await PageAsync(tx, state, chosen.Id, row, ArrangementGraph.Order(row.Positions, row.Focus), 0, 0,
             viewer, canManage, token);
-        return page with { Views = views, Chosen = chosen.Id };
+        await MarkSeenAsync(tx, state, viewer, chosen.Id, row, token);
+        // The views were read before the chosen one was marked seen, and are shown as they are now (B29).
+        var seen = views.Select(view => view.Id == chosen.Id ? view with { NewOrChanged = false } : view).ToArray();
+        return page with { Views = seen, Chosen = chosen.Id };
     }
 
     /// <summary>Every live arrangement the viewer may see, of <paramref name="focus"/> when it is given, in list order,
@@ -90,13 +93,18 @@ public sealed partial class ArrangementStore
     {
         state.RequireSnapshot();
         var rows = new List<(Guid Id, string Name, string Scope, Actor Owner, PublishedKey Focus, Actor SavedBy,
-            DateTimeOffset SavedAt, bool IsDefault)>();
+            DateTimeOffset SavedAt, bool IsDefault, bool NewOrChanged)>();
+        // B29: a shared arrangement is new or changed to the viewer until they open it, and again once it changes. A
+        // personal one never is. The marks are kept outside the generations, so they outlast a rebuild.
         await using (var command = Command(tx, """
                          SELECT a.arrangement_id, a.name, a.scope, a.owner_issuer, a.owner_subject, a.focus_key,
-                                a.saved_by_issuer, a.saved_by_subject, a.saved_at, d.arrangement_id IS NOT NULL
+                                a.saved_by_issuer, a.saved_by_subject, a.saved_at, d.arrangement_id IS NOT NULL,
+                                a.scope = 'shared' AND (v.seen_at IS NULL OR a.changed_at > v.seen_at)
                            FROM workspace_projection.arrangements a
                            LEFT JOIN workspace_projection.arrangement_defaults d
                              ON d.generation = a.generation AND d.arrangement_id = a.arrangement_id
+                           LEFT JOIN workspace_state.arrangement_views v
+                             ON v.reader_issuer = $2 AND v.reader_subject = $3 AND v.arrangement_id = a.arrangement_id
                           WHERE a.generation = $1 AND NOT a.deleted
                             AND (a.scope = 'shared' OR (a.owner_issuer = $2 AND a.owner_subject = $3))
                             AND ($4::text IS NULL OR a.focus_key = $4::text)
@@ -106,7 +114,7 @@ public sealed partial class ArrangementStore
                 rows.Add((reader.GetGuid(0), reader.GetString(1), reader.GetString(2),
                     new Actor(reader.GetString(3), reader.GetString(4)), KeyFromStorage(reader.GetString(5)),
                     new Actor(reader.GetString(6), reader.GetString(7)), reader.GetFieldValue<DateTimeOffset>(8),
-                    reader.GetBoolean(9)));
+                    reader.GetBoolean(9), reader.GetBoolean(10)));
 
         var focuses = rows.Select(row => row.Focus).DistinctBy(key => key.StorageKey, StringComparer.Ordinal).ToArray();
         var endpoints = focuses.Length == 0
@@ -116,7 +124,7 @@ public sealed partial class ArrangementStore
         {
             var endpoint = endpoints.GetValueOrDefault(row.Focus.StorageKey);
             return new ArrangementSummary(row.Id, row.Name, row.Scope, row.Focus, endpoint?.Label ?? row.Focus.Identifier,
-                row.SavedBy, row.SavedAt, row.IsDefault, endpoint?.Available ?? false, row.Owner == viewer, false);
+                row.SavedBy, row.SavedAt, row.IsDefault, endpoint?.Available ?? false, row.Owner == viewer, row.NewOrChanged);
         }).ToList();
         items.Sort((a, b) => ListCursor.Compare(ListCursor.Of(a), ListCursor.Of(b)));
         return items;

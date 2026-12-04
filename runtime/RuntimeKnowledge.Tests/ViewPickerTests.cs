@@ -236,6 +236,31 @@ public sealed class ViewPickerTests
         Assert.DoesNotContain("Theirs", picker.Markup);
     }
 
+    [Fact]
+    public void ANewOrChangedSharedViewIsMarkedInTheSummaryAndItsEntryInWords()                 // B29, Q5
+    {
+        using var context = PickerContext();
+        var calls = new Calls();
+        var fresh = S1 with { NewOrChanged = true };
+        var picker = Picker(context, calls, [fresh, P1], open: P1);
+
+        Assert.Equal("P1 · 2 views · new or changed", Summary(picker));
+        OpenPicker(picker);
+        Assert.Equal("· New or changed", Entry(picker, "S1").QuerySelector("[data-view-new]")!.TextContent.Trim());
+        Assert.Null(Entry(picker, "P1").QuerySelector("[data-view-new]"));
+        Assert.DoesNotContain("New or changed", Entry(picker, "P1").TextContent);
+
+        Assert.Equal("P1 · 2 views", Summary(Picker(context, calls, [S1, P1], open: P1)));
+        Assert.Equal("P1 · 100+ views · new or changed", Summary(Picker(context, calls, [fresh, P1], open: P1, more: true)));
+        Assert.Equal("No view open · 1 view · new or changed", Summary(context.Render<ViewPicker>(args => args
+            .Add(p => p.Views, new[] { fresh }).Add(p => p.Focus, Hub).Add(p => p.CanAutomatic, false))));
+        // Only a view the picker offers can be new or changed to the reader, and a personal one never is.
+        Assert.Equal("Automatic placement · 1 view",
+            Summary(Picker(context, calls, [P1 with { NewOrChanged = true }, S2 with { NewOrChanged = true }])));
+        Assert.Equal("P1 · loading views", Summary(Picker(context, calls, [fresh, P1], open: P1, loading: true)));
+        Assert.Equal("Automatic placement · views unavailable", Summary(Picker(context, calls, [fresh], unknown: true)));
+    }
+
     private static void AssertSummaryFocused(BunitContext context, IRenderedComponent<ViewPicker> picker)
     {
         var expected = ((ElementReference)typeof(ViewPicker).GetField("summary",

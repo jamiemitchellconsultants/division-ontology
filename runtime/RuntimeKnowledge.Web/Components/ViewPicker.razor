@@ -26,6 +26,10 @@
                             {
                                 <span class="graph-view-picker-default"> · Default</span>
                             }
+                            @if (IsNew(view))
+                            {
+                                <span class="graph-view-picker-new" data-view-new> · New or changed</span>
+                            }
                             <span class="graph-view-picker-saved">Saved by @view.LastSavedBy.Subject on @view.SavedAt.ToString("u")</span>
                         </button>
                     </li>
@@ -76,7 +80,12 @@
     private IEnumerable<ArrangementSummary> Shown => Loading ? [] : Views.Where(view => view.Focus == Focus && (view.Mine || view.Scope == Shared));
 
     // Without a drawn graph and an open view, nothing is placed, so the summary does not claim automatic placement (B24).
-    private string Label => $"{OpenName ?? (OpenId is null && !CanAutomatic ? "No view open" : "Automatic placement")} · {Count}";
+    private string Label => $"{OpenName ?? (OpenId is null && !CanAutomatic ? "No view open" : "Automatic placement")} · {Count}" +
+                            (!Unknown && Shown.Any(IsNew) ? " · new or changed" : "");
+
+    // B29: a shared view created, changed or newly made the default since the reader last opened it. A personal view is
+    // never marked, so the picker does not show a mark on one even if a list ever carried it.
+    private static bool IsNew(ArrangementSummary view) => view.NewOrChanged && view.Scope == Shared;
 
     private string Count
     {
