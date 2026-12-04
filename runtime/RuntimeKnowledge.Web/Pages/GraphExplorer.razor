@@ -62,12 +62,22 @@ else
             {
                 <button type="button" data-graph-undo-reset @ref="undoButton" @onclick="UndoResetLayout">Undo reset</button>
             }
+            @* B22: offered only while entities are marked as new to the reopened arrangement. *@
+            @if (NewToArrangement.Count > 0)
+            {
+                <button type="button" data-graph-dismiss-marks aria-describedby="graph-new-marks" @onclick="DismissNewMarks">Dismiss marks</button>
+            }
             @if (diagramAvailable || maximised)
             {
                 <button type="button" @ref="maximiseButton" @onclick="ToggleMaximise">@(maximised ? "Restore" : "Maximise")</button>
             }
         }
     </div>
+    @if (NewToArrangement.Count > 0)
+    {
+        @* Q5: what the marks mean, which Dismiss marks names as its description. *@
+        <p id="graph-new-marks" data-graph-new-marks>Entities marked (new) are new to this arrangement.</p>
+    }
 
     @if (ViewFocus is { } viewFocus)
     {
@@ -200,6 +210,7 @@ else
         <GraphDiagram @key="diagramAttempt" @ref="diagram" Exploration="view" Focus="focus" SelectedId="@current.SelectedId" Inspecting="current.InspectorOpen"
             ModulePath="@DiagramModulePath" OnRetry="RetryDiagram" OnFollow="Follow" OnInspect="Inspect"
             OnAvailability="available => { diagramAvailable = available; diagramFailed = !available; if (!available) moveStatus = null; }"
+            NewToArrangement="NewToArrangement"
             Memory="memory" OnMoved="Moved" OnHeld="() => { }" OnMoveCancelled="() => moveStatus = null" OnRendered="DiagramRendered" OnCandidates="OfferCandidates" OnLoadMore="LoadMoreNode" StopReason="@scheduler.Stop.ToString()"
             View="@(view.Generation == arrangementGeneration ? arrangementView : null)" />
     }
@@ -209,7 +220,8 @@ else
 @* The neighbour list and inspector follow the stage, so a maximised frame scrolls down to them. *@
 @if (!invalidEntry && frame is { View: var listView, Focus: var listFocus } shown)
 {
-    <GraphNeighbourList @ref="neighbours" Exploration="listView" Focus="listFocus" SelectedId="@shown.SelectedId" OnFollow="Follow" OnInspect="InspectNeighbour" />
+    <GraphNeighbourList @ref="neighbours" Exploration="listView" Focus="listFocus" SelectedId="@shown.SelectedId" OnFollow="Follow" OnInspect="InspectNeighbour"
+        NewToArrangement="NewToArrangement" />
     @if (shown.InspectorOpen)
     {
         <GraphInspector Exploration="listView" Focus="listFocus" SelectedId="@shown.SelectedId" OnFollow="Follow" OnClose="CloseInspector" OnMove="ArmMove"
@@ -369,6 +381,12 @@ else
         {
             focusPicker = false;
             await FocusPicker();
+        }
+        if (focusAfterDismiss)
+        {
+            focusAfterDismiss = false;
+            try { await focusDetails.FocusAsync(); }
+            catch (Exception problem) when (problem is JSException or InvalidOperationException) { }
         }
         if (!afterRestore) return;
         afterRestore = false;

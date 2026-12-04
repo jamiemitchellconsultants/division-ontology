@@ -73,6 +73,35 @@ public sealed class GraphDiagramUpdateTests
         Assert.Equal(new HashSet<PublishedKey> { B, C }, offered!.Nodes.ToHashSet());
     }
 
+    [Fact]
+    public void EntitiesNewToAnArrangementAreSentOnlyWhenTheListChanges()                       // B22
+    {
+        using var context = GraphTestContext.Create(new HttpClientHandler());
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = new GraphExploration(A, "outgoing", 1);
+        graph.Merge(A, Page(A, B, C));
+        var diagram = context.Render<GraphDiagram>(parameters => parameters
+            .Add(p => p.Exploration, graph).Add(p => p.Focus, A).Add(p => p.ModulePath, GraphDiagramModule.Path(0))
+            .Add(p => p.NewToArrangement, new HashSet<PublishedKey> { C }));
+        diagram.WaitForAssertion(() => Assert.Single(canvas.Invocations["render"]));
+        Assert.Equal(Ids(C), Marks(Sent(canvas)));
+
+        // More of the exploration, with the same marks: the list is not sent again.
+        graph.MarkExpanding(B);
+        graph.Merge(B, Page(B, D));
+        diagram.Render(parameters => parameters.Add(p => p.NewToArrangement, new HashSet<PublishedKey> { C }));
+        diagram.WaitForAssertion(() => Assert.Equal(2, canvas.Invocations["render"].Count));
+        Assert.Equal(JsonValueKind.Null, Sent(canvas).GetProperty("newToArrangement").ValueKind);
+
+        // Only the marks change: the diagram renders again to send the new list, here an empty one.
+        diagram.Render(parameters => parameters.Add(p => p.NewToArrangement, new HashSet<PublishedKey>()));
+        diagram.WaitForAssertion(() => Assert.Equal(3, canvas.Invocations["render"].Count));
+        Assert.Empty(Marks(Sent(canvas)));
+    }
+
+    private static string[] Marks(JsonElement model) =>
+        model.GetProperty("newToArrangement").EnumerateArray().Select(id => id.GetString()!).ToArray();
+
     private static IRenderedComponent<GraphDiagram> Render(BunitContext context, GraphExploration graph) =>
         context.Render<GraphDiagram>(parameters => parameters
             .Add(p => p.Exploration, graph).Add(p => p.Focus, A).Add(p => p.ModulePath, GraphDiagramModule.Path(0)));

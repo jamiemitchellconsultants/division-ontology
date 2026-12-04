@@ -273,8 +273,14 @@ export function createRenderer(cy, callbacks, options = {}) {
   let pendingNodes = [], pendingEdges = [], scheduled = null, needsFit = false, disposed = false, lastReport = null;
   let moving = false, fitting = false, pendingFly = null, forceReport = false;
   let held = {}, heldIds = new Set(), armedId = null;
+  // Entities new to a reopened arrangement (B22). A model carries the whole list only when it changed.
+  let marked = new Set();
 
   const nodeClasses = (element, node) => {
+    const isNew = marked.has(node.id);
+    element.toggleClass('new-to-arrangement', isNew);
+    // The mark is in the label too, so it never relies on the border alone (Q5).
+    element.data('label', isNew ? newLabel(node.label) : node.label);
     element.toggleClass('focus', node.id === model.focus);
     element.toggleClass('busy', Boolean(node.busy));
     element.toggleClass('expanding', node.expansion === 'Expanding');
@@ -480,6 +486,7 @@ export function createRenderer(cy, callbacks, options = {}) {
         parents = {};
         held = {};
         heldIds = new Set();
+        marked = new Set();
         armedId = null;
         pendingNodes = [];
         pendingEdges = [];
@@ -497,6 +504,12 @@ export function createRenderer(cy, callbacks, options = {}) {
       const previous = model;
       model = { generation: next.generation, revision: next.revision, focus: next.focus, selectedId: next.selectedId };
       const restyle = new Set([previous?.focus, previous?.selectedId, next.focus, next.selectedId].filter(Boolean));
+      if (Array.isArray(next.newToArrangement)) {
+        const now = new Set(next.newToArrangement);
+        for (const id of marked) if (!now.has(id)) restyle.add(id);
+        for (const id of now) if (!marked.has(id)) restyle.add(id);
+        marked = now;
+      }
       cy.batch(() => {
         for (const node of next.nodes) {
           const known = nodesById.has(node.id);
@@ -591,6 +604,13 @@ export function createRenderer(cy, callbacks, options = {}) {
   };
 }
 
+// The entity's name, on the label's first line, ends with "(new)"; the source line below it stays as it was.
+export function newLabel(label) {
+  const lines = String(label ?? '').split('\n');
+  lines[0] = `${lines[0]} (new)`;
+  return lines.join('\n');
+}
+
 // Labels smaller than this many CSS pixels on screen are not drawn (B11). The label stays in each
 // element's data, so text reappears as the reader zooms back in. Cytoscape compares the threshold
 // with font-size × 2^ceil(log2(zoom × devicePixelRatio)), in device pixels, so it is scaled by the
@@ -623,6 +643,8 @@ export function diagramStyles(ink, paper, pixelRatio = 1) {
       'background-position-x': '100%', 'background-position-y': '0%', 'background-clip': 'none', 'background-fit': 'none'
     } },
     { selector: 'node.failed', style: { 'border-style': 'dashed' } },
+    // B22: an entity new to a reopened arrangement. Dotted, so it does not rely on colour, and in the ink colour.
+    { selector: 'node.new-to-arrangement', style: { 'border-style': 'dotted', 'border-width': 3, 'border-color': ink } },
     { selector: 'edge.workspace', style: {
       'line-style': 'dashed'
     } },

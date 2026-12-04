@@ -1015,3 +1015,56 @@ test('moving a held node out of a cell an automatically placed node shares keeps
     assert.notEqual(cellKey(cy.getElementById('d').position()), cellKey(spot));
   } finally { renderer.dispose(); cy.destroy(); }
 });
+
+test('nodes new to an arrangement are marked with a class and an "(new)" label until a later list leaves them out', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']], { newToArrangement: ['c'] }));
+    flush();
+    const c = cy.getElementById('c');
+    assert.equal(c.hasClass('new-to-arrangement'), true);
+    assert.equal(c.data('label'), 'c (new)');
+    assert.equal(cy.getElementById('b').hasClass('new-to-arrangement'), false);
+    assert.equal(cy.getElementById('b').data('label'), 'b');
+
+    // A model without the list leaves the marks as they are, even when it resends the node.
+    renderer.render({ ...modelOf(1, 2, ['c'], []), focus: 'a' });
+    flush();
+    assert.equal(c.hasClass('new-to-arrangement'), true);
+    assert.equal(c.data('label'), 'c (new)');
+
+    renderer.render({ ...modelOf(1, 3, [], []), focus: 'a', newToArrangement: [] });
+    flush();
+    assert.equal(c.hasClass('new-to-arrangement'), false);
+    assert.equal(c.data('label'), 'c');
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('the "(new)" mark ends the entity name on the first line, and applies to a node that arrives later', async () => {
+  const { cy, renderer, flush } = await headlessRenderer();
+  try {
+    renderer.render(modelOf(1, 1, ['a'], [], { newToArrangement: ['d'] }));
+    flush();
+    const later = modelOf(1, 2, ['a', 'd'], [['a', 'd']]);
+    later.nodes[1].label = 'Order\nfixture/sales';
+    renderer.render(later);
+    flush();
+    const d = cy.getElementById('d');
+    assert.equal(d.hasClass('new-to-arrangement'), true);
+    assert.equal(d.data('label'), 'Order (new)\nfixture/sales');
+    // A new exploration starts without marks.
+    renderer.render(modelOf(2, 1, ['a', 'd'], [['a', 'd']]));
+    flush();
+    assert.equal(cy.getElementById('d').hasClass('new-to-arrangement'), false);
+    assert.equal(cy.getElementById('d').data('label'), 'd');
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
+test('an entity new to an arrangement has a 3px dotted border in the ink colour, not a colour of its own', async () => {
+  const { diagramStyles } = await import(new URL('graph-diagram.mjs', web));
+  const styles = diagramStyles('#111111', '#ffffff');
+  const mark = styles.find(rule => rule.selector === 'node.new-to-arrangement');
+  assert.deepEqual(mark?.style, { 'border-style': 'dotted', 'border-width': 3, 'border-color': '#111111' });
+  // The inspected outline still wins its colour and width when an inspected entity is also new.
+  assert.ok(styles.findIndex(rule => rule.selector === 'node.inspected') > styles.indexOf(mark));
+});

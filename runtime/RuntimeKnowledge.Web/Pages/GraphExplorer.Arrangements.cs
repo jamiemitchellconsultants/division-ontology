@@ -97,6 +97,39 @@ public partial class GraphExplorer
             $"{WorkspaceLinks.Graph(current.Focus)}?direction={direction}");
     }
 
+    // B22: what the open arrangement's exploration has drawn that the record does not hold, while the session marks new
+    // entities (from a changed last page until the reader dismisses the marks, saves, follows or leaves the saved view).
+    // The saved entities arrive with the arrangement's pages, so everything else was placed by expansion. Computed again
+    // only when the exploration grows or the open record changes.
+    private static readonly IReadOnlySet<PublishedKey> NoMarks = new HashSet<PublishedKey>();
+    private (GraphExploration View, long Revision, ArrangementRecord Record, IReadOnlySet<PublishedKey> Keys)? newMarks;
+
+    private IReadOnlySet<PublishedKey> NewToArrangement
+    {
+        get
+        {
+            if (!arrangements.MarkingNew || frame is not { } current || current.View.Generation != arrangementGeneration ||
+                arrangements.Open is not { } open)
+                return NoMarks;
+            if (newMarks is { } cached && cached.View == current.View && cached.Revision == current.View.Revision &&
+                ReferenceEquals(cached.Record, open))
+                return cached.Keys;
+            var held = open.Positions.Select(position => position.Key).ToHashSet();
+            var keys = current.View.Nodes.Keys.Where(key => !held.Contains(key)).ToHashSet();
+            newMarks = (current.View, current.View.Revision, open, keys);
+            return keys;
+        }
+    }
+
+    // B22, Q5: the Dismiss marks button goes with the marks, so focus moves to Inspect focus on the same toolbar.
+    private bool focusAfterDismiss;
+
+    private void DismissNewMarks()
+    {
+        arrangements.DismissNewMarks();
+        focusAfterDismiss = true;
+    }
+
     // Q5: where focus goes when the control that had it has gone and nothing else on the page takes it.
     private bool focusPicker;
     private Task FocusPicker() => viewPicker?.FocusSummaryAsync() ?? Task.CompletedTask;

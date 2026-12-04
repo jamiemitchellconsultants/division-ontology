@@ -39,6 +39,8 @@ else
     // The saved view of an opened arrangement. It is sent with the first render of its exploration, and the diagram
     // opens on it instead of fitting (B14).
     [Parameter] public ArrangementViewport? View { get; set; }
+    // B22: entities the open arrangement does not hold that expansion placed after it reopened changed. The diagram marks them.
+    [Parameter] public IReadOnlyCollection<PublishedKey>? NewToArrangement { get; set; }
 
     public sealed record GraphPoint(double X, double Y);
     public sealed record GraphViewport(GraphPoint Pan, double Zoom);
@@ -49,7 +51,7 @@ else
     private sealed record DiagramNode(string Id, string Label, string Expansion, bool Busy);
     private sealed record DiagramEdge(string Id, string Source, string Target, string Label, string Origin, bool Parallel);
     private sealed record DiagramModel(long Generation, long Revision, string Focus, string? SelectedId, DiagramNode[] Nodes, DiagramEdge[] Edges,
-        Dictionary<string, GraphPoint> Held, ArrangementViewport? View);
+        Dictionary<string, GraphPoint> Held, ArrangementViewport? View, string[]? NewToArrangement);
 
     private ElementReference host;
     private DotNetObjectReference<GraphDiagram>? callbacks;
@@ -57,6 +59,8 @@ else
     private GraphExploration? rendered;
     private long renderedRevision, renderedMemory = -1;
     private readonly Dictionary<PublishedKey, HeldPoint> sentHeld = [];
+    // The marks the diagram has for this exploration, so the whole list is sent again only when it changes.
+    private readonly HashSet<PublishedKey> sentNew = [];
     private PublishedKey? renderedFocus;
     private string? expectedMove;
     private bool armed;
@@ -112,7 +116,8 @@ else
             while (!disposed && !failed && (rendered != Exploration || renderedRevision != Exploration.Revision ||
                 renderedFocus != Focus || renderedSelection != SelectedId ||
                 renderedMemory != (Memory?.Revision ?? 0) ||
-                renderedStop != StopReason || renderedStopGeneration != Exploration.Generation))
+                renderedStop != StopReason || renderedStopGeneration != Exploration.Generation ||
+                !sentNew.SetEquals(NewToArrangement ?? [])))
             {
                 var view = Exploration;
                 var revision = view.Revision;
@@ -166,6 +171,7 @@ else
             sentKeys.Clear();
             pairs.Clear();
             sentHeld.Clear();
+            sentNew.Clear();
         }
 
         var nodes = new List<DiagramNode>();
@@ -221,7 +227,15 @@ else
                     sentHeld[key] = point;
                     held[Id(key)] = new GraphPoint(point.X, point.Y);
                 }
-        return new(view.Generation, view.Revision, Id(focus), selection, [.. nodes], [.. edges], held, opening);
+        // Null tells the diagram its marks are unchanged; a list, even an empty one, replaces them.
+        string[]? marks = null;
+        if (!sentNew.SetEquals(NewToArrangement ?? []))
+        {
+            sentNew.Clear();
+            sentNew.UnionWith(NewToArrangement ?? []);
+            marks = [.. sentNew.Select(Id)];
+        }
+        return new(view.Generation, view.Revision, Id(focus), selection, [.. nodes], [.. edges], held, opening, marks);
 
         void SendNode(PublishedKey key)
         {

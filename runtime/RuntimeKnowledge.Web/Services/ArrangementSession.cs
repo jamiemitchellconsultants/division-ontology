@@ -45,10 +45,22 @@ public sealed class ArrangementSession
 
     public void Opened(ArrangementRecord record) => Open = record;
 
-    /// <summary>Says what a last page's <paramref name="change"/> reports, or nothing when nothing changed.</summary>
-    public void SayChanges(ArrangementChange? change) => ChangeNotice = DescribeChange(change);
+    /// <summary>Says what a last page's <paramref name="change"/> reports, or nothing when nothing changed, and starts
+    /// marking entities new to the arrangement when it changed (B22).</summary>
+    public void SayChanges(ArrangementChange? change) =>
+        (ChangeNotice, MarkingNew) = (DescribeChange(change), change is { Changed: true });
 
-    public void ForgetChanges() => ChangeNotice = null;
+    /// <summary>Forgets the change notice and the marks on entities new to the arrangement: the reader left the saved
+    /// view, saved it, or another view replaced it (B22, B30).</summary>
+    public void ForgetChanges() => (ChangeNotice, MarkingNew) = (null, false);
+
+    /// <summary>Whether entities the open arrangement does not hold are marked as new to it (B22): from a last page that
+    /// says its entities changed until the reader dismisses the marks, saves or follows an entity, or another view
+    /// replaces it (<see cref="ForgetChanges"/>).</summary>
+    public bool MarkingNew { get; private set; }
+
+    /// <summary>The reader dismissed the marks (B22). The change notice stays.</summary>
+    public void DismissNewMarks() => MarkingNew = false;
 
     /// <summary>The open arrangement's focus is no longer available, so nothing of it is drawn (B24).</summary>
     public void FocusUnavailable(PublishedKey focus) => UnavailableFocus = focus;

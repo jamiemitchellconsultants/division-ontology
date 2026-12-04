@@ -34,6 +34,25 @@ public sealed class ArrangementSessionTests
     }
 
     [Fact]
+    public void EntitiesAreMarkedNewOnlyAfterAChangedLastPageAndUntilDismissedOrForgotten()       // B22
+    {
+        var session = new ArrangementSession();
+        session.SayChanges(new ArrangementChange(false, 0));
+        Assert.False(session.MarkingNew);
+
+        session.SayChanges(new ArrangementChange(true, 0));
+        Assert.True(session.MarkingNew);
+        session.DismissNewMarks();
+        Assert.False(session.MarkingNew);
+        // Dismissing the marks leaves the change notice alone.
+        Assert.Equal(Changed, session.ChangeNotice);
+
+        session.SayChanges(new ArrangementChange(true, 1));
+        session.ForgetChanges();
+        Assert.False(session.MarkingNew);
+    }
+
+    [Fact]
     public void AnUnavailableFocusIsKeptUntilAGraphIsDrawnAgain()
     {
         var session = new ArrangementSession();
