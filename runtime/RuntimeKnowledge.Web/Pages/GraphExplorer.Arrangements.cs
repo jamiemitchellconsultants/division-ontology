@@ -44,13 +44,18 @@ public partial class GraphExplorer
         var positions = drawn.Select(node => memory.Held.TryGetValue(node.Key, out var held)
             ? new HeldPosition(node.Key, held.X, held.Y)
             : new HeldPosition(node.Key, node.Value.X, node.Value.Y)).ToList();
-        capturedLayoutChanges = layoutChanges;
+        capturedRevision = memory.Revision;
         return new ArrangementDraftParts(current.Focus, current.View.Direction, view, positions);
     }
 
+    // The layout memory's revision when the last save captured the screen. Moves, resets and undos all move it on.
+    private long capturedRevision = -1;
+
     // B8: the saved arrangement is the open one, and every entity it holds is held. The view stays as it is. R63: a save
     // defines the view, so what it left out (a held entity not drawn, such as one no longer available or hidden by a
-    // direction change) is no longer held either, and nothing is left unsaved (B15).
+    // direction change) is no longer held either, and nothing is left unsaved (B15). R69: that holds only while the
+    // layout is still the one captured. A move, reset or undo made while the save was on its way wins on screen and stays
+    // unsaved; the saved record and its version are applied either way.
     private void ArrangementSaved(ArrangementRecord record)
     {
         if (disposed) return;
@@ -58,7 +63,7 @@ public partial class GraphExplorer
         // What was saved is what is on screen now, so it has not changed since.
         arrangements.ForgetChanges();
         memory.ForgetUndo();
-        if (capturedLayoutChanges == layoutChanges)
+        if (memory.Revision == capturedRevision)
             memory.Replace(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
         // R19: the address names the arrangement that is open now, so a refresh or a copied address opens it, not the
         // graph or arrangement the reader started from. The route entry is the new address already, so arriving there
@@ -275,15 +280,16 @@ public partial class GraphExplorer
     // its controls offer what needs no graph (Delete, for whoever may change it), and the picker lists the views of its
     // focus. Whatever graph was on screen goes, with its explorer history, as when a link names an arrangement that is gone
     // (B12). The held positions become the record's, as any open makes them, so the open arrangement and the held
-    // positions agree; a restart of the same version keeps the reader's moves (R16).
+    // positions agree; a restart keeps the reader's moves (R16, R68).
     private void ShowUnavailableFocus(ArrangementOpenPage page, bool keepHeld, bool picked)
     {
         var record = page.Arrangement ?? throw new WorkspaceApiException(System.Net.HttpStatusCode.BadGateway,
             detail: "The arrangement's first page did not describe the arrangement.");
-        HoldSavedPositions(record, keepHeld);
+        var again = OpensAgain(record, keepHeld);
+        var opened = HoldSavedPositions(record, keepHeld);
         // Q5: the graph and the toolbar control that had focus (Reload, say) go, so focus moves to the picker.
         focusPicker = frame is not null;
-        arrangements.Opened(record);
+        arrangements.Opened(opened);
         arrangementNotice = null;
         arrangements.ForgetChanges();
         scheduler.Cancel();
@@ -296,25 +302,36 @@ public partial class GraphExplorer
         maximised = false;
         frameStatus = null;
         arrangements.FocusUnavailable(record.Focus);
-        if (picked) ListViewsAgain();
+        if (picked || again) ListViewsAgain();
         else ListViews(record.Focus);
     }
 
-    // Opening replaces any held positions (B14). A restart (keepHeld) of the same saved version this route entry already
-    // opened keeps what the reader has moved since, because those positions started as this record's (R16).
-    private void HoldSavedPositions(ArrangementRecord record, bool keepHeld)
+    // A restart (keepHeld: Reload, a save's refresh, Retry or a new snapshot) of the arrangement already open.
+    private bool OpensAgain(ArrangementRecord record, bool keepHeld) => keepHeld && arrangements.Open?.Id == record.Id;
+
+    // Opening replaces any held positions (B14), and returns the record that is open now. A restart of the same saved
+    // version keeps what the reader has moved since, because those positions started as this record's (R16). R68: a
+    // restart that finds a newer version (saved or renamed elsewhere meanwhile) keeps them too while the layout has
+    // unsaved changes, without asking: the version opened stays the one a save is checked against, so the reader's next
+    // Save meets the conflict and its choices (B20). Only the newer name and default flag are taken, as after a refused
+    // rename. With nothing unsaved the newer version opens as any open does.
+    private ArrangementRecord HoldSavedPositions(ArrangementRecord record, bool keepHeld)
     {
-        var restart = keepHeld && arrangements.Open is { } open && open.Id == record.Id && open.Version == record.Version;
-        if (!restart)
-            memory.Replace(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
+        if (OpensAgain(record, keepHeld) && arrangements.Open is { } open)
+        {
+            if (open.Version == record.Version) return record;
+            if (Unsaved) return open with { Name = record.Name, IsDefault = record.IsDefault };
+        }
+        memory.Replace(record.Positions.Select(position => (position.Key, new HeldPoint(position.X, position.Y))));
+        return record;
     }
 
     private GraphExploration ApplyArrangement(ArrangementOpenPage page, bool keepHeld, bool entry, bool picked = false)
     {
         var record = page.Arrangement ?? throw new WorkspaceApiException(System.Net.HttpStatusCode.BadGateway,
             detail: "The arrangement's first page did not describe the arrangement.");
-        HoldSavedPositions(record, keepHeld);
-        arrangements.Opened(record);
+        var again = OpensAgain(record, keepHeld);
+        arrangements.Opened(HoldSavedPositions(record, keepHeld));
         arrangementNotice = null;
         arrangements.ForgetChanges();
         arrangements.ForgetUnavailableFocus();
@@ -330,8 +347,9 @@ public partial class GraphExplorer
         arrangementView = record.Viewport;
         arrangementPaged = false;
         frame = entry ? EntryFrame(view, record.Focus) : new(view, record.Focus, WorkspaceLinks.GraphNodeId(record.Focus));
-        // R43: a view picked at the same focus still lists the views again, as opening one by link does.
-        if (picked) ListViewsAgain();
+        // R43: a view picked at the same focus still lists the views again, as opening one by link does. So does opening
+        // the open view again: the open marked it seen, so a shared view listed as new or changed no longer is (B29).
+        if (picked || again) ListViewsAgain();
         else ListViews(record.Focus);
         return view;
     }

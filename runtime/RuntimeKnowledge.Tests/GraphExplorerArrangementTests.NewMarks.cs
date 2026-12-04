@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Bunit;
 using RuntimeKnowledge.Contracts;
+using RuntimeKnowledge.Web.Components;
 using RuntimeKnowledge.Web.Pages;
 using RuntimeKnowledge.Web.Services;
 using Xunit;
@@ -72,6 +73,24 @@ public sealed partial class GraphExplorerArrangementTests
         Button(graph, "Maximise").Click();
         graph.WaitForAssertion(() => Assert.Equal("true", graph.Find(".graph-explorer").GetAttribute("data-graph-maximised")));
         Assert.NotNull(graph.Find($".graph-stage .actions {DismissMarks}"));
+    }
+
+    [Fact]
+    public void TheInspectorNamesAnEntityNewToTheArrangement()                                    // B22, Q5
+    {
+        var api = LateHandler(changed: true);
+        using var context = GraphTestContext.Create(api);
+        var canvas = GraphTestContext.SetupDiagram(context);
+        var graph = MarkedLate(context, canvas);
+        var diagram = graph.FindComponent<GraphDiagram>().Instance;
+
+        graph.InvokeAsync(() => diagram.InspectGraphItem(WorkspaceLinks.GraphNodeId(Late))).GetAwaiter().GetResult();
+        // The test server describes every entity as "Order".
+        graph.WaitForAssertion(() => Assert.Equal("Order · fixture/ecommerce (new)", graph.Find("section[aria-label='Graph details'] h3").TextContent.Trim()));
+
+        // The focus is saved in the arrangement, so it is not new to it.
+        graph.InvokeAsync(() => diagram.InspectGraphItem(WorkspaceLinks.GraphNodeId(Hub))).GetAwaiter().GetResult();
+        graph.WaitForAssertion(() => Assert.Equal("Order · fixture/ecommerce", graph.Find("section[aria-label='Graph details'] h3").TextContent.Trim()));
     }
 
     [Fact]

@@ -590,4 +590,158 @@ public sealed partial class GraphExplorerArrangementTests
         graph.WaitForAssertion(() => Assert.Equal(ArrangementId, OpenRecord(graph)?.Id));
         Assert.Equal("", UnsavedMarker(graph));
     }
+
+    // ---- Final wave (R68, R69, B15 leaving to another explorer route, B29 re-listing) ----
+
+    private static void SaveANoteOnTheFocus(IRenderedComponent<GraphExplorer> graph)
+    {
+        graph.WaitForElement("button[data-graph-inspect-focus]").Click();
+        graph.WaitForElement("button[data-graph-editor='add-note']").Click();
+        graph.WaitForElement("form textarea").Change("Check the hand-off.");
+        graph.Find("form").Submit();
+        graph.WaitForElement("button[data-graph-saved-record]");
+    }
+
+    // P1 opens at version 1; every later open finds `newer`, saved and renamed elsewhere. A save is refused unless it names
+    // the version the server holds.
+    private static ArrangementHandler ReopensNewer(ArrangementRecord newer)
+    {
+        var opened = 0;
+        return new ArrangementHandler(_ => Json(Interlocked.Increment(ref opened) == 1 ? PageOne() : PageOne(null, newer)),
+            _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true,
+            List = ListOf(Summary(Record), Summary(S1)),
+            Fetch = () => Task.FromResult(Json(newer)),
+            Save = changes => changes.ExpectedVersion == newer.Version
+                ? Json(new ArrangementSaved(ArrangementId, changes.ExpectedVersion + 1, 1))
+                : Problem(HttpStatusCode.Conflict, "versionConflict")
+        };
+    }
+
+    private static readonly ArrangementRecord RenamedNewer = Record with
+        { Version = 2, Name = "Ordering view (team)", IsDefault = true, Positions = [new(Hub, 0, 0), new(A, 40, 40), new(B, 20, 0), new(C, 30, 0)] };
+
+    private static void WaitUntilReopened(IRenderedComponent<GraphExplorer> graph, ArrangementHandler api)
+    {
+        graph.WaitForAssertion(() => Assert.Equal(2, api.Opens.Count(open => open.Cursor is null)));
+        graph.WaitForAssertion(() => Assert.DoesNotContain("Loading the arrangement…", graph.Markup));
+    }
+
+    [Fact]
+    public void AReloadThatFindsANewerVersionKeepsUnsavedPositionsAndTheOpenedVersionForSaving()  // B15, B20, R68
+    {
+        var api = ReopensNewer(RenamedNewer);
+        using var context = GraphTestContext.Create(api);
+        var graph = MovedOnP1(context, api);
+        var memory = graph.FindComponent<GraphDiagram>().Instance.Memory!;
+
+        // A contribution saved here reloads the open arrangement (B6), which someone else has saved and renamed since.
+        SaveANoteOnTheFocus(graph);
+        WaitUntilReopened(graph, api);
+
+        Assert.Equal(new HeldPoint(15, 0), memory.Held[A]);
+        Assert.Equal("Unsaved changes", UnsavedMarker(graph));
+        Assert.Equal((1, "Ordering view (team)", true), (OpenRecord(graph)!.Version, OpenRecord(graph)!.Name, OpenRecord(graph)!.IsDefault));
+        Assert.Empty(LeaveChoices(graph));
+
+        Button(graph, "Save").Click();
+
+        graph.WaitForAssertion(() => Assert.Equal(ChangedSinceOpened, ConflictHeading(graph)));
+        Assert.Equal(1, Assert.Single(api.Saves).Changes.ExpectedVersion);
+        Assert.Equal(new HeldPoint(15, 0), memory.Held[A]);
+    }
+
+    [Fact]
+    public void AReloadThatFindsANewerVersionWithNothingUnsavedOpensTheNewerVersion()              // B14, R68
+    {
+        var api = ReopensNewer(RenamedNewer);
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), SavedPositions);
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        var memory = graph.FindComponent<GraphDiagram>().Instance.Memory!;
+
+        SaveANoteOnTheFocus(graph);
+        WaitUntilReopened(graph, api);
+
+        graph.WaitForAssertion(() => Assert.Equal(2, OpenRecord(graph)?.Version));
+        Assert.Equal(new HeldPoint(40, 40), memory.Held[A]);
+        Assert.Equal("", UnsavedMarker(graph));
+    }
+
+    [Fact]
+    public void AMoveMadeWhileASaveIsInFlightSurvivesTheSaveAndStaysUnsaved()                    // B15, R63, R69
+    {
+        using var gate = new ManualResetEventSlim();
+        var api = new ArrangementHandler(_ => Json(PageOne()), _ => Json(PageTwo()), Traverse)
+        {
+            Save = changes =>
+            {
+                gate.Wait(TimeSpan.FromSeconds(10));
+                return Json(new ArrangementSaved(ArrangementId, changes.ExpectedVersion + 1, 1));
+            }
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), SavedPositions);
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        var memory = graph.FindComponent<GraphDiagram>().Instance.Memory!;
+
+        Button(graph, "Save").Click();
+        graph.WaitForAssertion(() => Assert.Single(api.Saves));
+        Move(graph, A, 15, 0).GetAwaiter().GetResult();
+        gate.Set();
+
+        graph.WaitForAssertion(() => Assert.Equal(2, OpenRecord(graph)?.Version));
+        Assert.Equal(new HeldPoint(15, 0), memory.Held[A]);
+        graph.WaitForAssertion(() => Assert.Equal("Unsaved changes", UnsavedMarker(graph)));
+    }
+
+    [Fact]
+    public void DiscardingToAnotherEntitysGraphLeavesNoHeldPositionsBehind()                      // B6, B15, R60
+    {
+        var api = P1AndS1();
+        using var context = GraphTestContext.Create(api);
+        var graph = MovedOnP1(context, api);
+        var memory = graph.FindComponent<GraphDiagram>().Instance.Memory!;
+
+        graph.InvokeAsync(() => Navigation(context).NavigateTo(WorkspaceLinks.Graph(C))).GetAwaiter().GetResult();
+        LeaveChoice(graph, "Discard").Click();
+        graph.WaitForAssertion(() => Assert.EndsWith(WorkspaceLinks.Graph(C), Navigation(context).Uri));
+        // The router gives the same explorer the new route's values.
+        graph.Render(args => args.Add(component => component.Key, WorkspaceLinks.Encode(C)));
+
+        graph.WaitForAssertion(() => Assert.StartsWith("C ·", graph.Find("h1").TextContent));
+        Assert.Empty(memory.Held);
+        Assert.Null(OpenRecord(graph));
+        graph.WaitForAssertion(() => Assert.Equal("", UnsavedMarker(graph)));
+    }
+
+    [Fact]
+    public void ReopeningTheOpenSharedViewListsItsViewsAgainSoItsNewMarkGoes()                     // B29
+    {
+        var opened = 0;
+        var api = new ArrangementHandler(_ =>
+            {
+                Interlocked.Increment(ref opened);
+                return Json(PageOne(record: SharedRecord));
+            }, _ => Json(PageTwo()), Traverse)
+        {
+            CanManage = true,
+            // The server marks the view seen when it is opened again.
+            List = (_, _) => Task.FromResult(Json(new ArrangementPage(
+                [Summary(SharedRecord) with { NewOrChanged = Volatile.Read(ref opened) < 2 }], null)))
+        };
+        using var context = GraphTestContext.Create(api);
+        FakeDrawing(GraphTestContext.SetupDiagram(context), SavedPositions);
+        var graph = RenderArrangement(context);
+        WaitUntilOpened(graph);
+        graph.WaitForAssertion(() => Assert.True(Assert.Single(Session(graph).Views).NewOrChanged));
+
+        SaveANoteOnTheFocus(graph);
+        WaitUntilReopened(graph, api);
+
+        graph.WaitForAssertion(() => Assert.False(Assert.Single(Session(graph).Views).NewOrChanged));
+    }
 }

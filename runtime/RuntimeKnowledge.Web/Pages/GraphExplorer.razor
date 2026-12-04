@@ -227,7 +227,8 @@ else
         <GraphInspector Exploration="listView" Focus="listFocus" SelectedId="@shown.SelectedId" OnFollow="Follow" OnClose="CloseInspector" OnMove="ArmMove"
             OnSnapshotObserved="snapshot => ObserveSnapshot(listView, shown.SelectedId, snapshot)"
             CanManage="@(session?.CanManage == true)" ResumeEditor="shown.ResumeEditor" FocusRequest="shown.FocusRequest"
-            DetachedRelationshipId="shown.DetachedRelationshipId" OnSaved="result => Saved(listFocus, result)" />
+            DetachedRelationshipId="shown.DetachedRelationshipId" OnSaved="result => Saved(listFocus, result)"
+            NewToArrangement="NewToArrangement" />
         @if (SelectedBusyNode(shown) is { } busy)
         {
             <button type="button" data-graph-load-more-node="@shown.SelectedId" @onclick="() => LoadMoreNode(busy)">Load more connections for @Name(busy)</button>
@@ -453,7 +454,10 @@ else
         if (entry == route) return Task.CompletedTask;
         entry = route;
         routeEntry++;
-        memory.ForgetUndo();
+        // B6: held positions last only while the reader stays in this view of the explorer. Another route entry (a link to
+        // another entity's graph, say, which the router gives to this same page) leaves it, after the reader was asked
+        // about anything unsaved (B15), so nothing held carries over to show as unsaved there. Replacing forgets the undo.
+        memory.Replace([]);
         arrangementNotice = null;
         arrangements.ForgetChanges();
         arrangements.ForgetUnavailableFocus();
