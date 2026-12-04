@@ -426,14 +426,24 @@ export async function l3({ login, stage, pass, run, origin }) {
 
     stage('L3 B3 shift-drag a selection box and drag the boxed nodes');
     await page.mouse.click(spot.box.x + spot.x, spot.box.y + spot.y);
-    const box = spot.box;
-    // Cytoscape selects the nodes wholly inside the box, so the box is drawn around two nodes' drawn bounds.
-    const bounds = await page.evaluate(() => {
-      const host = document.querySelector('[data-graph-diagram]');
-      const cy = [host, ...host.querySelectorAll('*')].find(element => element._cyreg)._cyreg.cy;
-      return Object.fromEntries(cy.nodes().map(node => [node.id(), node.renderedBoundingBox({ includeLabels: true })]));
-    });
-    const visible = Object.entries(bounds).filter(([, b]) => b.x1 > 30 && b.y1 > 30 && b.x2 < box.width - 30 && b.y2 < box.height - 30);
+    // Cytoscape selects the nodes wholly inside the box, so the box is drawn around two nodes' drawn bounds. The view
+    // zooms out until two whole nodes fit, whatever the window and the details panel leave of the diagram.
+    const wholeNodes = async () => {
+      const area = await page.locator('[data-graph-diagram]').boundingBox();
+      const bounds = await page.evaluate(() => {
+        const host = document.querySelector('[data-graph-diagram]');
+        const cy = [host, ...host.querySelectorAll('*')].find(element => element._cyreg)._cyreg.cy;
+        return Object.fromEntries(cy.nodes().map(node => [node.id(), node.renderedBoundingBox({ includeLabels: true })]));
+      });
+      return { bounds, visible: Object.entries(bounds).filter(([, b]) => b.x1 > 30 && b.y1 > 30 && b.x2 < area.width - 30 && b.y2 < area.height - 30) };
+    };
+    let { bounds, visible } = await wholeNodes();
+    for (let step = 0; step < 6 && visible.length < 2; step++) {
+      await page.getByRole('button', { name: 'Zoom out', exact: true }).click();
+      await pause(300);
+      ({ bounds, visible } = await wholeNodes());
+    }
+    const box = await page.locator('[data-graph-diagram]').boundingBox();
     assert.ok(visible.length >= 2, 'Two whole nodes are in view');
     const pair = visible.slice(0, 2);
     const start = { x: Math.min(...pair.map(([, b]) => b.x1)) - 10, y: Math.min(...pair.map(([, b]) => b.y1)) - 10 };

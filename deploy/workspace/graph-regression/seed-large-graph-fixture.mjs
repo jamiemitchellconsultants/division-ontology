@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { DataFactory, Writer } from 'n3';
 import { runCli } from '../../../src/cli.mjs';
 import { buildBundle, writeBundle } from '../../../src/workspace/bundle.mjs';
@@ -141,7 +142,8 @@ export async function seedLargeGraphFixture(checkouts, bundleDirectory, seed = 1
   return bundle.id;
 }
 
-if (process.argv[1] && import.meta.url === new URL(process.argv[1], 'file:').href) {
+// pathToFileURL so the check also matches a Windows path such as C:\...\seed-large-graph-fixture.mjs.
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { seed: { type: 'string', default: '17' } } });
   const [checkouts, bundle] = positionals;
   if (!checkouts || !bundle) throw new Error('Usage: seed-large-graph-fixture.mjs <checkouts> <bundle> [--seed N]');

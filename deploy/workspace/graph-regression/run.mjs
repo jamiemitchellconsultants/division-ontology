@@ -303,7 +303,9 @@ async function main() {
         stage('verify the live journal contains the run\'s five expected events');
         try {
           assert.ok(savedRecords && edits);
-          const [notes, edges] = await Promise.all([history(reader, savedRecords.note.id), history(reader, savedRecords.relationship.id)]);
+          // A fresh sign-in: the run now outlasts the first reader token.
+          const current = await graphSession(await login('reader'), origin, snapshot);
+          const [notes, edges] = await Promise.all([history(current, savedRecords.note.id), history(current, savedRecords.relationship.id)]);
           assert.deepEqual(notes.map(event => [event.type, event.revision]), edits.noteHistory);
           assert.deepEqual(edges.map(event => [event.type, event.revision]), edits.relationshipHistory);
           assert.ok([...notes, ...edges].every(event => event.snapshotId === snapshot));
