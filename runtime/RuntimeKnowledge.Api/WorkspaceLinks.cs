@@ -109,12 +109,14 @@ internal static class WorkspaceLinks
         return [$"</api/arrangements?{string.Join('&', query)}>; rel=\"next\""];
     }
 
-    public static IReadOnlyList<string> NextPage(string path, string? nextCursor, int? limit = null, Guid? contributionId = null)
+    public static IReadOnlyList<string> NextPage(string path, string? nextCursor, int? limit = null, Guid? contributionId = null,
+        IReadOnlyList<string>? kinds = null)
     {
         if (nextCursor is null) return [];
         var query = new List<string> { $"cursor={Uri.EscapeDataString(nextCursor)}" };
         if (contributionId is { } id) query.Add($"contributionId={id:D}");
         if (limit is { } value) query.Add($"limit={value}");
+        foreach (var kind in kinds ?? []) query.Add($"kind={Uri.EscapeDataString(kind)}");
         return [$"<{path}?{string.Join('&', query)}>; rel=\"next\""];
     }
 

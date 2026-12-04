@@ -3842,7 +3842,7 @@
           "Reading"
         ],
         "summary": "List published entities, relationship types and relationships",
-        "description": "Cursor-paginated listing of the published snapshot. Pass the previous page's nextCursor as cursor; never invent a cursor. Treat nextCursor=null as the end.",
+        "description": "Cursor-paginated listing of the published snapshot. Repeat kind (concept, node, relationshipType, relationship) to list only those record kinds; omit it for all. Pass the previous page's nextCursor as cursor with the same limit and kinds; never invent a cursor. Treat nextCursor=null as the end.",
         "operationId": "listInventory",
         "parameters": [
           {
@@ -3863,6 +3863,16 @@
               ],
               "format": "int32"
             }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         ],
         "responses": {
@@ -3880,9 +3890,10 @@
                 "operationId": "listInventory",
                 "parameters": {
                   "cursor": "$response.body#/nextCursor",
-                  "limit": "$request.query.limit"
+                  "limit": "$request.query.limit",
+                  "kind": "$request.query.kind"
                 },
-                "description": "Fetch the next page using this page's nextCursor, keeping the same limit."
+                "description": "Fetch the next page using this page's nextCursor, keeping the same limit and kinds."
               },
               "search": {
                 "operationId": "searchWorkspace",
@@ -3913,7 +3924,7 @@
             ]
           },
           "422": {
-            "description": "Unprocessable Entity. Codes: invalidCursor, invalidLimit",
+            "description": "Unprocessable Entity. Codes: invalidCursor, invalidKind, invalidLimit",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3923,6 +3934,7 @@
             },
             "x-workspace-codes": [
               "invalidCursor",
+              "invalidKind",
               "invalidLimit"
             ]
           },

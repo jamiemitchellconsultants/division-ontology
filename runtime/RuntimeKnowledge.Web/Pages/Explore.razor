@@ -1,6 +1,7 @@
 @page "/"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize]
 @inject WorkspaceClient Api
+@inject NavigationManager Navigation
 
 <h1>Explore published knowledge</h1>
 <ApiError Error="loadError" />
@@ -8,6 +9,15 @@
 @if (page is not null)
 {
     <p>Active snapshot <code>@(page.SnapshotId)</code></p>
+    <fieldset class="actions" data-explore-kinds>
+        <legend>Show only</legend>
+        @foreach (var (value, label) in KindLabels)
+        {
+            <label><input type="checkbox" data-explore-kind="@value" checked="@kinds.Contains(value)"
+                @onchange="args => ToggleKind(value, args.Value is true)" /> @label</label>
+        }
+        <p>Tick none to show every kind.</p>
+    </fieldset>
     <form @onsubmit="Search" @onsubmit:preventDefault>
         <label>Semantic search <input type="search" required @bind="query" /></label>
         <button type="submit" disabled="@searching">Search</button>
@@ -21,7 +31,7 @@
             @if (result.IndexPending) { <p role="status">Indexing is pending. Some records may be missing from these results.</p> }
             @if (!result.IndexPending && result.Hits.Count == 0) { <p>No matches.</p> }
             <ul>
-                @foreach (var hit in result.Hits)
+                @foreach (var hit in result.Hits.Where(hit => Shown(hit.EntityKey.Kind)))
                 {
                     <li>
                         <a href="@WorkspaceLinks.Entity(hit.EntityKey)">@hit.MatchedText</a>
@@ -38,6 +48,10 @@
     }
     <section aria-label="Published inventory">
         <h2>Published inventory</h2>
+        @if (page.Entities.Count + page.RelationshipTypes.Count + page.Relationships.Count == 0)
+        {
+            <p>Nothing of the chosen kinds is published.</p>
+        }
         <ul>
             @foreach (var entity in page.Entities)
             {
@@ -70,20 +84,47 @@
     private string? cursor;
     private string query = "";
     private bool searching;
+    private long loads;
+    // The kinds the inventory is filtered by, in InventoryKinds order; empty shows every kind. The address holds them.
+    private IReadOnlyList<string>? kinds;
 
-    protected override Task OnInitializedAsync() => Load(null);
+    [Parameter, SupplyParameterFromQuery(Name = "kind")] public string[]? Kind { get; set; }
+
+    private static readonly (string Value, string Label)[] KindLabels =
+        [("concept", "Concepts"), ("node", "Graph nodes"), ("relationshipType", "Relationship types"), ("relationship", "Relationships")];
+
+    protected override Task OnParametersSetAsync()
+    {
+        var chosen = InventoryKinds.All.Where(kind => Kind?.Contains(kind) == true).ToList();
+        if (kinds is not null && kinds.SequenceEqual(chosen)) return Task.CompletedTask;
+        kinds = chosen;
+        return Load(null);
+    }
+
+    private void ToggleKind(string kind, bool on)
+    {
+        var next = InventoryKinds.All.Where(value => value == kind ? on : kinds!.Contains(value)).ToArray();
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(
+            new Dictionary<string, object?> { ["kind"] = next.Length == 0 ? null : next }));
+    }
+
+    private bool Shown(string recordKind) => kinds is not { Count: > 0 } ||
+        kinds.Contains(recordKind is "concept" or "node" or "relationshipType" ? recordKind : "relationship");
 
     private async Task Load(string? next)
     {
         loadError = null;
+        var id = ++loads;
         try
         {
-            page = await Api.Inventory(next);
+            var loaded = await Api.Inventory(next, kinds);
+            if (id != loads) return;
+            page = loaded;
             cursor = next;
         }
         catch (WorkspaceApiException problem)
         {
-            loadError = problem;
+            if (id == loads) loadError = problem;
         }
     }
 

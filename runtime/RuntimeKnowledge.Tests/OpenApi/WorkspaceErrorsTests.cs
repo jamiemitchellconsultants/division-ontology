@@ -34,7 +34,7 @@ public sealed class WorkspaceErrorsTests
         await using var host = OpenApiHost.Start();
         var spec = await host.SpecAsync();
         var responses = spec["paths"]!["/api/inventory"]!["get"]!["responses"]!;
-        foreach (var (status, codes) in new[] { ("409", "[\"staleCursor\"]"), ("422", "[\"invalidCursor\",\"invalidLimit\"]"), ("503", "[\"snapshotUnavailable\"]") })
+        foreach (var (status, codes) in new[] { ("409", "[\"staleCursor\"]"), ("422", "[\"invalidCursor\",\"invalidKind\",\"invalidLimit\"]"), ("503", "[\"snapshotUnavailable\"]") })
         {
             Assert.Equal(codes, responses[status]!["x-workspace-codes"]!.ToJsonString());
             Assert.Equal("#/components/schemas/WorkspaceProblem",
