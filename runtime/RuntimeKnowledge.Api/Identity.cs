@@ -12,7 +12,7 @@ internal static class Identity
     internal const string ManagePolicy = "WorkspaceManage";
     private const string ReadRole = "ReadKnowledgeGraph";
     private const string ManageRole = "ManageKnowledgeGraph";
-    private const string Capability = "runtime-knowledge:capability";
+    internal const string Capability = "runtime-knowledge:capability";
     private const string ActorIssuer = "runtime-knowledge:issuer";
     private const string ActorSubject = "runtime-knowledge:subject";
 

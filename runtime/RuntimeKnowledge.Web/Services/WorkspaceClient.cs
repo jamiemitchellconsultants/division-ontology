@@ -56,6 +56,42 @@ public sealed class WorkspaceClient(HttpClient http) : IDisposable
         Post<ContributionResult>($"api/contributions/{id:D}/remove", new RemoveContributionRequest(version));
     public Task<ContributionResult> Associate(Guid id, int version, PublishedKey key) =>
         Post<ContributionResult>($"api/contributions/{id:D}/codifications", new CodificationRequest(version, key));
+    public Task<ArrangementSaved> CreateArrangement(ArrangementDraft draft, CancellationToken cancellationToken = default) =>
+        Post<ArrangementSaved>("api/arrangements", draft, cancellationToken);
+    public Task<ArrangementRecord> GetArrangement(Guid id, CancellationToken cancellationToken = default) =>
+        Send<ArrangementRecord>(HttpMethod.Get, $"api/arrangements/{id:D}", cancellationToken: cancellationToken);
+    public Task<ArrangementSaved> SaveArrangement(Guid id, ArrangementChanges changes, CancellationToken cancellationToken = default) =>
+        Send<ArrangementSaved>(HttpMethod.Put, $"api/arrangements/{id:D}", changes, cancellationToken);
+    public Task<ArrangementSaved> RenameArrangement(Guid id, RenameArrangementRequest request, CancellationToken cancellationToken = default) =>
+        Post<ArrangementSaved>($"api/arrangements/{id:D}/rename", request, cancellationToken);
+    // A deletion answers 204 with no body.
+    public Task DeleteArrangement(Guid id, DeleteArrangementRequest request, CancellationToken cancellationToken = default) =>
+        Exchange(HttpMethod.Post, $"api/arrangements/{id:D}/delete", request, (_, _) => Task.FromResult(true), cancellationToken);
+    // B18: marking and clearing a default answer 204 with no body, and marking leaves the arrangement's version as it was.
+    public Task MarkDefaultArrangement(Guid id, int expectedVersion, CancellationToken cancellationToken = default) =>
+        Exchange(HttpMethod.Post, $"api/arrangements/{id:D}/default", new MarkDefaultRequest(expectedVersion),
+            (_, _) => Task.FromResult(true), cancellationToken);
+    // R34: a clear names the default the page shows, so it never clears one another manager marked since.
+    public Task ClearDefaultArrangement(PublishedKey focus, Guid arrangementId, CancellationToken cancellationToken = default) =>
+        Exchange(HttpMethod.Post, "api/arrangements/defaults/clear", new ClearDefaultRequest(focus, arrangementId),
+            (_, _) => Task.FromResult(true), cancellationToken);
+    public Task<ArrangementOpenPage> OpenArrangement(Guid id, string? cursor, CancellationToken cancellationToken) =>
+        Post<ArrangementOpenPage>($"api/arrangements/{id:D}/open", new OpenArrangementRequest(cursor), cancellationToken);
+    // B13, B28: the entity's best view (the caller's newest own arrangement, else its default) with every view of it.
+    public Task<ArrangementOpenPage> OpenForEntity(PublishedKey focus, CancellationToken cancellationToken) =>
+        Post<ArrangementOpenPage>("api/arrangements/open", new OpenForEntityRequest(focus), cancellationToken);
+    // B11, R46: the focus filter is the key's storage form, escaped like every other query value.
+    public Task<ArrangementPage> ListArrangements(string? q = null, PublishedKey? focus = null, string? cursor = null,
+        int? limit = null, CancellationToken cancellationToken = default)
+    {
+        var filters = new List<string>();
+        if (q is not null) filters.Add($"q={Uri.EscapeDataString(q)}");
+        if (focus is not null) filters.Add($"focus={Uri.EscapeDataString(focus.StorageKey)}");
+        if (cursor is not null) filters.Add($"cursor={Uri.EscapeDataString(cursor)}");
+        if (limit is { } count) filters.Add($"limit={count}");
+        return Send<ArrangementPage>(HttpMethod.Get, filters.Count == 0 ? "api/arrangements" : $"api/arrangements?{string.Join('&', filters)}",
+            cancellationToken: cancellationToken);
+    }
 
     public void Dispose() => http.Dispose();
 
@@ -63,7 +99,12 @@ public sealed class WorkspaceClient(HttpClient http) : IDisposable
     private Task<T> Post<T>(string path, object body, CancellationToken cancellationToken = default) =>
         Send<T>(HttpMethod.Post, path, body, cancellationToken);
 
-    private async Task<T> Send<T>(HttpMethod method, string path, object? body = null, CancellationToken cancellationToken = default)
+    private Task<T> Send<T>(HttpMethod method, string path, object? body = null, CancellationToken cancellationToken = default) =>
+        Exchange(method, path, body, async (response, token) =>
+            (await response.Content.ReadFromJsonAsync<T>(WorkspaceJson.Options, token))!, cancellationToken);
+
+    private async Task<T> Exchange<T>(HttpMethod method, string path, object? body,
+        Func<HttpResponseMessage, CancellationToken, Task<T>> read, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(method, path);
         if (body is not null)
@@ -72,7 +113,7 @@ public sealed class WorkspaceClient(HttpClient http) : IDisposable
         {
             using var response = await http.SendAsync(request, cancellationToken);
             if (response.IsSuccessStatusCode)
-                return (await response.Content.ReadFromJsonAsync<T>(WorkspaceJson.Options, cancellationToken))!;
+                return await read(response, cancellationToken);
             Problem? problem = null;
             try
             {

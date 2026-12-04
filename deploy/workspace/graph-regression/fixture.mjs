@@ -123,3 +123,47 @@ export async function seed({ page, authorization }, run, track) {
     await track(reply.json);
   }
 }
+
+// A diagram node id is 'n:' and the base64url JSON of the entity's published key.
+export const keyOfNode = id => {
+  if (!id.startsWith('n:')) return null;
+  const { sourceId, kind, identifier } = JSON.parse(Buffer.from(id.slice(2), 'base64url').toString('utf8'));
+  return typeof sourceId === 'string' && typeof kind === 'string' && typeof identifier === 'string' ? { sourceId, kind, identifier } : null;
+};
+
+// The bearer token the explorer sends with its first traversal, read while `navigate` loads a graph page.
+export async function graphAuthorization(page, navigate) {
+  const [reply] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/traverse'),
+    navigate()
+  ]);
+  assert.equal(reply.status(), 200, 'Traverse status');
+  const authorization = await reply.request().headerValue('authorization');
+  assert.ok(authorization?.startsWith('Bearer '), 'Authenticated graph request');
+  return authorization;
+}
+
+// Q1 and Q9: saves a temporary personal arrangement through the API holding every drawn entity at its drawn position,
+// with the drawn view. `positions` maps diagram node ids to graph coordinates; `view` is the centre point and zoom.
+export async function seedArrangement({ page, authorization }, { run, focus, positions, view }) {
+  const held = Object.entries(positions).map(([id, spot]) => ({ key: keyOfNode(id), x: spot.x, y: spot.y }))
+    .filter(position => position.key);
+  assert.ok(held.length > 0 && held.length <= 5000, 'An arrangement holds from 1 to 5000 positions');
+  assert.ok(held.some(position => JSON.stringify(position.key) === JSON.stringify(focus)), 'The focus is drawn and held');
+  const reply = await api(page, authorization, '/api/arrangements', {
+    name: 'graph-measure-' + run, scope: 'personal', focus, direction: 'outgoing',
+    viewport: { centreX: view.centreX, centreY: view.centreY, zoom: view.zoom }, positions: held
+  });
+  assert.equal(reply.status, 201, 'Arrangement seed status');
+  assert.match(reply.json?.id ?? '', identifier);
+  assert.equal(reply.json.version, 1);
+  return { id: reply.json.id, version: reply.json.version, held: held.length };
+}
+
+export async function removeArrangement({ page, authorization }, { id, version }) {
+  assert.match(id, identifier);
+  const reply = await api(page, authorization, '/api/arrangements/' + id + '/delete', { expectedVersion: version });
+  assert.equal(reply.status, 204, 'Arrangement cleanup status');
+}
+
+export const arrangementUrl = (origin, id) => origin + '/graph/arrangement/' + id;

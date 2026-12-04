@@ -6,6 +6,1322 @@
     "version": "v1"
   },
   "paths": {
+    "/api/arrangements": {
+      "post": {
+        "tags": [
+          "Arrangements"
+        ],
+        "summary": "Save a new graph arrangement",
+        "description": "Saves a new graph arrangement as version 1: a name, a scope, the focus entity, the direction, the viewport and every held entity's position in graph coordinates. Any reader may save a personal arrangement, which only they can change; a shared arrangement needs ManageKnowledgeGraph, or it fails 403 arrangementNotAllowed. Names are trimmed, 1 to 100 characters and unique ignoring case among one owner's personal arrangements, and separately among shared ones: a clash fails 409 arrangementNameTaken unless replaceExisting is true, which deletes the other arrangement in the same save. Not idempotent: retrying saves another arrangement or clashes with the first, so read back the returned id instead of retrying blindly.",
+        "operationId": "createArrangement",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArrangementDraft"
+              },
+              "example": {
+                "name": "Example order billing view",
+                "scope": "personal",
+                "focus": {
+                  "sourceId": "example-sales",
+                  "kind": "concept",
+                  "identifier": "https://example.test/sales#Order"
+                },
+                "direction": "outgoing",
+                "viewport": {
+                  "centreX": 120,
+                  "centreY": 40,
+                  "zoom": 1.25
+                },
+                "positions": [
+                  {
+                    "key": {
+                      "sourceId": "example-sales",
+                      "kind": "concept",
+                      "identifier": "https://example.test/sales#Order"
+                    },
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "key": {
+                      "sourceId": "example-billing",
+                      "kind": "concept",
+                      "identifier": "https://example.test/billing#Invoice"
+                    },
+                    "x": 240,
+                    "y": 80
+                  }
+                ],
+                "replaceExisting": false
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArrangementSaved"
+                }
+              }
+            },
+            "links": {
+              "getArrangement": {
+                "operationId": "getArrangement",
+                "parameters": {
+                  "id": "$response.body#/id"
+                },
+                "description": "Read back the saved arrangement."
+              },
+              "openArrangement": {
+                "operationId": "openArrangement",
+                "parameters": {
+                  "id": "$response.body#/id"
+                },
+                "description": "Open it as a paged subgraph."
+              },
+              "saveArrangement": {
+                "operationId": "saveArrangement",
+                "parameters": {
+                  "id": "$response.body#/id"
+                },
+                "description": "Save over it; supply the returned version as expectedVersion."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/unreadableRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "description": "Forbidden. Your account does not have the role this operation needs. Or you may not change this arrangement: it is another user's personal arrangement, or a shared one that needs the manage role (arrangementNotAllowed). Codes: arrangementNotAllowed, roleRequired",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "arrangementNotAllowed",
+              "roleRequired"
+            ]
+          },
+          "409": {
+            "description": "Conflict. Codes: arrangementNameTaken",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "arrangementNameTaken"
+            ]
+          },
+          "422": {
+            "description": "Unprocessable Entity. Codes: invalidArrangement",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "invalidArrangement"
+            ]
+          },
+          "500": {
+            "$ref": "#/components/responses/internalError"
+          },
+          "503": {
+            "description": "Service Unavailable. Codes: snapshotUnavailable, writesPaused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "snapshotUnavailable",
+              "writesPaused"
+            ]
+          }
+        },
+        "security": [
+          {
+            "bearer": [ ]
+          }
+        ],
+        "x-workspace-role": "ReadKnowledgeGraph",
+        "x-agent-tool-name": "workspace_create_arrangement",
+        "x-agent-idempotent": false,
+        "x-agent-retryable": false,
+        "x-agent-side-effects": "creates-arrangement",
+        "x-agent-input": "ArrangementDraft",
+        "x-agent-output": "ArrangementSaved"
+      },
+      "get": {
+        "tags": [
+          "Arrangements"
+        ],
+        "summary": "List the graph arrangements you can see",
+        "description": "Cursor-paginated list of the saved arrangements the caller can see: their own personal ones and every shared one, never another user's personal one. Defaults come first, then the caller's own newest first, then the other shared ones by name. q keeps those whose name or focus entity's label contains it, ignoring case. focus keeps those of one entity: its key as the JSON array [sourceId, kind, identifier], percent-encoded; a malformed focus fails 422 invalidArrangement. focusLabel falls back to the key's identifier, and focusAvailable is false, when the active snapshot no longer holds the focus. limit is 1 to 100, default 50, or it fails 422 invalidLimit. Pass the previous page's nextCursor as cursor with the same q, focus and limit; never invent a cursor. Treat nextCursor=null as the end.",
+        "operationId": "listArrangements",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "focus",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArrangementPage"
+                }
+              }
+            },
+            "links": {
+              "next": {
+                "operationId": "listArrangements",
+                "parameters": {
+                  "cursor": "$response.body#/nextCursor",
+                  "q": "$request.query.q",
+                  "focus": "$request.query.focus",
+                  "limit": "$request.query.limit"
+                },
+                "description": "Fetch the next page using this page's nextCursor, keeping the same q, focus and limit."
+              },
+              "getArrangement": {
+                "operationId": "getArrangement",
+                "description": "Read a listed arrangement; supply its id."
+              },
+              "openArrangement": {
+                "operationId": "openArrangement",
+                "description": "Open a listed arrangement; supply its id."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/unreadableRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "422": {
+            "description": "Unprocessable Entity. Codes: invalidArrangement, invalidCursor, invalidLimit",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "invalidArrangement",
+              "invalidCursor",
+              "invalidLimit"
+            ]
+          },
+          "500": {
+            "$ref": "#/components/responses/internalError"
+          },
+          "503": {
+            "description": "Service Unavailable. Codes: snapshotUnavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "snapshotUnavailable"
+            ]
+          }
+        },
+        "security": [
+          {
+            "bearer": [ ]
+          }
+        ],
+        "x-workspace-role": "ReadKnowledgeGraph",
+        "x-agent-tool-name": "workspace_list_arrangements",
+        "x-agent-idempotent": true,
+        "x-agent-retryable": true,
+        "x-agent-side-effects": "none",
+        "x-agent-input": "parameters",
+        "x-agent-output": "ArrangementPage"
+      }
+    },
+    "/api/arrangements/defaults/clear": {
+      "post": {
+        "tags": [
+          "Arrangements"
+        ],
+        "summary": "Leave an entity with no default arrangement",
+        "description": "Leaves the focus entity with no default arrangement when its default is still arrangementId, the arrangement the caller saw as the default, and returns 204 with no body. Needs ManageKnowledgeGraph. The arrangement that was the default stays saved as an ordinary shared arrangement. A focus with no default, or whose default is now another arrangement, succeeds and changes nothing, so a retry is safe and another manager's newer default is never cleared; read the arrangement back to see whether it is still the default. A malformed focus or a missing arrangementId fails 422 invalidArrangement, and a caller without the manage role fails 403 roleRequired.",
+        "operationId": "clearDefaultArrangement",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearDefaultRequest"
+              },
+              "example": {
+                "focus": {
+                  "sourceId": "example-sales",
+                  "kind": "concept",
+                  "identifier": "https://example.test/sales#Order"
+                },
+                "arrangementId": "3f6b2d1e-8c4a-4e7b-9a5d-2c1f0e9b8a76"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content",
+            "links": {
+              "createArrangement": {
+                "operationId": "createArrangement",
+                "description": "Save a new arrangement, for example a shared one to make the default."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/unreadableRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "422": {
+            "description": "Unprocessable Entity. Codes: invalidArrangement",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "invalidArrangement"
+            ]
+          },
+          "500": {
+            "$ref": "#/components/responses/internalError"
+          },
+          "503": {
+            "description": "Service Unavailable. Codes: snapshotUnavailable, writesPaused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "snapshotUnavailable",
+              "writesPaused"
+            ]
+          }
+        },
+        "security": [
+          {
+            "bearer": [ ]
+          }
+        ],
+        "x-workspace-role": "ManageKnowledgeGraph",
+        "x-agent-tool-name": "workspace_clear_default_arrangement",
+        "x-agent-idempotent": true,
+        "x-agent-retryable": true,
+        "x-agent-side-effects": "updates-arrangement",
+        "x-agent-input": "ClearDefaultRequest",
+        "x-agent-output": "none"
+      }
+    },
+    "/api/arrangements/open": {
+      "post": {
+        "tags": [
+          "Arrangements"
+        ],
+        "summary": "Open an entity on its best saved arrangement",
+        "description": "Read-only despite POST. Opens an entity on its best saved arrangement: the caller's newest personal arrangement for it, else the entity's default, and returns that arrangement's first page as openArrangement does, with chosen naming it, and change when that page is the last. An arrangement whose focus is unavailable is never chosen. views lists up to 100 of the entity's arrangements the caller can see, in listArrangements order. When the entity has neither, chosen and arrangement are null and the page holds no entities, so lay the entity out automatically. Continue a chosen arrangement's later pages with openArrangement and nextCursor. A malformed focus fails 422 invalidArrangement, and a first page over the 5 MiB response budget fails 422 responseBudgetExceeded.",
+        "operationId": "openArrangementForEntity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenForEntityRequest"
+              },
+              "example": {
+                "focus": {
+                  "sourceId": "example-sales",
+                  "kind": "concept",
+                  "identifier": "https://example.test/sales#Order"
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArrangementOpenPage"
+                }
+              }
+            },
+            "links": {
+              "next": {
+                "operationId": "openArrangement",
+                "parameters": {
+                  "id": "$response.body#/chosen",
+                  "cursor": "$response.body#/nextCursor"
+                },
+                "description": "Fetch the chosen arrangement's next page using this page's nextCursor."
+              },
+              "getArrangement": {
+                "operationId": "getArrangement",
+                "parameters": {
+                  "id": "$response.body#/chosen"
+                },
+                "description": "Read the chosen arrangement."
+              },
+              "listArrangements": {
+                "operationId": "listArrangements",
+                "description": "List every arrangement of the entity, with the same focus as a query parameter."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/unreadableRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "422": {
+            "description": "Unprocessable Entity. Codes: invalidArrangement, responseBudgetExceeded",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "invalidArrangement",
+              "responseBudgetExceeded"
+            ]
+          },
+          "500": {
+            "$ref": "#/components/responses/internalError"
+          },
+          "503": {
+            "description": "Service Unavailable. Codes: snapshotUnavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "snapshotUnavailable"
+            ]
+          }
+        },
+        "security": [
+          {
+            "bearer": [ ]
+          }
+        ],
+        "x-workspace-role": "ReadKnowledgeGraph",
+        "x-agent-tool-name": "workspace_open_arrangement_for_entity",
+        "x-agent-idempotent": true,
+        "x-agent-retryable": true,
+        "x-agent-side-effects": "none",
+        "x-agent-input": "OpenForEntityRequest",
+        "x-agent-output": "ArrangementOpenPage"
+      }
+    },
+    "/api/arrangements/{id}": {
+      "get": {
+        "tags": [
+          "Arrangements"
+        ],
+        "summary": "Read a saved graph arrangement",
+        "description": "Returns a saved arrangement with every held position, whoever owns it. canChange says whether the caller may save over, rename or delete it: only the owner may change a personal arrangement, and only a manager a shared one. A deleted or unknown id fails 404 arrangementNotFound.",
+        "operationId": "getArrangement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArrangementRecord"
+                }
+              }
+            },
+            "links": {
+              "openArrangement": {
+                "operationId": "openArrangement",
+                "parameters": {
+                  "id": "$request.path.id"
+                },
+                "description": "Open it as a paged subgraph."
+              },
+              "saveArrangement": {
+                "operationId": "saveArrangement",
+                "parameters": {
+                  "id": "$request.path.id"
+                },
+                "description": "Save over it when canChange is true; supply its version as expectedVersion."
+              },
+              "renameArrangement": {
+                "operationId": "renameArrangement",
+                "parameters": {
+                  "id": "$request.path.id"
+                },
+                "description": "Rename it when canChange is true; supply its version as expectedVersion."
+              },
+              "deleteArrangement": {
+                "operationId": "deleteArrangement",
+                "parameters": {
+                  "id": "$request.path.id"
+                },
+                "description": "Delete it when canChange is true; supply its version as expectedVersion."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/unreadableRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "description": "Not Found. Codes: arrangementNotFound",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "arrangementNotFound"
+            ]
+          },
+          "500": {
+            "$ref": "#/components/responses/internalError"
+          }
+        },
+        "security": [
+          {
+            "bearer": [ ]
+          }
+        ],
+        "x-workspace-role": "ReadKnowledgeGraph",
+        "x-agent-tool-name": "workspace_get_arrangement",
+        "x-agent-idempotent": true,
+        "x-agent-retryable": true,
+        "x-agent-side-effects": "none",
+        "x-agent-input": "parameters",
+        "x-agent-output": "ArrangementRecord"
+      },
+      "put": {
+        "tags": [
+          "Arrangements"
+        ],
+        "summary": "Save over a graph arrangement",
+        "description": "Replaces an arrangement's focus, direction, viewport and held positions, keeping its name, scope and owner. Optimistic concurrency: expectedVersion must match the current version, or it fails 409 versionConflict and nothing changes; read the arrangement again and reapply your changes. A caller who may not change it fails 403 arrangementNotAllowed, even with ManageKnowledgeGraph on someone else's personal arrangement.",
+        "operationId": "saveArrangement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArrangementChanges"
+              },
+              "example": {
+                "expectedVersion": 1,
+                "focus": {
+                  "sourceId": "example-sales",
+                  "kind": "concept",
+                  "identifier": "https://example.test/sales#Order"
+                },
+                "direction": "both",
+                "viewport": {
+                  "centreX": 120,
+                  "centreY": 40,
+                  "zoom": 0.8
+                },
+                "positions": [
+                  {
+                    "key": {
+                      "sourceId": "example-sales",
+                      "kind": "concept",
+                      "identifier": "https://example.test/sales#Order"
+                    },
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "key": {
+                      "sourceId": "example-billing",
+                      "kind": "concept",
+                      "identifier": "https://example.test/billing#Invoice"
+                    },
+                    "x": 300,
+                    "y": 40
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArrangementSaved"
+                }
+              }
+            },
+            "links": {
+              "getArrangement": {
+                "operationId": "getArrangement",
+                "parameters": {
+                  "id": "$request.path.id"
+                },
+                "description": "Read back the saved arrangement."
+              },
+              "saveArrangement": {
+                "operationId": "saveArrangement",
+                "parameters": {
+                  "id": "$request.path.id"
+                },
+                "description": "Save over it again; supply the returned version as expectedVersion."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/unreadableRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "description": "Forbidden. Your account does not have the role this operation needs. Or you may not change this arrangement: it is another user's personal arrangement, or a shared one that needs the manage role (arrangementNotAllowed). Codes: arrangementNotAllowed, roleRequired",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "arrangementNotAllowed",
+              "roleRequired"
+            ]
+          },
+          "404": {
+            "description": "Not Found. Codes: arrangementNotFound",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "arrangementNotFound"
+            ]
+          },
+          "409": {
+            "description": "Conflict. Codes: versionConflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "versionConflict"
+            ]
+          },
+          "422": {
+            "description": "Unprocessable Entity. Codes: invalidArrangement",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "invalidArrangement"
+            ]
+          },
+          "500": {
+            "$ref": "#/components/responses/internalError"
+          },
+          "503": {
+            "description": "Service Unavailable. Codes: snapshotUnavailable, writesPaused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "snapshotUnavailable",
+              "writesPaused"
+            ]
+          }
+        },
+        "security": [
+          {
+            "bearer": [ ]
+          }
+        ],
+        "x-workspace-role": "ReadKnowledgeGraph",
+        "x-agent-tool-name": "workspace_save_arrangement",
+        "x-agent-idempotent": false,
+        "x-agent-retryable": false,
+        "x-agent-side-effects": "updates-arrangement",
+        "x-agent-input": "ArrangementChanges",
+        "x-agent-output": "ArrangementSaved"
+      }
+    },
+    "/api/arrangements/{id}/default": {
+      "post": {
+        "tags": [
+          "Arrangements"
+        ],
+        "summary": "Make a shared arrangement its entity's default",
+        "description": "Makes a shared arrangement the default for its focus entity at expectedVersion and returns 204 with no body, clearing any other default for that entity first. Needs ManageKnowledgeGraph. It is not a revision: the arrangement's version is unchanged, and marking the current default again succeeds and changes nothing, so a retry is safe. A personal arrangement fails 422 invalidArrangement, an unknown or deleted id fails 404 arrangementNotFound, a stale expectedVersion fails 409 versionConflict, and a caller without the manage role fails 403 roleRequired.",
+        "operationId": "markDefaultArrangement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkDefaultRequest"
+              },
+              "example": {
+                "expectedVersion": 1
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content",
+            "links": {
+              "getArrangement": {
+                "operationId": "getArrangement",
+                "parameters": {
+                  "id": "$request.path.id"
+                },
+                "description": "Read it back; isDefault is true."
+              },
+              "clearDefaultArrangement": {
+                "operationId": "clearDefaultArrangement",
+                "description": "Undo it by clearing the default for its focus entity."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/unreadableRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "description": "Not Found. Codes: arrangementNotFound",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "arrangementNotFound"
+            ]
+          },
+          "409": {
+            "description": "Conflict. Codes: versionConflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "versionConflict"
+            ]
+          },
+          "422": {
+            "description": "Unprocessable Entity. Codes: invalidArrangement",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "invalidArrangement"
+            ]
+          },
+          "500": {
+            "$ref": "#/components/responses/internalError"
+          },
+          "503": {
+            "description": "Service Unavailable. Codes: snapshotUnavailable, writesPaused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "snapshotUnavailable",
+              "writesPaused"
+            ]
+          }
+        },
+        "security": [
+          {
+            "bearer": [ ]
+          }
+        ],
+        "x-workspace-role": "ManageKnowledgeGraph",
+        "x-agent-tool-name": "workspace_mark_default_arrangement",
+        "x-agent-idempotent": true,
+        "x-agent-retryable": true,
+        "x-agent-side-effects": "updates-arrangement",
+        "x-agent-input": "MarkDefaultRequest",
+        "x-agent-output": "none"
+      }
+    },
+    "/api/arrangements/{id}/delete": {
+      "post": {
+        "tags": [
+          "Arrangements"
+        ],
+        "summary": "Delete a graph arrangement",
+        "description": "Deletes an arrangement at expectedVersion and returns 204 with no body. Its name can then be reused, and its id fails 404 arrangementNotFound from then on, so a retry after success fails 404 rather than deleting anything else. A stale expectedVersion fails 409 versionConflict, and a caller who may not change it fails 403 arrangementNotAllowed.",
+        "operationId": "deleteArrangement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteArrangementRequest"
+              },
+              "example": {
+                "expectedVersion": 3
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content",
+            "links": {
+              "createArrangement": {
+                "operationId": "createArrangement",
+                "description": "Save a new arrangement, for example under the freed name."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/unreadableRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "description": "Forbidden. Your account does not have the role this operation needs. Or you may not change this arrangement: it is another user's personal arrangement, or a shared one that needs the manage role (arrangementNotAllowed). Codes: arrangementNotAllowed, roleRequired",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "arrangementNotAllowed",
+              "roleRequired"
+            ]
+          },
+          "404": {
+            "description": "Not Found. Codes: arrangementNotFound",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "arrangementNotFound"
+            ]
+          },
+          "409": {
+            "description": "Conflict. Codes: versionConflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "versionConflict"
+            ]
+          },
+          "500": {
+            "$ref": "#/components/responses/internalError"
+          },
+          "503": {
+            "description": "Service Unavailable. Codes: snapshotUnavailable, writesPaused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "snapshotUnavailable",
+              "writesPaused"
+            ]
+          }
+        },
+        "security": [
+          {
+            "bearer": [ ]
+          }
+        ],
+        "x-workspace-role": "ReadKnowledgeGraph",
+        "x-agent-tool-name": "workspace_delete_arrangement",
+        "x-agent-idempotent": false,
+        "x-agent-retryable": false,
+        "x-agent-side-effects": "deletes-arrangement",
+        "x-agent-input": "DeleteArrangementRequest",
+        "x-agent-output": "none"
+      }
+    },
+    "/api/arrangements/{id}/open": {
+      "post": {
+        "tags": [
+          "Arrangements"
+        ],
+        "summary": "Open a graph arrangement one page at a time",
+        "description": "Read-only despite POST. Opens an arrangement as a paged saved subgraph on the active snapshot: up to 200 held entities per page, nearest the focus first, with the relationships among the entities of this and earlier pages, and the held keys that are no longer available. The first page also carries the arrangement. The last page carries change: unavailableCount is how many held keys are no longer available across every page, and changed is true when any is, or when the relationships the held entities have in the arrangement's direction differ from those at the save; label changes and annotations do not count. When the focus is no longer available, the first page is the last: focusUnavailable is true, it holds no entities, relationships or nextCursor, and change is {changed: true, unavailableCount: 1}, so show no graph. Pass nextCursor back as cursor for the next page and stop when it is null; never invent a cursor. A malformed cursor fails 422 invalidCursor, and a cursor issued before a new snapshot or a later save fails 409 staleCursor: open the arrangement again from its first page. A page whose serialized response would exceed the 5 MiB response budget fails 422 responseBudgetExceeded and returns nothing, so its cursor does not advance.",
+        "operationId": "openArrangement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenArrangementRequest"
+              },
+              "examples": {
+                "firstPage": {
+                  "value": {
+                    "cursor": null
+                  }
+                },
+                "nextPage": {
+                  "value": {
+                    "cursor": "opaque-continuation-cursor"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArrangementOpenPage"
+                }
+              }
+            },
+            "links": {
+              "next": {
+                "operationId": "openArrangement",
+                "parameters": {
+                  "id": "$request.path.id",
+                  "cursor": "$response.body#/nextCursor"
+                },
+                "description": "Fetch the next page using this page's nextCursor."
+              },
+              "getArrangement": {
+                "operationId": "getArrangement",
+                "parameters": {
+                  "id": "$request.path.id"
+                },
+                "description": "Read the arrangement."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/unreadableRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "description": "Not Found. Codes: arrangementNotFound",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "arrangementNotFound"
+            ]
+          },
+          "409": {
+            "description": "Conflict. Codes: staleCursor",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "staleCursor"
+            ]
+          },
+          "422": {
+            "description": "Unprocessable Entity. Codes: invalidCursor, responseBudgetExceeded",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "invalidCursor",
+              "responseBudgetExceeded"
+            ]
+          },
+          "500": {
+            "$ref": "#/components/responses/internalError"
+          },
+          "503": {
+            "description": "Service Unavailable. Codes: snapshotUnavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "snapshotUnavailable"
+            ]
+          }
+        },
+        "security": [
+          {
+            "bearer": [ ]
+          }
+        ],
+        "x-workspace-role": "ReadKnowledgeGraph",
+        "x-agent-tool-name": "workspace_open_arrangement",
+        "x-agent-idempotent": true,
+        "x-agent-retryable": true,
+        "x-agent-side-effects": "none",
+        "x-agent-input": "OpenArrangementRequest",
+        "x-agent-output": "ArrangementOpenPage"
+      }
+    },
+    "/api/arrangements/{id}/rename": {
+      "post": {
+        "tags": [
+          "Arrangements"
+        ],
+        "summary": "Rename a graph arrangement",
+        "description": "Renames an arrangement at expectedVersion, keeping its id and content. The same name rules as createArrangement apply, and a clash fails 409 arrangementNameTaken. A stale expectedVersion fails 409 versionConflict, and a caller who may not change it fails 403 arrangementNotAllowed.",
+        "operationId": "renameArrangement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameArrangementRequest"
+              },
+              "example": {
+                "expectedVersion": 2,
+                "name": "Example billing view"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArrangementSaved"
+                }
+              }
+            },
+            "links": {
+              "getArrangement": {
+                "operationId": "getArrangement",
+                "parameters": {
+                  "id": "$request.path.id"
+                },
+                "description": "Read back the renamed arrangement."
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/unreadableRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "description": "Forbidden. Your account does not have the role this operation needs. Or you may not change this arrangement: it is another user's personal arrangement, or a shared one that needs the manage role (arrangementNotAllowed). Codes: arrangementNotAllowed, roleRequired",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "arrangementNotAllowed",
+              "roleRequired"
+            ]
+          },
+          "404": {
+            "description": "Not Found. Codes: arrangementNotFound",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "arrangementNotFound"
+            ]
+          },
+          "409": {
+            "description": "Conflict. Codes: arrangementNameTaken, versionConflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "arrangementNameTaken",
+              "versionConflict"
+            ]
+          },
+          "422": {
+            "description": "Unprocessable Entity. Codes: invalidArrangement",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "invalidArrangement"
+            ]
+          },
+          "500": {
+            "$ref": "#/components/responses/internalError"
+          },
+          "503": {
+            "description": "Service Unavailable. Codes: snapshotUnavailable, writesPaused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceProblem"
+                }
+              }
+            },
+            "x-workspace-codes": [
+              "snapshotUnavailable",
+              "writesPaused"
+            ]
+          }
+        },
+        "security": [
+          {
+            "bearer": [ ]
+          }
+        ],
+        "x-workspace-role": "ReadKnowledgeGraph",
+        "x-agent-tool-name": "workspace_rename_arrangement",
+        "x-agent-idempotent": false,
+        "x-agent-retryable": false,
+        "x-agent-side-effects": "updates-arrangement",
+        "x-agent-input": "RenameArrangementRequest",
+        "x-agent-output": "ArrangementSaved"
+      }
+    },
     "/api/assessments": {
       "post": {
         "tags": [
@@ -3124,6 +4440,394 @@
           }
         }
       },
+      "ArrangementChange": {
+        "required": [
+          "changed",
+          "unavailableCount"
+        ],
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "unavailableCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "ArrangementChanges": {
+        "required": [
+          "expectedVersion",
+          "focus",
+          "direction",
+          "viewport",
+          "positions"
+        ],
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "focus": {
+            "$ref": "#/components/schemas/PublishedKey"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "viewport": {
+            "$ref": "#/components/schemas/ArrangementViewport"
+          },
+          "positions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldPosition"
+            }
+          }
+        }
+      },
+      "ArrangementDraft": {
+        "required": [
+          "name",
+          "scope",
+          "focus",
+          "direction",
+          "viewport",
+          "positions"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "focus": {
+            "$ref": "#/components/schemas/PublishedKey"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "viewport": {
+            "$ref": "#/components/schemas/ArrangementViewport"
+          },
+          "positions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldPosition"
+            }
+          },
+          "replaceExisting": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "ArrangementOpenPage": {
+        "required": [
+          "snapshotId",
+          "arrangement",
+          "entities",
+          "relationships",
+          "unavailable",
+          "nextCursor"
+        ],
+        "type": "object",
+        "properties": {
+          "snapshotId": {
+            "type": "string"
+          },
+          "arrangement": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ArrangementRecord"
+              }
+            ]
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TraversalEntity"
+            }
+          },
+          "relationships": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TraversalStep"
+            }
+          },
+          "unavailable": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublishedKey"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "views": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ArrangementSummary"
+            }
+          },
+          "chosen": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "change": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ArrangementChange"
+              }
+            ]
+          },
+          "focusUnavailable": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "ArrangementPage": {
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArrangementSummary"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ArrangementRecord": {
+        "required": [
+          "id",
+          "version",
+          "name",
+          "scope",
+          "owner",
+          "focus",
+          "direction",
+          "viewport",
+          "positions",
+          "snapshotId",
+          "createdBy",
+          "lastSavedBy",
+          "savedAt",
+          "isDefault",
+          "canChange"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "focus": {
+            "$ref": "#/components/schemas/PublishedKey"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "viewport": {
+            "$ref": "#/components/schemas/ArrangementViewport"
+          },
+          "positions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldPosition"
+            }
+          },
+          "snapshotId": {
+            "type": "string"
+          },
+          "createdBy": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "lastSavedBy": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "savedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "isDefault": {
+            "type": "boolean"
+          },
+          "canChange": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ArrangementSaved": {
+        "required": [
+          "id",
+          "version",
+          "position"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "position": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "ArrangementSummary": {
+        "required": [
+          "id",
+          "name",
+          "scope",
+          "focus",
+          "focusLabel",
+          "lastSavedBy",
+          "savedAt",
+          "isDefault",
+          "focusAvailable",
+          "mine",
+          "newOrChanged"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "focus": {
+            "$ref": "#/components/schemas/PublishedKey"
+          },
+          "focusLabel": {
+            "type": "string"
+          },
+          "lastSavedBy": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "savedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "isDefault": {
+            "type": "boolean"
+          },
+          "focusAvailable": {
+            "type": "boolean"
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "newOrChanged": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ArrangementViewport": {
+        "required": [
+          "centreX",
+          "centreY",
+          "zoom"
+        ],
+        "type": "object",
+        "properties": {
+          "centreX": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "centreY": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "zoom": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        }
+      },
       "AssessmentDraftRequest": {
         "required": [
           "snapshotId",
@@ -3458,6 +5162,22 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "ClearDefaultRequest": {
+        "required": [
+          "focus",
+          "arrangementId"
+        ],
+        "type": "object",
+        "properties": {
+          "focus": {
+            "$ref": "#/components/schemas/PublishedKey"
+          },
+          "arrangementId": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -3810,6 +5530,22 @@
           }
         }
       },
+      "DeleteArrangementRequest": {
+        "required": [
+          "expectedVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "EditContributionRequest": {
         "required": [
           "expectedVersion"
@@ -3985,6 +5721,35 @@
         "properties": {
           "status": {
             "type": "string"
+          }
+        }
+      },
+      "HeldPosition": {
+        "required": [
+          "key",
+          "x",
+          "y"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/PublishedKey"
+          },
+          "x": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "y": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
           }
         }
       },
@@ -4695,6 +6460,22 @@
           }
         }
       },
+      "MarkDefaultRequest": {
+        "required": [
+          "expectedVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "MasterListIdentity": {
         "required": [
           "status"
@@ -4735,6 +6516,28 @@
               "string"
             ],
             "format": "int32"
+          }
+        }
+      },
+      "OpenArrangementRequest": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "OpenForEntityRequest": {
+        "required": [
+          "focus"
+        ],
+        "type": "object",
+        "properties": {
+          "focus": {
+            "$ref": "#/components/schemas/PublishedKey"
           }
         }
       },
@@ -5146,6 +6949,26 @@
               "string"
             ],
             "format": "int32"
+          }
+        }
+      },
+      "RenameArrangementRequest": {
+        "required": [
+          "expectedVersion",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -5792,6 +7615,10 @@
     {
       "name": "Contributions",
       "description": "Writes that create, edit, remove or codify runtime contributions (ManageKnowledgeGraph)."
+    },
+    {
+      "name": "Arrangements",
+      "description": "Saved graph arrangements: any reader saves, reads, lists and opens them; only the owner changes a personal one, and only a manager a shared one (ReadKnowledgeGraph)."
     }
   ],
   "x-agent-discovery": {
@@ -5802,11 +7629,11 @@
       "scope": "internal only: the public ingress forwards only /api/*, so use the /api/* URLs above from the public origin"
     },
     "auth": "bearer JWT; the required role is each operation's x-workspace-role",
-    "pagination": "cursor: pass nextCursor as cursor and keep the original contributionId and limit, stop when null",
+    "pagination": "cursor: pass nextCursor as cursor and keep the original filters (such as contributionId, q or focus) and limit, stop when null",
     "errors": "application/problem+json with a stable code per operation's x-workspace-codes",
     "hateoas": "follow each success response's links and the runtime Link response headers",
     "linkRelations": {
-      "next": "listInventory, listHistory, assessmentList, assessmentRevisions, traverseGraph or searchImpact: the next page of the same listing, walk or search (registered relation)",
+      "next": "listInventory, listHistory, assessmentList, assessmentRevisions, traverseGraph, searchImpact, listArrangements or openArrangement: the next page of the same listing, walk, search or arrangement (registered relation)",
       "service-desc": "this OpenAPI document at /api/openapi/v1.json (registered relation)",
       "service-doc": "the interactive docs at /api/docs (registered relation)",
       "https://github.com/jamiemitchellconsultants/division-ontology#link-relations/session": "getSession",
@@ -5824,7 +7651,8 @@
       "https://github.com/jamiemitchellconsultants/division-ontology#link-relations/viewC4": "viewC4",
       "https://github.com/jamiemitchellconsultants/division-ontology#link-relations/saveAssessment": "saveAssessment",
       "https://github.com/jamiemitchellconsultants/division-ontology#link-relations/assessment": "getAssessment",
-      "https://github.com/jamiemitchellconsultants/division-ontology#link-relations/assessmentMarkdown": "getAssessmentMarkdown"
+      "https://github.com/jamiemitchellconsultants/division-ontology#link-relations/assessmentMarkdown": "getAssessmentMarkdown",
+      "https://github.com/jamiemitchellconsultants/division-ontology#link-relations/arrangement": "getArrangement"
     }
   }
 }

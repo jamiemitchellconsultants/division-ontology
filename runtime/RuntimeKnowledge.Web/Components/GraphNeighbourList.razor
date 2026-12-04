@@ -34,6 +34,8 @@
     [Parameter] public string? SelectedId { get; set; }
     [Parameter] public EventCallback<PublishedKey> OnFollow { get; set; }
     [Parameter] public EventCallback<string> OnInspect { get; set; }
+    // B22, Q5: entities new to the reopened arrangement, named so here as in the diagram.
+    [Parameter] public IReadOnlySet<PublishedKey>? NewToArrangement { get; set; }
 
     private readonly Dictionary<string, ElementReference> nodeControls = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ElementReference> edgeControls = new(StringComparer.Ordinal);
@@ -64,5 +66,6 @@
     }
 
     private string Pressed(string id) => id == SelectedId ? "true" : "false";
-    private string Name(PublishedKey key) => $"{Exploration.Nodes.GetValueOrDefault(key)?.Label ?? key.Identifier} · {key.SourceId}";
+    private string Name(PublishedKey key) => $"{Exploration.Nodes.GetValueOrDefault(key)?.Label ?? key.Identifier} · {key.SourceId}" +
+        (NewToArrangement?.Contains(key) == true ? " (new)" : "");
 }

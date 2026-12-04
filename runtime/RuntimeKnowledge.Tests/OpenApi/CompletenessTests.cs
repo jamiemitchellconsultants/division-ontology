@@ -72,6 +72,22 @@ public sealed class CompletenessTests
             SpecCompleteness.Find([Endpoint("GET", "/api/x/{id:guid}", Protected)], spec));
     }
 
+    [Fact]
+    public void A204WithoutABodyIsASuccessButA200WithoutASchemaIsNot()
+    {
+        var spec = Spec(Complete);
+        var responses = spec["paths"]!["/api/x/{id}"]!["get"]!["responses"]!.AsObject();
+        var success = responses["200"]!.DeepClone().AsObject();
+        success.Remove("content");
+        responses.Remove("200");
+        responses["204"] = success;
+        Assert.Empty(SpecCompleteness.Find([Endpoint("GET", "/api/x/{id:guid}", Protected)], spec));
+
+        responses["204"]!.AsObject()["content"] = new JsonObject { ["application/json"] = new JsonObject() };
+        Assert.Equal(["GET /api/x/{id}: no success response schema"],
+            SpecCompleteness.Find([Endpoint("GET", "/api/x/{id:guid}", Protected)], spec));
+    }
+
     [Theory]
     [InlineData("/api/contributions/{id:guid}", "/api/contributions/{id}")]
     [InlineData("api/x/{page=1}/{name?}", "/api/x/{page}/{name}")]

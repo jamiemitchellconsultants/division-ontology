@@ -155,7 +155,7 @@ public sealed class GraphExplorerNavigationTests
         await graph.InvokeAsync(() => diagram.InspectGraphItem(WorkspaceLinks.GraphNodeId(Warehouse)));
         graph.WaitForAssertion(() =>
         {
-            Assert.NotNull(graph.Find(".graph-stage.inspecting > .graph-details section[aria-label='Graph details']"));
+            Assert.NotNull(graph.Find(".graph-workbench.inspecting > .graph-details section[aria-label='Graph details']"));
             Assert.Contains(Ecommerce.SourceId, graph.Find("h1").TextContent);
         });
     }
@@ -186,7 +186,8 @@ public sealed class GraphExplorerNavigationTests
             Assert.Equal("incoming", graph.Find("select").GetAttribute("value"));
             Assert.Single(graph.FindAll("li[data-graph-edge]"));
             Assert.Equal("true", graph.FindAll("button[data-graph-inspect-edge]")[0].GetAttribute("aria-pressed"));
-            Assert.Equal(savedViewport, Assert.Single(diagram.VerifyInvoke("restoreViewport").Arguments));
+            // The direction change restores once after its own first render, and Back restores once more.
+            Assert.Equal([savedViewport, savedViewport], diagram.Invocations["restoreViewport"].Select(call => call.Arguments[0]));
             Assert.DoesNotContain(graph.FindAll("button"), button => button.TextContent.Trim() == "Back");
         });
         Assert.Equal(beforeBack, api.Requests.ToArray());
@@ -247,7 +248,7 @@ public sealed class GraphExplorerNavigationTests
         Assert.Equal("true", graph.Find("button[data-graph-inspect-edge]").GetAttribute("aria-pressed"));
         graph.Find("button[data-graph-follow]").Click();
         graph.WaitForAssertion(() => Assert.Equal(Warehouse, api.Requests.Last().Start));
-        Assert.DoesNotContain(context.JSInterop.Invocations, invocation => invocation.Identifier == "render");
+        Assert.DoesNotContain(GraphTestContext.Invocations(context), invocation => invocation.Identifier == "render");
     }
 
     [Fact]
@@ -423,11 +424,21 @@ public sealed class GraphExplorerNavigationTests
     internal static HttpResponseMessage Problem(HttpStatusCode status, string code) =>
         Json(new { code, detail = code }, status);
 
-    internal sealed class ReadHandler(Func<TraversalRequest, CancellationToken, Task<HttpResponseMessage>> traverse) : HttpMessageHandler
+    internal class ReadHandler(Func<TraversalRequest, CancellationToken, Task<HttpResponseMessage>> traverse) : HttpMessageHandler
     {
         public ConcurrentQueue<TraversalRequest> Requests { get; } = new();
         public bool EntityAvailable { get; set; } = true;
         public string DetailSnapshot { get; init; } = "snapshot";
+        // Task 19: an entity's route entry asks for its best view first, and the explorer lists views as the focus changes.
+        // By default there are none, so the entity opens on automatic placement as before.
+        public ConcurrentQueue<OpenForEntityRequest> ForEntity { get; } = new();
+        public ConcurrentQueue<string> Listed { get; } = new();
+        public Func<OpenForEntityRequest, CancellationToken, Task<HttpResponseMessage>> OpenBest { get; init; } =
+            (_, _) => Task.FromResult(Json(NoViews));
+        public Func<string, CancellationToken, Task<HttpResponseMessage>> List { get; init; } =
+            (_, _) => Task.FromResult(Json(new ArrangementPage([], null)));
+
+        internal static readonly ArrangementOpenPage NoViews = new("snapshot", null, [], [], [], null, [], null);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -435,6 +446,13 @@ public sealed class GraphExplorerNavigationTests
             {
                 case "/api/session":
                     return Json(new WorkspaceSession(true, false));
+                case "/api/arrangements/open" when request.Method == HttpMethod.Post:
+                    var best = (await request.Content!.ReadFromJsonAsync<OpenForEntityRequest>(WorkspaceJson.Options, token))!;
+                    ForEntity.Enqueue(best);
+                    return await OpenBest(best, token);
+                case "/api/arrangements" when request.Method == HttpMethod.Get:
+                    Listed.Enqueue(request.RequestUri!.Query);
+                    return await List(request.RequestUri.Query, token);
                 case "/api/inventory":
                     return Json(new InventoryPage("snapshot", [EntityFor(Ecommerce), EntityFor(Warehouse)], [], [], null, []));
                 case "/api/search":

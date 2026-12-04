@@ -1,3 +1,4 @@
+@using Microsoft.AspNetCore.Components.Web
 @using Microsoft.JSInterop
 @implements IAsyncDisposable
 @inject IJSRuntime JS
@@ -8,13 +9,19 @@
 }
 else
 {
-    <div class="graph-diagram" data-graph-diagram data-graph-module="@ModulePath" @ref="host" role="img" aria-label="Directed graph of the current neighbourhood"></div>
+    @* The host takes arrow keys itself, so it is an application to assistive technology, with its keys described.
+       The armed mark lets the page script leave Escape to the Move (R8) rather than restore a maximised graph. *@
+    <div class="graph-diagram" data-graph-diagram data-graph-module="@ModulePath" @ref="host" tabindex="0" data-graph-inspecting="@(Inspecting && Node(SelectedId ?? "") is not null ? "true" : null)"
+        data-graph-move-armed="@(armed ? "true" : null)" @onkeydown="OnKeyDown"
+        role="application" aria-roledescription="graph" aria-label="Directed graph of the current neighbourhood" aria-describedby="graph-diagram-instructions"></div>
+    <p id="graph-diagram-instructions" class="visually-hidden">Arrow keys move the selected entity; hold Shift for larger steps. Escape cancels Move.</p>
 }
 
 @code {
     [Parameter, EditorRequired] public GraphExploration Exploration { get; set; } = default!;
     [Parameter, EditorRequired] public PublishedKey Focus { get; set; } = default!;
     [Parameter] public string? SelectedId { get; set; }
+    [Parameter] public bool Inspecting { get; set; }
     [Parameter, EditorRequired] public string ModulePath { get; set; } = "";
     [Parameter] public EventCallback OnRetry { get; set; }
     [Parameter] public EventCallback<PublishedKey> OnFollow { get; set; }
@@ -22,22 +29,42 @@ else
     [Parameter] public EventCallback<bool> OnAvailability { get; set; }
     [Parameter] public EventCallback<GraphCandidates> OnCandidates { get; set; }
     [Parameter] public EventCallback<PublishedKey> OnLoadMore { get; set; }
+    [Parameter] public EventCallback<long> OnRendered { get; set; }
+    [Parameter] public LayoutMemory? Memory { get; set; }
+    [Parameter] public EventCallback<PublishedKey> OnMoved { get; set; }
+    // Raised after every drop that held a position, so the page can offer Reset layout (B7).
+    [Parameter] public EventCallback OnHeld { get; set; }
+    [Parameter] public EventCallback OnMoveCancelled { get; set; }
     [Parameter] public string StopReason { get; set; } = "None";
+    // The saved view of an opened arrangement. It is sent with the first render of its exploration, and the diagram
+    // opens on it instead of fitting (B14).
+    [Parameter] public ArrangementViewport? View { get; set; }
+    // B22: entities the open arrangement does not hold that expansion placed after it reopened changed. The diagram marks them.
+    [Parameter] public IReadOnlyCollection<PublishedKey>? NewToArrangement { get; set; }
 
     public sealed record GraphPoint(double X, double Y);
     public sealed record GraphViewport(GraphPoint Pan, double Zoom);
     public sealed record GraphCandidates(long Generation, long Revision, PublishedKey[] Nodes, bool FullyDrawn);
 
+    public sealed record MovedNode(string Id, double X, double Y);
+
     private sealed record DiagramNode(string Id, string Label, string Expansion, bool Busy);
     private sealed record DiagramEdge(string Id, string Source, string Target, string Label, string Origin, bool Parallel);
-    private sealed record DiagramModel(long Generation, long Revision, string Focus, string? SelectedId, DiagramNode[] Nodes, DiagramEdge[] Edges);
+    private sealed record DiagramModel(long Generation, long Revision, string Focus, string? SelectedId, DiagramNode[] Nodes, DiagramEdge[] Edges,
+        Dictionary<string, GraphPoint> Held, ArrangementViewport? View, string[]? NewToArrangement);
 
     private ElementReference host;
     private DotNetObjectReference<GraphDiagram>? callbacks;
     private IJSObjectReference? module, diagram;
     private GraphExploration? rendered;
-    private long renderedRevision;
+    private long renderedRevision, renderedMemory = -1;
+    private readonly Dictionary<PublishedKey, HeldPoint> sentHeld = [];
+    // The marks the diagram has for this exploration, so the whole list is sent again only when it changes.
+    private readonly HashSet<PublishedKey> sentNew = [];
     private PublishedKey? renderedFocus;
+    private string? expectedMove;
+    private bool armed;
+    private GraphExploration? armedExploration;
     private string? renderedSelection;
     private string renderedStop = "None";
     private long renderedStopGeneration = -1;
@@ -50,6 +77,12 @@ else
     private readonly Dictionary<PublishedKey, string> nodeIds = [];
     private readonly Dictionary<string, PublishedKey> keys = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> pairs = new(StringComparer.Ordinal);
+
+    // A Move ends when the reader selects something else, closes the details or a new exploration starts, so the
+    // armed node can never be placed later by a click the reader meant for something else.
+    protected override Task OnParametersSetAsync() =>
+        armed && (!Inspecting || SelectedId != expectedMove || !ReferenceEquals(Exploration, armedExploration))
+            ? CancelMoveAsync() : Task.CompletedTask;
 
     protected override Task OnAfterRenderAsync(bool firstRender)
     {
@@ -82,13 +115,16 @@ else
 
             while (!disposed && !failed && (rendered != Exploration || renderedRevision != Exploration.Revision ||
                 renderedFocus != Focus || renderedSelection != SelectedId ||
-                renderedStop != StopReason || renderedStopGeneration != Exploration.Generation))
+                renderedMemory != (Memory?.Revision ?? 0) ||
+                renderedStop != StopReason || renderedStopGeneration != Exploration.Generation ||
+                !sentNew.SetEquals(NewToArrangement ?? [])))
             {
                 var view = Exploration;
                 var revision = view.Revision;
                 var focus = Focus;
                 var selection = SelectedId;
                 var stop = StopReason;
+                var memory = Memory?.Revision ?? 0;
                 await diagram.InvokeVoidAsync("render", Changes(view, focus, selection));
                 if (stop != "None") await diagram.InvokeVoidAsync("markStop", stop, view.Nodes.Count);
                 renderedStop = stop;
@@ -97,6 +133,8 @@ else
                 renderedRevision = revision;
                 renderedFocus = focus;
                 renderedSelection = selection;
+                renderedMemory = memory;
+                await OnRendered.InvokeAsync(view.Generation);
             }
         }
         catch (JSException)
@@ -112,6 +150,9 @@ else
     private async Task ShowFailure()
     {
         failed = true;
+        armed = false;
+        expectedMove = null;
+        armedExploration = null;
         await OnAvailability.InvokeAsync(false);
         StateHasChanged();
     }
@@ -120,13 +161,17 @@ else
     // last one. Everything in an exploration is append-only, so nothing is ever removed until the exploration changes.
     private DiagramModel Changes(GraphExploration view, PublishedKey focus, string? selection)
     {
+        ArrangementViewport? opening = null;
         if (!ReferenceEquals(sent, view))
         {
+            opening = View;
             sent = view;
             sentArrival = sentChanges = sentEdges = 0;
             unsentArrivals.Clear();
             sentKeys.Clear();
             pairs.Clear();
+            sentHeld.Clear();
+            sentNew.Clear();
         }
 
         var nodes = new List<DiagramNode>();
@@ -173,7 +218,24 @@ else
             }
             SendEdge(sentEdges, parallel);
         }
-        return new(view.Generation, view.Revision, Id(focus), selection, [.. nodes], [.. edges]);
+        // A new generation gets the whole held map, including keys not drawn yet: the diagram applies each when its node arrives.
+        var held = new Dictionary<string, GraphPoint>(StringComparer.Ordinal);
+        if (Memory is not null)
+            foreach (var (key, point) in Memory.Held.ToArray())
+                if (!sentHeld.TryGetValue(key, out var before) || before != point)
+                {
+                    sentHeld[key] = point;
+                    held[Id(key)] = new GraphPoint(point.X, point.Y);
+                }
+        // Null tells the diagram its marks are unchanged; a list, even an empty one, replaces them.
+        string[]? marks = null;
+        if (!sentNew.SetEquals(NewToArrangement ?? []))
+        {
+            sentNew.Clear();
+            sentNew.UnionWith(NewToArrangement ?? []);
+            marks = [.. sentNew.Select(Id)];
+        }
+        return new(view.Generation, view.Revision, Id(focus), selection, [.. nodes], [.. edges], held, opening, marks);
 
         void SendNode(PublishedKey key)
         {
@@ -248,13 +310,56 @@ else
         return OnCandidates.InvokeAsync(new GraphCandidates(generation, revision, nodes, fullyDrawn));
     }
 
+    [JSInvokable]
+    public Task NodesMoved(MovedNode[] moved)
+    {
+        if (disposed || Memory is null) return Task.CompletedTask;
+        // `keys` maps only node ids, from this exploration or an earlier one, so a drop reported just after a new
+        // exploration starts, before its node loads again, is still kept.
+        var points = moved.Where(node => keys.ContainsKey(node.Id))
+            .Select(node => (keys[node.Id], new HeldPoint(node.X, node.Y))).ToArray();
+        if (points.Length == 0) return Task.CompletedTask;
+        Memory.ForgetUndo();
+        Memory.Hold(points);
+        // Only a keyboard move or a Move-and-click placement is announced, never a drag.
+        var announced = expectedMove is not null && keys.TryGetValue(expectedMove, out var key) && moved.Any(node => node.Id == expectedMove) ? key : (PublishedKey?)null;
+        if (announced is not null)
+        {
+            expectedMove = null;
+            armed = false;
+            armedExploration = null;
+        }
+        return InvokeAsync(async () =>
+        {
+            StateHasChanged();
+            await OnHeld.InvokeAsync();
+            if (announced is { } placed) await OnMoved.InvokeAsync(placed);
+        });
+    }
+
     private PublishedKey? Node(string id) =>
         keys.TryGetValue(id, out var key) && Exploration.Nodes.ContainsKey(key) ? key : null;
 
-    public async ValueTask<GraphViewport?> CaptureViewportAsync()
+    public ValueTask<GraphViewport?> CaptureViewportAsync() => AskDiagram<GraphViewport>("captureViewport");
+
+    // The graph point at the centre of the view and the zoom, which an arrangement saves (Q9).
+    public ValueTask<ArrangementViewport?> CaptureViewAsync() => AskDiagram<ArrangementViewport>("captureView");
+
+    // Where the renderer has put each node of the current exploration that it has drawn, by published identity.
+    public async ValueTask<IReadOnlyDictionary<PublishedKey, GraphPoint>?> ModelPositionsAsync()
+    {
+        var positions = await AskDiagram<Dictionary<string, GraphPoint>>("modelPositions");
+        if (positions is null) return null;
+        var drawn = new Dictionary<PublishedKey, GraphPoint>();
+        foreach (var (id, point) in positions)
+            if (point is not null && Node(id) is { } key) drawn[key] = point;
+        return drawn;
+    }
+
+    private async ValueTask<T?> AskDiagram<T>(string action) where T : class
     {
         if (diagram is null || failed || disposed) return null;
-        try { return await diagram.InvokeAsync<GraphViewport?>("captureViewport"); }
+        try { return await diagram.InvokeAsync<T?>(action); }
         catch (JSException)
         {
             if (!disposed) await ShowFailure();
@@ -266,6 +371,63 @@ else
     public ValueTask ZoomByAsync(double factor) => CallDiagram("zoomBy", factor);
     public ValueTask ResetZoomAsync() => CallDiagram("resetZoom");
     public ValueTask FlyToAsync(string id) => CallDiagram("flyTo", id);
+
+    public async ValueTask MoveByAsync(string id, double dx, double dy)
+    {
+        // Moving another node ends a pending Move first, so the armed node is not left waiting for a click.
+        if (armed && expectedMove != id) await CancelMoveAsync();
+        expectedMove = id;
+        await CallDiagram("moveBy", id, dx, dy);
+    }
+
+    public ValueTask ArmMoveAsync(string id)
+    {
+        expectedMove = id;
+        armed = true;
+        armedExploration = Exploration;
+        return ArmAndFocus(id);
+    }
+
+    private async Task CancelMoveAsync()
+    {
+        armed = false;
+        expectedMove = null;
+        armedExploration = null;
+        await CallDiagram("disarm");
+        await OnMoveCancelled.InvokeAsync();
+    }
+
+    // Focus moves to the diagram so Escape and the arrow keys reach it, not the Move button that was pressed.
+    private async ValueTask ArmAndFocus(string id)
+    {
+        await CallDiagram("armMove", id);
+        if (failed || disposed) return;
+        try { await host.FocusAsync(); }
+        catch (JSException) { }
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (disposed || failed) return;
+        if (args.Key == "Escape")
+        {
+            if (armed) await CancelMoveAsync();
+            return;
+        }
+        // An arrow with Alt, Ctrl or Meta belongs to the browser, for example Alt+Left for Back.
+        if (args.AltKey || args.CtrlKey || args.MetaKey) return;
+        if (!Inspecting || SelectedId is null || Node(SelectedId) is null) return;
+        var step = args.ShiftKey ? 50 : 10;
+        var (dx, dy) = args.Key switch
+        {
+            "ArrowLeft" => (-step, 0),
+            "ArrowRight" => (step, 0),
+            "ArrowUp" => (0, -step),
+            "ArrowDown" => (0, step),
+            _ => (0, 0)
+        };
+        if (dx != 0 || dy != 0) await MoveByAsync(SelectedId, dx, dy);
+    }
 
     private async ValueTask CallDiagram(string action, params object?[] arguments)
     {

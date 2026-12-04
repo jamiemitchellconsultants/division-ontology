@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { checkResponseTime, checkStability, checkStop, coverage, responseBoundMs } from './measure.mjs';
+import { checkDragGap, checkFidelity, checkFirstView, checkFit, checkHeld, checkMaximisedLayout, checkResponseTime, checkStability, checkStop, coverage, dragBoundMs, firstViewSamples, fitBoundMs, responseBoundMs } from './measure.mjs';
+import { arrangementUrl, graphAuthorization, removeArrangement, seedArrangement } from './fixture.mjs';
 
 const start = { sourceId: 'fixture/synthetic-landscape', kind: 'node', identifier: 'https://example.test/landscape/graph#Start' };
 const encode = key => Buffer.from(JSON.stringify(key)).toString('base64url');
@@ -23,6 +24,25 @@ const withDiagram = (page, action, ...args) => page.evaluate(async ({ action, ar
   return bridge.diagramFor(host)?.[action](...args) ?? null;
 }, { action, args });
 const metrics = page => page.evaluate(() => window.__graphMetrics ?? null);
+
+// Drags up to `count` of the given nodes, each drawn at least 40 px inside the diagram, by 60 x 40 px, and returns
+// the ids it dragged. The diagram's box is read again for every call, as the controls above it can change height.
+async function dragNodes(page, ids, count) {
+  const box = await page.locator('[data-graph-diagram]').boundingBox();
+  const dragged = [];
+  for (const id of ids) {
+    const spot = await withDiagram(page, 'renderedPosition', id);
+    if (!spot || spot.x < 40 || spot.y < 40 || spot.x > box.width - 40 || spot.y > box.height - 40) continue;
+    await page.mouse.move(box.x + spot.x, box.y + spot.y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + spot.x + 60, box.y + spot.y + 40, { steps: 8 });
+    await page.mouse.up();
+    dragged.push(id);
+    if (dragged.length === count) break;
+  }
+  return dragged;
+}
+const drawnIds = async page => ((await withDiagram(page, 'inspectState'))?.nodes ?? []).map(node => node.id);
 
 function listen(page) {
   const pending = new Map();
@@ -203,5 +223,298 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
       final.nodes.length + ' nodes, ' + gestureCount + ' gestures (' + duringExpansion + ' during expansion), longest gap ' +
       Math.round(timing.maximum) + ' ms, heap ' + Math.round(heap.usedSize / 1048576) + ' MiB');
   }
+
+  stage('measure held positions and drag responsiveness while expansion runs');
+  const heldWatcher = listen(page);
+  await page.goto(url);
+  await page.locator('[data-graph-diagram]').waitFor();
+  await until('the first draw', async () => (await metrics(page))?.firstViewMs !== null && (await metrics(page)));
+  const dragBox = await page.locator('[data-graph-diagram]').boundingBox();
+  const heldIds = [];
+  const dragThree = async fresh => dragNodes(page, fresh ? await drawnIds(page) : heldIds, 3);
+  const expanding = async () => !(await metrics(page))?.stopReason || heldWatcher.pending.size > 0;
+  const expandingAtFirstDrag = await expanding();
+  heldIds.push(...await dragThree(true));
+  const earlyGap = (await metrics(page))?.longestDragGapMs ?? 0;
+  // Zoom out while expansion runs so the loaded graph reaches the cap, then drag the same nodes again at the cap.
+  await page.mouse.move(dragBox.x + dragBox.width / 2, dragBox.y + dragBox.height / 2);
+  for (let gesture = 0; gesture < 60 && (await metrics(page))?.stopReason !== 'CapReached'; gesture++) {
+    if ((await withDiagram(page, 'captureViewport'))?.zoom > 0.1) for (let notch = 0; notch < 4; notch++) await page.mouse.wheel(0, 1000);
+    await pause(200);
+  }
+  await until('a stop mark after dragging', async () => (await metrics(page))?.stopReason);
+  const quiet = async () => {
+    let last = -1, since = Date.now();
+    await until('expansion and requests to go quiet', async () => {
+      const count = (await metrics(page))?.loadedNodes ?? 0;
+      if (count !== last || heldWatcher.pending.size > 0) { last = count; since = Date.now(); return false; }
+      return Date.now() - since >= 800;
+    });
+  };
+  await quiet();
+  const reachedCap = (await metrics(page))?.stopReason === 'CapReached';
+  const loadedAtCap = (await metrics(page))?.loadedNodes ?? 0;
+  const lateDrag = await dragThree(false);
+  const dragPick = positions => Object.fromEntries(heldIds.filter(id => positions[id]).map(id => [id, positions[id]]));
+  const lateGap = (await metrics(page))?.longestDragGapMs ?? 0;
+  const pick = dragPick;
+  const held = pick(await withDiagram(page, 'modelPositions'));
+  const dragGap = checkDragGap(Math.max(earlyGap, lateGap));
+  const heldChecks = [];
+  const settle = quiet;
+  const record = async (step, { requirePresent = false } = {}) => {
+    const after = pick(await withDiagram(page, 'modelPositions'));
+    const check = checkHeld(held, after);
+    const present = Object.keys(held).length - check.missing.length;
+    // At least one held node has to load again here, or the step proves nothing about held positions.
+    const ok = check.ok && (!requirePresent || present > 0);
+    heldChecks.push({ step, ok, moved: check.moved, missing: check.missing, present,
+      reasons: [...check.reasons, ...(ok || !check.ok ? [] : ['no held node loaded again'])] });
+    return check;
+  };
+  const direction = page.getByLabel('Direction', { exact: true });
+  await page.locator('[data-graph-follow]').first().click();
+  await settle();
+  await record('follow');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await settle();
+  await record('back');
+  await direction.selectOption('incoming');
+  await settle();
+  await record('direction changed');
+  await direction.selectOption('outgoing');
+  await settle();
+  await record('direction restored', { requirePresent: true });
+  // B6 ends held positions when the reader leaves the page, so there is no browser reload here. The restart that
+  // Back causes after a direction change ("Back reloaded the view") starts a new exploration instead.
+  await page.locator('[data-graph-follow]').first().click();
+  await settle();
+  await record('follow before the restart');
+  await direction.selectOption('incoming');
+  await settle();
+  await record('direction changed after following');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByText('The view was reloaded.', { exact: true }).waitFor();
+  await settle();
+  await record('back reloaded the view');
+  report.samples.held = { dragged: heldIds, redragged: lateDrag, expandingAtFirstDrag, reachedCap, loadedAtCap, cap, longestDragGapMs: dragGap.maximum, dragBoundMs, steps: heldChecks };
+  const heldProblems = [...(heldIds.length === 3 ? [] : ['Only ' + heldIds.length + ' nodes could be dragged']),
+    ...(expandingAtFirstDrag ? [] : ['Expansion had already stopped before the first drag']),
+    ...(reachedCap && lateDrag.length === heldIds.length ? [] : ['The loaded graph did not reach the cap (' + loadedAtCap + ' of ' + cap + ' nodes) or the nodes could not be dragged again at the cap']),
+    ...dragGap.reasons, ...heldChecks.filter(item => !item.ok).map(item => 'After ' + item.step + ': ' + item.reasons.join(', ') +
+      (item.moved.length ? ' (moved: ' + item.moved.join(', ') + ')' : ''))];
+  if (heldProblems.length) {
+    result('FAIL', 'measure held positions', 'three dragged nodes held within 1 unit and drag gaps within ' + dragBoundMs + ' ms', heldProblems.join('; '));
+    errors.push(new Error(heldProblems[0]));
+  } else {
+    pass('measure held positions', 'three dragged nodes held within 1 unit and drag gaps within ' + dragBoundMs + ' ms',
+      heldChecks.length + ' steps held (' + heldChecks.map(item => item.step + ' ' + item.present + '/' + heldIds.length + ' present').join('; ') +
+      '), longest drag gap ' + Math.round(dragGap.maximum) + ' ms');
+  }
+  stage('measure the maximised frame fills the window at desktop and phone widths, and the restored page');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(url);
+  await page.locator('[data-graph-diagram]').waitFor();
+  await until('the first draw', async () => (await metrics(page))?.firstViewMs !== null && (await metrics(page)));
+  // The diagram's border box, the same box the maximised layout is measured by.
+  const diagramSize = () => page.evaluate(() => {
+    const box = document.querySelector('[data-graph-diagram]').getBoundingClientRect();
+    return { w: box.width, h: box.height };
+  });
+  // The centre of the view in graph units at the current zoom, so a shift can be reported in pixels.
+  const centreOf = async () => {
+    const state = await withDiagram(page, 'inspectState');
+    return { x: (state.extent.x1 + state.extent.x2) / 2 * state.zoom, y: (state.extent.y1 + state.extent.y2) / 2 * state.zoom };
+  };
+  // B25/B26: the frame covers the window and the diagram runs from the controls above it to the window's bottom less
+  // the frame's padding. The targets are read from the laid-out page, never from the stylesheet's numbers.
+  const maximisedGeometry = () => page.evaluate(() => {
+    const frame = document.querySelector('.graph-explorer');
+    const host = document.querySelector('[data-graph-diagram]');
+    const px = value => parseFloat(value) || 0;
+    const frameStyle = getComputedStyle(frame), hostStyle = getComputedStyle(host);
+    const siblings = [...host.parentElement.children];
+    const above = siblings.slice(0, siblings.indexOf(host)).filter(element => {
+      const style = getComputedStyle(element);
+      return style.display !== 'none' && style.position !== 'absolute' && style.position !== 'fixed';
+    });
+    const parent = host.parentElement.getBoundingClientRect();
+    const controlsBottom = above.length
+      ? Math.max(...above.map(element => element.getBoundingClientRect().bottom + px(getComputedStyle(element).marginBottom)))
+      : parent.top + px(getComputedStyle(host.parentElement).paddingTop);
+    const frameBox = frame.getBoundingClientRect(), hostBox = host.getBoundingClientRect();
+    const left = frameBox.left + frame.clientLeft + px(frameStyle.paddingLeft) + px(hostStyle.marginLeft);
+    const right = frameBox.left + frame.clientLeft + frame.clientWidth - px(frameStyle.paddingRight) - px(hostStyle.marginRight);
+    const top = controlsBottom + px(hostStyle.marginTop), bottom = window.innerHeight - px(frameStyle.paddingBottom);
+    return {
+      target: { w: right - left, h: bottom - top },
+      layout: { viewport: { width: document.documentElement.clientWidth, height: window.innerHeight },
+        frame: { top: frameBox.top, left: frameBox.left, right: frameBox.right, bottom: frameBox.bottom },
+        framePaddingBottom: px(frameStyle.paddingBottom), controlsBottom, diagramMarginTop: px(hostStyle.marginTop),
+        diagram: { top: hostBox.top, bottom: hostBox.bottom } }
+    };
+  });
+  const maximisedTarget = async () => (await maximisedGeometry()).target;
+  // Q3: a node dragged before Maximise stays held through Maximise, each resize and Restore.
+  const dragged = await dragNodes(page, await drawnIds(page), 1);
+  const heldNow = async () => {
+    const positions = await withDiagram(page, 'modelPositions');
+    return Object.fromEntries(dragged.filter(id => positions[id]).map(id => [id, positions[id]]));
+  };
+  const heldBefore = await heldNow();
+  const fitSteps = [];
+  const sampleFit = async (step, act, targetOf, { maximised = false } = {}) => {
+    const before = await centreOf();
+    const started = Date.now();
+    await act();
+    // Sample once the size fits and the centre has stopped moving, or when the 500 ms budget is spent, so the
+    // keep-centre adjustment has applied before the shift is read.
+    let size = await diagramSize(), target = await targetOf(), after = await centreOf(), last = null;
+    const fits = () => Math.abs(size.w - target.w) <= 1 && Math.abs(size.h - target.h) <= 1;
+    while (Date.now() - started < fitBoundMs && !(fits() && last && Math.hypot(after.x - last.x, after.y - last.y) < 0.5)) {
+      await pause(30);
+      last = after;
+      size = await diagramSize();
+      target = await targetOf();
+      after = await centreOf();
+    }
+    const elapsedMs = Date.now() - started;
+    const check = checkFit({ elapsedMs, size, target, centreShift: Math.hypot(after.x - before.x, after.y - before.y) });
+    const geometry = maximised ? await maximisedGeometry() : null;
+    const layout = geometry ? checkMaximisedLayout(geometry.layout) : { ok: true, reasons: [] };
+    const held = checkHeld(heldBefore, await heldNow());
+    const heldOk = held.ok && held.missing.length === 0;
+    fitSteps.push({ step, elapsedMs, size, target, layout: geometry?.layout ?? null, held: { moved: held.moved, missing: held.missing },
+      ok: check.ok && layout.ok && heldOk,
+      reasons: [...check.reasons, ...layout.reasons, ...held.reasons, ...(held.missing.length ? [held.missing.length + ' held node(s) missing'] : [])] });
+  };
+  const maximise = () => page.getByRole('button', { name: 'Maximise', exact: true }).click();
+  const restore = () => page.getByRole('button', { name: 'Restore', exact: true }).click();
+  const resize = (width, height) => () => page.setViewportSize({ width, height });
+  const desktop = await diagramSize();
+  await sampleFit('maximise at 1280x800', maximise, maximisedTarget, { maximised: true });
+  await sampleFit('resize to 375x812 while maximised', resize(375, 812), maximisedTarget, { maximised: true });
+  await sampleFit('resize back to 1280x800 while maximised', resize(1280, 800), maximisedTarget, { maximised: true });
+  await sampleFit('restore at 1280x800', restore, async () => desktop);
+  await page.setViewportSize({ width: 375, height: 812 });
+  const phone = await diagramSize();
+  await sampleFit('maximise at 375x812', maximise, maximisedTarget, { maximised: true });
+  await sampleFit('restore at 375x812', restore, async () => phone);
+  report.samples.maximise = { dragged, steps: fitSteps };
+  const fitProblems = fitSteps.filter(item => !item.ok).map(item => 'After ' + item.step + ': ' + item.reasons.join(', '));
+  if (fitProblems.length) {
+    result('FAIL', 'measure maximise fit', 'the diagram fills the window within 1 px and 500 ms at desktop and phone widths, keeping its centre and held nodes', fitProblems.join('; '));
+    errors.push(new Error(fitProblems[0]));
+  } else {
+    pass('measure maximise fit', 'the diagram fills the window within 1 px and 500 ms at desktop and phone widths, keeping its centre and held nodes',
+      fitSteps.map(item => item.step + ' ' + item.elapsedMs + ' ms').join('; '));
+  }
   await evidence('expansion-report.json', report);
+}
+
+// Q1 and Q9 on the reference large fixture. Saves a temporary personal arrangement of the entry entity holding every
+// node drawn when automatic expansion stops at 1280x800, with the view at that moment. Then five times, alternating,
+// opens the entry entity automatically and the arrangement by its link, each in a fresh page load, timing navigation
+// to the first view. Each opening by link checks fidelity after the first page draws and after expansion stops; one
+// more opening by link is maximised before both checks. The arrangement is deleted at the end.
+export async function measureArrangement({ page, origin, run, stage, pass, result, evidence, errors }) {
+  const url = origin + '/graph/' + encode(start) + '?direction=outgoing';
+  const report = { units: { time: 'milliseconds', position: 'graph units' }, viewport: { width: 1280, height: 800 } };
+  const firstDrawn = () => until('the first draw', async () => {
+    const now = await metrics(page);
+    return now?.firstViewMs !== null && now?.firstViewMs !== undefined && now;
+  });
+  // Expansion has stopped and its last pages have been drawn when the stop mark is set and the node count holds.
+  const stopped = async () => {
+    await until('a stop mark', async () => (await metrics(page))?.stopReason);
+    let last = -1, since = Date.now();
+    await until('the drawn graph to go quiet', async () => {
+      const count = Object.keys((await withDiagram(page, 'modelPositions')) ?? {}).length;
+      if (count !== last) { last = count; since = Date.now(); return false; }
+      return Date.now() - since >= 800;
+    });
+    return metrics(page);
+  };
+  const drawnNodes = async () => Object.fromEntries(Object.entries((await withDiagram(page, 'modelPositions')) ?? {})
+    .filter(([id]) => id.startsWith('n:')));
+
+  stage('save an arrangement of the entry entity at the expansion stop');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  let session = { page, authorization: await graphAuthorization(page, () => page.goto(url)) };
+  await page.locator('[data-graph-diagram]').waitFor();
+  await firstDrawn();
+  const seedStop = await stopped();
+  const saved = await drawnNodes();
+  const savedView = await withDiagram(page, 'captureView');
+  const arrangement = await seedArrangement(session, { run, focus: start, positions: saved, view: savedView });
+  report.saved = { stopReason: seedStop.stopReason, held: arrangement.held, view: savedView };
+  const link = arrangementUrl(origin, arrangement.id);
+
+  try {
+    const automaticMs = [], arrangementMs = [], allSavedDrawnMs = [], fidelity = [];
+    const check = async (label, positions, { complete }) => {
+      const result = checkFidelity(saved, positions, savedView, await withDiagram(page, 'captureView'));
+      const reasons = [...result.reasons, ...(complete && result.missing.length ? [result.missing.length + ' saved entities are not drawn'] : [])];
+      fidelity.push({ step: label, ok: reasons.length === 0, moved: result.moved.length, missing: result.missing.length,
+        centreShift: result.centreShift, zoomChange: result.zoomChange, reasons });
+    };
+    const openByLink = async (label, { maximise = false } = {}) => {
+      await page.goto(link);
+      await page.locator('[data-graph-diagram]').waitFor();
+      const first = await firstDrawn();
+      if (maximise) {
+        await page.getByRole('button', { name: 'Maximise', exact: true }).click();
+        await pause(fitBoundMs + 100);
+      }
+      // The first page's positions as drawn, read at the first view; maximising does not move graph positions.
+      await check(label + ' after the first page draws', maximise ? await drawnNodes() : first.firstPagePositions ?? {}, { complete: false });
+      await until('every saved entity to be drawn', async () => {
+        const drawn = await withDiagram(page, 'modelPositions');
+        return drawn && Object.keys(saved).every(id => drawn[id]);
+      });
+      allSavedDrawnMs.push(await page.evaluate(() => performance.now()));
+      await stopped();
+      await check(label + ' after expansion stops', await drawnNodes(), { complete: true });
+      return first.firstViewMs;
+    };
+
+    for (let sample = 0; sample < firstViewSamples; sample++) {
+      stage('time automatic and arrangement first views, sample ' + (sample + 1));
+      await page.goto(url);
+      await page.locator('[data-graph-diagram]').waitFor();
+      automaticMs.push((await firstDrawn()).firstViewMs);
+      arrangementMs.push(await openByLink('open ' + (sample + 1) + ' at 1280x800'));
+    }
+    stage('check arrangement fidelity maximised');
+    await openByLink('open maximised at 1280x800', { maximise: true });
+
+    const firstView = checkFirstView(arrangementMs, automaticMs);
+    report.firstView = { automaticMs, arrangementMs, automaticMedianMs: firstView.automaticMedianMs,
+      arrangementMedianMs: firstView.arrangementMedianMs, ratio: firstView.ratio,
+      // Reported without a target (Q1): polled every 100 ms, so up to 100 ms late.
+      allSavedDrawnMs };
+    report.fidelity = fidelity;
+    if (firstView.ok) {
+      pass('measure arrangement first view', 'arrangement median within 10% of the automatic median over five samples',
+        firstView.arrangementMedianMs + ' ms against ' + firstView.automaticMedianMs + ' ms (ratio ' + firstView.ratio?.toFixed(3) + ')');
+    } else {
+      result('FAIL', 'measure arrangement first view', 'arrangement median within 10% of the automatic median over five samples', firstView.reasons.join('; '));
+      errors.push(new Error(firstView.reasons[0]));
+    }
+    const fidelityProblems = fidelity.filter(item => !item.ok).map(item => 'After ' + item.step + ': ' + item.reasons.join(', '));
+    if (fidelityProblems.length) {
+      result('FAIL', 'measure arrangement fidelity', 'saved positions and centre within 1 unit and zoom within 1%, normal and maximised', fidelityProblems.join('; '));
+      errors.push(new Error(fidelityProblems[0]));
+    } else {
+      pass('measure arrangement fidelity', 'saved positions and centre within 1 unit and zoom within 1%, normal and maximised',
+        fidelity.length + ' checks of ' + arrangement.held + ' held entities, largest centre shift ' +
+        Math.max(...fidelity.map(item => item.centreShift ?? 0)).toFixed(3) + ' units');
+    }
+  } finally {
+    stage('delete the temporary arrangement');
+    // A fresh token, so a long run does not expire the cleanup.
+    session = { page, authorization: await graphAuthorization(page, () => page.goto(url)).catch(() => session.authorization) };
+    await removeArrangement(session, arrangement);
+    await evidence('arrangement-report.json', report);
+  }
 }

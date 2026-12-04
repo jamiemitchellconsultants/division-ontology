@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Activates the large landscape fixture in the local demo stack, runs the Graph Explorer
-# measurements against it, then restores the standard fixture (GRAPH_REGRESSION_FIXTURE_ROOT).
+# measurements against it, then restores the standard fixture (GRAPH_REGRESSION_FIXTURE_ROOT). The local stack is
+# throwaway, so the arrangement stage (Q1, Q9) may save and delete its temporary personal arrangement.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 tmp="${TMPDIR:-/tmp}"
@@ -30,4 +31,4 @@ WORKSPACE_ACTIVATE_ATTEMPTS=200 "$root/deploy/workspace/local/bootstrap.sh" "$la
 export WORKSPACE_VERIFY_READER_USERNAME=workspace-reader WORKSPACE_VERIFY_READER_PASSWORD="$WORKSPACE_DEV_READER_PASSWORD"
 mkdir -p "$standard/evidence"
 node "$root/deploy/workspace/graph-regression/run.mjs" --local-origin "http://workspace.localhost:$WORKSPACE_PORT" \
-    --fixture-root "$large" --snapshot "$digest" --evidence-dir "$standard/evidence" --local-ingress --measure "$@"
+    --fixture-root "$large" --snapshot "$digest" --evidence-dir "$standard/evidence" --local-ingress --measure --allow-fixture-writes "$@"

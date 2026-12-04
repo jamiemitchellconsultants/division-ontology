@@ -35,12 +35,18 @@ public sealed class DocumentDescriptionTests
         foreach (var (path, method, op) in operations)
         {
             var manages = (path.StartsWith("/api/contributions/") && !path.StartsWith("/api/contributions/read/")) ||
-                (method, path) is ("post", "/api/assessments") or ("put", "/api/assessments/{id}") or ("post", "/api/assessments/{id}/successor");
+                (method, path) is ("post", "/api/assessments") or ("put", "/api/assessments/{id}") or ("post", "/api/assessments/{id}/successor")
+                    or ("post", "/api/arrangements/{id}/default") or ("post", "/api/arrangements/defaults/clear");
             var expected = manages ? "ManageKnowledgeGraph" : "ReadKnowledgeGraph";
             Assert.Equal(expected, (string)op["x-workspace-role"]!);
             Assert.Equal("""[{"bearer":[]}]""", op["security"]!.ToJsonString());
             Assert.Equal("#/components/responses/unauthorized", (string)op["responses"]!["401"]!["$ref"]!);
-            Assert.Equal("#/components/responses/forbidden", (string)op["responses"]!["403"]!["$ref"]!);
+            // An operation that declares a 403 code lists it beside roleRequired; every other one refers to the refusal.
+            var forbidden = op["responses"]!["403"]!;
+            if (forbidden["$ref"] is null)
+                Assert.Contains("roleRequired", forbidden["x-workspace-codes"]!.AsArray().Select(n => (string)n!));
+            else
+                Assert.Equal("#/components/responses/forbidden", (string)forbidden["$ref"]!);
         }
     }
 

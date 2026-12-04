@@ -23,9 +23,42 @@ export function diagramFor(host) {
   return diagrams.get(host) ?? null;
 }
 
-const cellKey = ({ x, y }) => `${Math.floor(x / cellSize)},${Math.floor(y / cellSize)}`;
+export const cellKey = ({ x, y }) => `${Math.floor(x / cellSize)},${Math.floor(y / cellSize)}`;
 
-export function placeBeside(newNodes, edges, positions, occupancy, parents = {}, limit = Infinity) {
+// How many placed nodes sit in each cell, so a hold can tell whether it empties a cell without a scan.
+export function countCells(positions) {
+  const counts = new Map();
+  for (const spot of Object.values(positions)) takeCell(counts, cellKey(spot));
+  return counts;
+}
+
+const takeCell = (counts, key) => counts.set(key, (counts.get(key) ?? 0) + 1);
+
+// Puts a node where the reader chose. The old cell is freed only when no other placed node still sits in it: `counts`
+// keeps how many nodes are in each cell, so a hold costs the same however many nodes are placed.
+export function holdNode(state, id, x, y) {
+  const { positions, occupancy } = state;
+  const counts = state.counts ??= countCells(positions);
+  const old = positions[id];
+  positions[id] = { x, y };
+  if (old) {
+    const oldKey = cellKey(old);
+    const left = (counts.get(oldKey) ?? 1) - 1;
+    if (left > 0) counts.set(oldKey, left);
+    else {
+      counts.delete(oldKey);
+      occupancy.delete(oldKey);
+    }
+  }
+  const key = cellKey({ x, y });
+  takeCell(counts, key);
+  occupancy.add(key);
+  return state;
+}
+
+// Places new nodes beside a placed neighbour. The first node of an empty layout, or `origin` when given, starts at
+// (0, 0) instead, so a focus is not anchored beside nodes the reader put down before it arrived (B6).
+export function placeBeside(newNodes, edges, positions, occupancy, parents = {}, limit = Infinity, origin = null) {
   const placed = { ...positions };
   const taken = new Set(occupancy);
   const parentOf = { ...parents };
@@ -59,10 +92,11 @@ export function placeBeside(newNodes, edges, positions, occupancy, parents = {},
     }
   };
 
-  if (Object.keys(placed).length === 0 && newNodes.length > 0 && limit > 0) {
-    placed[newNodes[0]] = { x: 0, y: 0 };
+  const seed = origin ?? (Object.keys(placed).length === 0 ? newNodes[0] : undefined);
+  if (seed !== undefined && limit > 0 && newNodes.includes(seed) && !Object.hasOwn(placed, seed) && !taken.has(cellKey({ x: 0, y: 0 }))) {
+    placed[seed] = { x: 0, y: 0 };
     taken.add(cellKey({ x: 0, y: 0 }));
-    placedNow.push(newNodes[0]);
+    placedNow.push(seed);
   }
   let progress = true;
   while (progress && placedNow.length < limit) {
@@ -131,7 +165,21 @@ function tapTarget(event) {
   return inside.empty() ? target : inside[inside.length - 1];
 }
 
+// A plain click replaces the selection, shift-click toggles a node in it and shift-drag on empty canvas draws a box; a plain drag on empty
+// canvas still pans. Cytoscape moves the whole selection when one selected node is dragged (B3). Selection is
+// Cytoscape's own state, separate from the app's `inspected` class.
+export const interactionOptions = {
+  boxSelectionEnabled: true,
+  selectionType: 'single',
+  autounselectify: false,
+  autoungrabify: false,
+  userPanningEnabled: true
+};
+
 export function bindGraphActions(cy, callbacks) {
+  cy.on('tap', event => {
+    if (event.target === cy) cy.$(':selected').unselect();
+  });
   cy.on('tap', 'node, edge', event => {
     const target = tapTarget(event);
     if (target.isNode() && badgeHit(target, event.position)) callbacks.loadMore?.(target.id());
@@ -160,12 +208,14 @@ export function reconcileEdges(cy, edges) {
 }
 
 export function createGraphMetrics(clock = () => performance.now(), nextFrame = callback => requestAnimationFrame(callback)) {
-  let start = null, firstViewMs = null, stoppedMs = null, firstPage = null, longest = 0;
+  let start = null, firstViewMs = null, stoppedMs = null, firstPage = null, longest = 0, longestDrag = 0;
+  let dragPending = null, dragQueued = false;
   let pending = null, queued = false, loadedNodes = null, stopReason = null;
   const copy = positions => Object.fromEntries(Object.entries(positions).map(([id, spot]) => [id, { x: spot.x, y: spot.y }]));
   return {
     open(at = clock()) {
-      start = at; firstViewMs = null; stoppedMs = null; firstPage = null; longest = 0;
+      start = at; firstViewMs = null; stoppedMs = null; firstPage = null; longest = 0; longestDrag = 0;
+      dragPending = null;
       pending = null; loadedNodes = null; stopReason = null;
     },
     get opened() { return start !== null; },
@@ -186,6 +236,17 @@ export function createGraphMetrics(clock = () => performance.now(), nextFrame = 
         pending = null;
       });
     },
+    drag(at = clock()) {
+      if (dragPending === null) dragPending = at;
+      if (dragQueued) return;
+      dragQueued = true;
+      nextFrame(() => {
+        dragQueued = false;
+        if (dragPending === null) return;
+        longestDrag = Math.max(longestDrag, clock() - dragPending);
+        dragPending = null;
+      });
+    },
     stop(reason, count) {
       if (start === null) return;
       stoppedMs = clock() - start;
@@ -194,7 +255,7 @@ export function createGraphMetrics(clock = () => performance.now(), nextFrame = 
     },
     snapshot() {
       return Object.freeze({
-        firstViewMs, expansionStoppedMs: stoppedMs, longestInputGapMs: longest, loadedNodes, stopReason,
+        firstViewMs, expansionStoppedMs: stoppedMs, longestInputGapMs: longest, longestDragGapMs: longestDrag, loadedNodes, stopReason,
         firstPagePositions: firstPage ? copy(firstPage) : null
       });
     }
@@ -207,12 +268,19 @@ export function createRenderer(cy, callbacks, options = {}) {
   const extent = options.extent ?? (() => cy.extent());
   // A render carries only elements that are new or changed since the last one, so the renderer keeps the whole
   // exploration here and a new generation starts it again.
-  let generation, model, positions = {}, occupancy = new Set(), parents = {};
+  let generation, model, positions = {}, occupancy = new Set(), counts = new Map(), parents = {};
   let nodesById = new Map(), edgeEnds = [], edgeSlots = new Map(), waitingEdges = new Map();
   let pendingNodes = [], pendingEdges = [], scheduled = null, needsFit = false, disposed = false, lastReport = null;
   let moving = false, fitting = false, pendingFly = null, forceReport = false;
+  let held = {}, heldIds = new Set(), armedId = null;
+  // Entities new to a reopened arrangement (B22). A model carries the whole list only when it changed.
+  let marked = new Set();
 
   const nodeClasses = (element, node) => {
+    const isNew = marked.has(node.id);
+    element.toggleClass('new-to-arrangement', isNew);
+    // The mark is in the label too, so it never relies on the border alone (Q5).
+    element.data('label', isNew ? newLabel(node.label) : node.label);
     element.toggleClass('focus', node.id === model.focus);
     element.toggleClass('busy', Boolean(node.busy));
     element.toggleClass('expanding', node.expansion === 'Expanding');
@@ -231,11 +299,18 @@ export function createRenderer(cy, callbacks, options = {}) {
   const drawBatch = () => {
     if (disposed || !model) return;
     const byId = nodesById;
-    let result = placeBeside(pendingNodes, edgeEnds, positions, occupancy, parents, frameBudget);
-    let budget = frameBudget - result.placed.length;
+    const heldNow = pendingNodes.filter(id => heldIds.has(id)).slice(0, frameBudget);
+    const free = pendingNodes.filter(id => !heldIds.has(id));
+    // Held nodes of a new exploration may be put down before the focus, but the focus still starts at the origin.
+    const origin = !Object.hasOwn(positions, model.focus) && free.includes(model.focus) &&
+      !Object.keys(positions).some(id => !heldIds.has(id)) ? model.focus : null;
+    let result = placeBeside(free, edgeEnds, positions, occupancy, parents, frameBudget - heldNow.length, origin);
+    let budget = frameBudget - heldNow.length - result.placed.length;
     ({ positions, occupancy, parents } = result);
-    let drawn = [...result.placed];
+    countPlaced(result.placed);
+    let drawn = [...heldNow, ...result.placed];
     cy.batch(() => {
+      for (const id of heldNow) addNode(byId.get(id));
       for (const id of result.placed) addNode(byId.get(id));
       const remaining = [];
       for (const edge of pendingEdges) {
@@ -249,10 +324,11 @@ export function createRenderer(cy, callbacks, options = {}) {
       }
       pendingEdges = remaining;
       if (drawn.length === 0 && pendingNodes.length > 0 && Object.keys(positions).length > 0) {
-        const orphan = pendingNodes[0];
+        const orphan = pendingNodes.find(id => !heldIds.has(id));
         const anchor = Object.keys(positions)[0];
         result = placeBeside([orphan], [{ source: anchor, target: orphan }], positions, occupancy, parents, 1);
         ({ positions, occupancy, parents } = result);
+        countPlaced(result.placed);
         for (const id of result.placed) addNode(byId.get(id));
         drawn = result.placed;
       }
@@ -271,10 +347,76 @@ export function createRenderer(cy, callbacks, options = {}) {
     if (pendingNodes.length === 0 && pendingEdges.length === 0) callbacks.idle?.();
   };
 
+  const countPlaced = ids => {
+    for (const id of ids) takeCell(counts, cellKey(positions[id]));
+  };
+
   const addNode = node => {
-    const element = cy.add({ group: 'nodes', data: node, position: positions[node.id] });
+    const element = cy.add({ group: 'nodes', data: node, position: { ...positions[node.id] } });
     nodeClasses(element, node);
   };
+
+  // Moves a drawn (or about to be drawn) node to a spot the reader chose and keeps the grid in step.
+  const putAt = (id, x, y) => {
+    const state = { positions, occupancy, counts };
+    holdNode(state, id, x, y);
+    ({ positions, occupancy, counts } = state);
+    const element = cy.getElementById(id);
+    if (!element.empty()) element.position({ x, y });
+  };
+
+  const hold = (id, x, y) => {
+    if (disposed || !nodesById.has(id)) return;
+    putAt(id, x, y);
+    held[id] = { x, y };
+    // A node loaded but not drawn yet is drawn at its held spot, not left waiting for automatic placement.
+    if (cy.getElementById(id).empty()) heldIds.add(id);
+    if (armedId === id) armedId = null;
+    callbacks.moved?.([{ id, x, y }]);
+    report();
+  };
+
+  // A keyboard move of any node ends a pending Move, so the armed node cannot be placed later without notice.
+  const moveBy = (id, dx, dy) => {
+    armedId = null;
+    const spot = positions[id];
+    if (spot) hold(id, spot.x + dx, spot.y + dy);
+  };
+  const armMove = id => { armedId = nodesById.has(id) ? id : null; };
+  const disarm = () => { armedId = null; };
+  const tapBackground = position => {
+    if (armedId === null || !position) return false;
+    const id = armedId;
+    armedId = null;
+    hold(id, position.x, position.y);
+    return true;
+  };
+
+  const draggedNodes = () => {
+    const moved = [];
+    cy.nodes().forEach(node => {
+      const { x, y } = node.position();
+      const known = positions[node.id()];
+      if (known && (known.x !== x || known.y !== y)) moved.push({ id: node.id(), x, y });
+    });
+    return moved;
+  };
+
+  const bindDrag = target => {
+    target.on('dragfree', () => {
+      if (disposed) return;
+      const moved = draggedNodes();
+      if (moved.length === 0) return;
+      for (const { id, x, y } of moved) {
+        putAt(id, x, y);
+        held[id] = { x, y };
+        if (armedId === id) armedId = null;
+      }
+      callbacks.moved?.(moved);
+      report();
+    });
+  };
+  bindDrag(cy);
 
   const report = () => {
     if (disposed || !model || moving) return;
@@ -287,6 +429,18 @@ export function createRenderer(cy, callbacks, options = {}) {
     lastReport = key;
     forceReport = false;
     callbacks.candidates?.(generation, model.revision, ids, fullyDrawn);
+  };
+
+  // A restore wins over the fit a new generation asked for.
+  const setViewport = viewport => {
+    needsFit = false;
+    settled.cancel();
+    cy.stop();
+    moving = false;
+    forceReport = false;
+    fitting = true;
+    cy.viewport({ pan: viewport.pan, zoom: viewport.zoom });
+    fitting = false;
   };
 
   const fly = (id, duration = 400) => {
@@ -328,7 +482,12 @@ export function createRenderer(cy, callbacks, options = {}) {
         waitingEdges = new Map();
         positions = {};
         occupancy = new Set();
+        counts = new Map();
         parents = {};
+        held = {};
+        heldIds = new Set();
+        marked = new Set();
+        armedId = null;
         pendingNodes = [];
         pendingEdges = [];
         needsFit = true;
@@ -339,10 +498,18 @@ export function createRenderer(cy, callbacks, options = {}) {
         settled.cancel();
         if (scheduled !== null) cancelFrame(scheduled);
         scheduled = null;
+        // A saved arrangement opens on its own view, which wins over the fit (B14).
+        if (next.view) restoreView(cy, next.view, setViewport);
       }
       const previous = model;
       model = { generation: next.generation, revision: next.revision, focus: next.focus, selectedId: next.selectedId };
       const restyle = new Set([previous?.focus, previous?.selectedId, next.focus, next.selectedId].filter(Boolean));
+      if (Array.isArray(next.newToArrangement)) {
+        const now = new Set(next.newToArrangement);
+        for (const id of marked) if (!now.has(id)) restyle.add(id);
+        for (const id of now) if (!marked.has(id)) restyle.add(id);
+        marked = now;
+      }
       cy.batch(() => {
         for (const node of next.nodes) {
           const known = nodesById.has(node.id);
@@ -355,6 +522,30 @@ export function createRenderer(cy, callbacks, options = {}) {
           } else if (!known && !Object.hasOwn(positions, node.id)) {
             pendingNodes.push(node.id);
           }
+        }
+        // The explorer echoes every spot the renderer reported, so an entry equal to the current one is not news.
+        const changed = [];
+        for (const [id, spot] of Object.entries(next.held ?? {})) {
+          const before = held[id];
+          held[id] = { x: spot.x, y: spot.y };
+          if (!before || before.x !== spot.x || before.y !== spot.y) changed.push(id);
+        }
+        // The whole held map of this generation applies to any node the first time it arrives.
+        for (const id of pendingNodes) {
+          if (heldIds.has(id) || !Object.hasOwn(held, id) || Object.hasOwn(positions, id)) continue;
+          putAt(id, held[id].x, held[id].y);
+          heldIds.add(id);
+        }
+        for (const id of changed) {
+          if (!nodesById.has(id)) continue;
+          // Already there, for example placed just above on arrival: putting it there again changes nothing.
+          const at = positions[id];
+          if (at && at.x === held[id].x && at.y === held[id].y) continue;
+          const element = cy.getElementById(id);
+          // The pointer owns a node while it is being dragged; its drop reports the spot that wins.
+          if (!element.empty() && element.grabbed()) continue;
+          putAt(id, held[id].x, held[id].y);
+          if (element.empty()) heldIds.add(id);
         }
         for (const id of restyle) {
           const element = cy.getElementById(id);
@@ -390,15 +581,13 @@ export function createRenderer(cy, callbacks, options = {}) {
       schedule();
     },
     flyTo: fly,
-    restoreViewport(viewport) {
-      settled.cancel();
-      cy.stop();
-      moving = false;
-      forceReport = false;
-      fitting = true;
-      cy.viewport({ pan: viewport.pan, zoom: viewport.zoom });
-      fitting = false;
-    },
+    hold,
+    moveBy,
+    armMove,
+    tapBackground,
+    disarm,
+    bindDrag,
+    restoreViewport: setViewport,
     dispose() {
       disposed = true;
       cy.stop();
@@ -413,6 +602,13 @@ export function createRenderer(cy, callbacks, options = {}) {
       return positions;
     }
   };
+}
+
+// The entity's name, on the label's first line, ends with "(new)"; the source line below it stays as it was.
+export function newLabel(label) {
+  const lines = String(label ?? '').split('\n');
+  lines[0] = `${lines[0]} (new)`;
+  return lines.join('\n');
 }
 
 // Labels smaller than this many CSS pixels on screen are not drawn (B11). The label stays in each
@@ -447,14 +643,57 @@ export function diagramStyles(ink, paper, pixelRatio = 1) {
       'background-position-x': '100%', 'background-position-y': '0%', 'background-clip': 'none', 'background-fit': 'none'
     } },
     { selector: 'node.failed', style: { 'border-style': 'dashed' } },
+    // B22: an entity new to a reopened arrangement. Dotted, so it does not rely on colour, and in the ink colour. An
+    // outline outside the border, so the border keeps its own cues: a failed entity's dashes, an inspected one's colour.
+    { selector: 'node.new-to-arrangement', style: { 'outline-style': 'dotted', 'outline-width': 3, 'outline-color': ink } },
     { selector: 'edge.workspace', style: {
       'line-style': 'dashed'
     } },
+    { selector: 'node:selected', style: { 'underlay-color': '#2676de', 'underlay-opacity': 0.25, 'underlay-padding': 6 } },
     { selector: 'node.inspected', style: { 'border-color': '#2676de', 'border-width': 4 } },
     { selector: 'edge.inspected', style: {
       'line-color': '#2676de', 'target-arrow-color': '#2676de', width: 4
     } }
   ];
+}
+
+// Blazor's preventDefault applies to every key, so the arrow keys are claimed here, and only while a node is
+// inspected (Blazor marks the host). An arrow with Alt, Ctrl or Meta stays with the browser, for Back and the like.
+export function claimsArrowKey(event, host) {
+  return event.target === host && event.key.startsWith('Arrow') && !event.altKey && !event.ctrlKey && !event.metaKey &&
+    host.dataset.graphInspecting === 'true';
+}
+
+// The graph point at the middle of the drawing area, and the zoom, in graph coordinates.
+export function captureView(cy) {
+  const pan = cy.pan(), zoom = cy.zoom();
+  return { centreX: (cy.width() / 2 - pan.x) / zoom, centreY: (cy.height() / 2 - pan.y) / zoom, zoom };
+}
+
+// Puts the view's graph point at the middle of the current area at its zoom, whatever the area's size. The zoom is
+// clamped to Cytoscape's range first, so the pan is computed for the zoom actually applied and the point still centres
+// (Cytoscape ignores an out-of-range zoom rather than clamping it).
+export function restoreView(cy, view, apply = viewport => cy.viewport(viewport)) {
+  const zoom = Math.min(cy.maxZoom(), Math.max(cy.minZoom(), view.zoom));
+  apply({
+    pan: { x: cy.width() / 2 - view.centreX * zoom, y: cy.height() / 2 - view.centreY * zoom },
+    zoom
+  });
+}
+
+// Runs a change to the drawing area, then pans so the same graph point stays at the middle.
+export function keepCentre(cy, change) {
+  const view = captureView(cy);
+  change();
+  cy.resize();
+  restoreView(cy, view);
+}
+
+// Keeps the centre when the drawing area resizes. An observation can arrive after teardown has destroyed Cytoscape,
+// so it does nothing once the diagram is disposed or Cytoscape is gone.
+export function followResize(cy, disposed) {
+  if (disposed || cy.destroyed()) return;
+  keepCentre(cy, () => {});
 }
 
 export function mount(host, dotNetCallbacks) {
@@ -464,8 +703,7 @@ export function mount(host, dotNetCallbacks) {
   const cy = cytoscape({
     container: host,
     layout: { name: 'preset', fit: false },
-    autounselectify: true,
-    autoungrabify: true,
+    ...interactionOptions,
     minZoom: 0.08,
     maxZoom: 3,
     style: diagramStyles(ink, paper, window.devicePixelRatio || 1)
@@ -487,9 +725,14 @@ export function mount(host, dotNetCallbacks) {
   const refreshOrigin = () => cy.renderer()?.invalidateContainerClientCoordsCache?.();
   host.addEventListener('pointerdown', refreshOrigin, { capture: true, passive: true });
   host.addEventListener('wheel', refreshOrigin, { capture: true, passive: true });
+  const claimArrows = event => {
+    if (claimsArrowKey(event, host)) event.preventDefault();
+  };
+  host.addEventListener('keydown', claimArrows);
   host.addEventListener('wheel', record, { passive: true });
   host.addEventListener('pointerdown', record, { passive: true });
   host.addEventListener('pointermove', recordDrag, { passive: true });
+  cy.on('drag', event => metrics.drag(event.originalEvent?.timeStamp));
   const call = (name, ...args) => disposed ? undefined : dotNetCallbacks.invokeMethodAsync(name, ...args)
     .catch(error => { if (!disposed) throw error; });
   const renderer = createRenderer(cy, {
@@ -502,13 +745,22 @@ export function mount(host, dotNetCallbacks) {
       if (!metrics.drawn && Object.keys(renderer.positions).length > 0) metrics.firstDraw(renderer.positions);
       flushStop();
     },
-    candidates: (generation, revision, ids, fullyDrawn) => call('ExpansionCandidates', generation, revision, ids, fullyDrawn)
+    candidates: (generation, revision, ids, fullyDrawn) => call('ExpansionCandidates', generation, revision, ids, fullyDrawn),
+    moved: list => call('NodesMoved', list)
   });
   bindGraphActions(cy, {
     inspect: id => call('InspectGraphItem', id),
     follow: id => call('FollowGraphNode', id),
     loadMore: id => call('LoadMoreForNode', id)
   });
+  cy.on('tap', event => {
+    if (event.target === cy) renderer.tapBackground(event.position);
+  });
+
+  const resizeObserver = typeof ResizeObserver !== 'undefined'
+    ? new ResizeObserver(() => followResize(cy, disposed))
+    : null;
+  resizeObserver?.observe(host);
 
   const diagram = {
     render(model) {
@@ -541,8 +793,28 @@ export function mount(host, dotNetCallbacks) {
       renderer.restoreViewport(viewport);
     },
 
+    captureView() {
+      return captureView(cy);
+    },
+
+    restoreView(view) {
+      restoreView(cy, view, viewport => renderer.restoreViewport(viewport));
+    },
+
     flyTo(id) {
       renderer.flyTo(id);
+    },
+
+    moveBy(id, dx, dy) {
+      renderer.moveBy(id, dx, dy);
+    },
+
+    armMove(id) {
+      renderer.armMove(id);
+    },
+
+    disarm() {
+      renderer.disarm();
     },
 
     zoomBy(factor) {
@@ -564,6 +836,8 @@ export function mount(host, dotNetCallbacks) {
 
     dispose() {
       disposed = true;
+      resizeObserver?.disconnect();
+      host.removeEventListener('keydown', claimArrows);
       host.removeEventListener('wheel', record);
       host.removeEventListener('pointerdown', record);
       host.removeEventListener('pointermove', recordDrag);

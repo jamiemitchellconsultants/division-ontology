@@ -1,0 +1,88 @@
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+@implements IDisposable
+
+@* B15, Q5: asked before something replaces a layout with unsaved changes. A native modal dialog, as the arrangement
+   dialogs are: it stays inside the explorer frame, so the page script leaves Escape to it, and Escape answers Cancel.
+   Cancel takes focus first, so Enter never loses anything. *@
+<dialog @ref="dialog" class="graph-arrangement-dialog" data-graph-unsaved-dialog aria-labelledby="graph-unsaved-title"
+    aria-describedby="graph-unsaved-detail" @onclose="Closed">
+    @if (answer is not null)
+    {
+        <h2 id="graph-unsaved-title">Save your layout changes?</h2>
+        <p id="graph-unsaved-detail">@Detail</p>
+        <div class="actions">
+            @if (canSave)
+            {
+                <button type="button" data-graph-unsaved-save @onclick="() => Answer(LeaveChoice.Save)">Save</button>
+            }
+            @if (canSaveAs)
+            {
+                <button type="button" data-graph-unsaved-save-as @onclick="() => Answer(LeaveChoice.SaveAs)">Save as</button>
+            }
+            <button type="button" data-graph-unsaved-discard @onclick="() => Answer(LeaveChoice.Discard)">Discard</button>
+            <button type="button" data-graph-unsaved-cancel autofocus @onclick="() => Answer(LeaveChoice.Cancel)">Cancel</button>
+        </div>
+    }
+</dialog>
+
+@code {
+    public enum LeaveChoice { Cancel, Discard, Save, SaveAs }
+
+    private ElementReference dialog;
+    private TaskCompletionSource<LeaveChoice>? answer;
+    private string? openName;
+    private bool canSave, canSaveAs, show;
+
+    private string Detail => (openName is { } name
+            ? $"“{name}” has unsaved changes."
+            : "The positions you moved aren't saved in an arrangement.")
+        + (canSave || canSaveAs
+            ? " Save them before you go on, or discard them."
+            : " They can't be saved right now, so discard them to go on, or cancel.");
+
+    /// <summary>Asks what to do with the unsaved changes. <paramref name="openName"/> names the open arrangement, if any.
+    /// Save is offered only when the open arrangement may be saved now, and Save as only when a new one may be. A second
+    /// question while one is open is answered Cancel.</summary>
+    public Task<LeaveChoice> AskAsync(string? openName, bool canSave, bool canSaveAs)
+    {
+        if (answer is not null) return Task.FromResult(LeaveChoice.Cancel);
+        (this.openName, this.canSave, this.canSaveAs) = (openName, canSave, canSaveAs);
+        answer = new TaskCompletionSource<LeaveChoice>(TaskCreationOptions.RunContinuationsAsynchronously);
+        show = true;
+        StateHasChanged();
+        return answer.Task;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!show) return;
+        show = false;
+        await CallPage("graphExplorer.showDialog");
+    }
+
+    private async Task Answer(LeaveChoice choice)
+    {
+        if (answer is not { } asked) return;
+        answer = null;
+        show = false;
+        await CallPage("graphExplorer.closeDialog");
+        asked.TrySetResult(choice);
+    }
+
+    // Escape, or the browser closing the dialog any other way, stays as Cancel does.
+    private Task Closed() => Answer(LeaveChoice.Cancel);
+
+    public void Dispose()
+    {
+        var asked = answer;
+        answer = null;
+        asked?.TrySetResult(LeaveChoice.Cancel);
+    }
+
+    private async Task CallPage(string identifier)
+    {
+        try { await JS.InvokeVoidAsync(identifier, dialog); }
+        catch (Exception problem) when (problem is JSException or JSDisconnectedException or TaskCanceledException) { }
+    }
+}

@@ -196,6 +196,34 @@ public sealed class GraphExplorationTests
         Assert.Empty(graph.BusyCursors);
     }
 
+    [Fact]
+    public void ASavedPageRegistersEntitiesAndEdgesAsATraversalDoes()
+    {
+        var published = new TraversalStep(Published, null, Ecommerce, Warehouse, "hands off", "outgoing", "published", null);
+        var runtime = published with { Key = null, RuntimeId = RuntimeId, From = Warehouse, To = Billing, Origin = "runtime" };
+        var graph = new GraphExploration(Ecommerce, "outgoing", 4);
+        var first = new ArrangementOpenPage("s1", null, [Entity(Ecommerce), Entity(Warehouse)], [published], [], "next");
+
+        Assert.Equal(MergeResult.Merged, graph.MergeSaved(first));
+        Assert.Equal("s1", graph.SnapshotId);
+        Assert.Equal(1, graph.Revision);
+        Assert.Equal(new[] { Ecommerce, Warehouse }, graph.Arrival);
+        Assert.All(graph.Expansion.Values, state => Assert.Equal(NodeExpansion.Unexpanded, state));
+        Assert.Equal(new[] { Ecommerce, Warehouse }, graph.Changes);
+
+        var second = new ArrangementOpenPage("s1", null, [Entity(Billing)], [runtime, published], [], null);
+        Assert.Equal(MergeResult.Merged, graph.MergeSaved(second));
+        Assert.Equal(new[] { Ecommerce, Warehouse, Billing }, graph.Arrival);
+        Assert.Equal(NodeExpansion.Unexpanded, graph.Expansion[Billing]);
+        Assert.Equal(new[] { "p:" + WorkspaceLinks.Encode(Published), $"r:{RuntimeId:D}" }, graph.Edges.Select(edge => edge.Id));
+        Assert.Equal(2, graph.Revision);
+        Assert.Empty(graph.BusyCursors);
+
+        Assert.Equal(MergeResult.SnapshotChanged, graph.MergeSaved(second with { SnapshotId = "s2", Entities = [Entity(Billing with { Identifier = "x" })] }));
+        Assert.Equal(3, graph.Nodes.Count);
+        Assert.Equal(2, graph.Revision);
+    }
+
     private static TraversalStep Step(PublishedKey from, PublishedKey to, string label, string identifier) =>
         new(new PublishedKey(from.SourceId, "assertion", identifier), null, from, to, label,
             "outgoing", "published", null);

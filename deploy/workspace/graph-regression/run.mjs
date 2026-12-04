@@ -9,7 +9,8 @@ import { api, captureInputs, fixtureLedger, graphSession, history, readJson, sav
 import { b1, b2, b3, b33, b4, b43, b5, b6 } from './navigation.mjs';
 import { b8, b9, b10 } from './paging.mjs';
 import { b7, b11, b12, b13, b14 } from './contributions.mjs';
-import { measure } from './measure-run.mjs';
+import { measure, measureArrangement } from './measure-run.mjs';
+import { runStatus } from './measure.mjs';
 import { runFalseClicks } from './false-clicks.mjs';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -23,7 +24,7 @@ const paging = new Set(['B3', 'B4', 'B5', 'B8', 'B10', 'B11', 'B12', 'B14', 'E9'
 const digest = /^[a-f0-9]{64}$/;
 const usage = 'Usage: run.mjs --fixture-root PATH --snapshot DIGEST --evidence-dir PATH ' +
   '(--deployment FILE --expected-revision SHA --origin HTTPS_ORIGIN | --local-origin LOOPBACK_ORIGIN) ' +
-  '[--case B1 ...] [--allow-fixture-writes] [--local-ingress] [--headed]';
+  '[--case B1 ...] [--allow-fixture-writes] [--local-ingress] [--headed] [--measure [--allow-fixture-writes]]';
 const credential = (role, part) => process.env['WORKSPACE_VERIFY_' + role.toUpperCase() + '_' + part];
 const snapshotLabel = page => page.locator('main p').filter({ hasText: /^Active snapshot / }).locator('code');
 
@@ -213,6 +214,17 @@ async function main() {
         pass('preflight snapshot', snapshot, snapshot);
         if (revision) pass('preflight deployed revision', revision, revision);
         await measure({ page, origin, snapshot, revision, seed: fixture.seed, stage, pass, result, evidence, errors });
+        // Q1 and Q9 save and delete a temporary personal arrangement, so they need the same write approval as the cases.
+        if (options['allow-fixture-writes']) {
+          try {
+            await measureArrangement({ page, origin, run, stage, pass, result, evidence, errors });
+          } catch (error) {
+            result('FAIL', 'measure arrangement', currentStage, failureSummary(error));
+            errors.push(error);
+          }
+        } else {
+          result('SKIP', 'measure arrangement first view and fidelity', '--allow-fixture-writes', 'missing');
+        }
         if (errors.length) throw new AggregateError(errors, 'Graph Explorer measurements failed');
         return;
       }
@@ -325,7 +337,9 @@ async function main() {
         throw error;
       }
     }, () => browser?.close());
-    report.status = 'pass';
+    // A skipped stage is not a pass: the report says the run is incomplete.
+    report.status = runStatus(report.steps);
+    if (report.status === 'incomplete') console.log('INCOMPLETE | suite | expected: every stage run | actual: a stage was skipped');
   } catch (error) {
     report.status = 'fail';
     if (!report.steps.some(step => step.status === 'FAIL')) {
