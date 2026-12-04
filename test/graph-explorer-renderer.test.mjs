@@ -591,10 +591,29 @@ test('a group drag holds every selected node and keeps their offsets', async () 
   } finally { renderer.dispose(); cy.destroy(); }
 });
 
+test('after a plain click selects another node only that node is selected and a drag reports only it', async () => {
+  const moves = [];
+  const { cy, renderer, flush } = await headlessRenderer({ callbacks: { moved: list => moves.push(list) } });
+  try {
+    renderer.render(modelOf(1, 1, ['a', 'b', 'c'], [['a', 'b'], ['a', 'c']]));
+    flush();
+    const [a, b, c] = ['a', 'b', 'c'].map(id => cy.getElementById(id));
+    a.select(); b.select();
+    // Cytoscape's 'single' selection replaces the selection on a plain click: unselect the rest, select the target.
+    cy.$(':selected').unmerge(c).unselect(); c.select();
+    assert.deepEqual(cy.$(':selected').map(n => n.id()), ['c']);
+    const before = { ...b.position() };
+    c.position({ x: c.position().x + 40, y: c.position().y + 20 });
+    c.emit('dragfree');
+    assert.deepEqual(moves[0].map(m => m.id), ['c']);
+    assert.deepEqual(b.position(), before);
+  } finally { renderer.dispose(); cy.destroy(); }
+});
+
 test('the diagram selects with shift and a box, pans on a plain drag, and a background tap clears the selection', async () => {
   const { interactionOptions, bindGraphActions } = await import(new URL('graph-diagram.mjs', web));
   assert.equal(interactionOptions.boxSelectionEnabled, true);
-  assert.equal(interactionOptions.selectionType, 'additive');
+  assert.equal(interactionOptions.selectionType, 'single');
   assert.equal(interactionOptions.autounselectify, false);
   assert.equal(interactionOptions.autoungrabify, false);
   assert.notEqual(interactionOptions.userPanningEnabled, false);

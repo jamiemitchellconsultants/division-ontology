@@ -165,12 +165,12 @@ function tapTarget(event) {
   return inside.empty() ? target : inside[inside.length - 1];
 }
 
-// Shift-click toggles a node in the selection and shift-drag on empty canvas draws a box; a plain drag on empty
+// A plain click replaces the selection, shift-click toggles a node in it and shift-drag on empty canvas draws a box; a plain drag on empty
 // canvas still pans. Cytoscape moves the whole selection when one selected node is dragged (B3). Selection is
 // Cytoscape's own state, separate from the app's `inspected` class.
 export const interactionOptions = {
   boxSelectionEnabled: true,
-  selectionType: 'additive',
+  selectionType: 'single',
   autounselectify: false,
   autoungrabify: false,
   userPanningEnabled: true
