@@ -2891,6 +2891,8 @@ public sealed partial class GraphExplorerArrangementTests
         public Func<MarkDefaultRequest, HttpResponseMessage> Mark { get; init; } = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
         public Func<ClearDefaultRequest, HttpResponseMessage> Clear { get; init; } = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
         public Func<DeleteArrangementRequest, HttpResponseMessage> Delete { get; init; } = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
+        public Func<RenameArrangementRequest, HttpResponseMessage> Rename { get; init; } =
+            rename => Json(new ArrangementSaved(ArrangementId, rename.ExpectedVersion + 1, 1));
         // Whether the server holds the opened arrangement as its focus's default: a successful mark or clear changes it.
         public bool ServerDefault { get; set; }
         // Answers a read of the opened arrangement in place of a shared record with ServerDefault.
@@ -2947,7 +2949,7 @@ public sealed partial class GraphExplorerArrangementTests
                 {
                     var rename = (await request.Content!.ReadFromJsonAsync<RenameArrangementRequest>(WorkspaceJson.Options, token))!;
                     Renames.Enqueue((path, rename));
-                    return Json(new ArrangementSaved(ArrangementId, rename.ExpectedVersion + 1, 1));
+                    return await Task.Run(() => Rename(rename), token);
                 }
                 if (path.EndsWith("/delete", StringComparison.Ordinal))
                 {

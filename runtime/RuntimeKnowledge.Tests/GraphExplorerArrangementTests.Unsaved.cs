@@ -214,7 +214,7 @@ public sealed partial class GraphExplorerArrangementTests
     [Fact]
     public void AFailedSaveStaysOnTheOpenArrangement()                                              // B15
     {
-        var api = P1AndS1(_ => Problem(HttpStatusCode.Conflict, "versionConflict"));
+        var api = P1AndS1(_ => Problem(HttpStatusCode.InternalServerError, "unavailable"));
         using var context = GraphTestContext.Create(api);
         var graph = MovedOnP1(context, api);
         var opens = api.OpenPaths.Count;
@@ -513,7 +513,7 @@ public sealed partial class GraphExplorerArrangementTests
     [Fact]
     public void AFailedSaveFromTheDialogPutsFocusBackOnThePickerSummary()                         // B15, Q5
     {
-        var api = P1AndS1(_ => Problem(HttpStatusCode.Conflict, "versionConflict"));
+        var api = P1AndS1(_ => Problem(HttpStatusCode.InternalServerError, "unavailable"));
         using var context = GraphTestContext.Create(api);
         var graph = MovedOnP1(context, api);
         PickS1(graph);

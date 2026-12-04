@@ -69,6 +69,16 @@ public partial class GraphExplorer
         await Read(new(null, ReadKind.Arrangement, id, Picked: true));
     }
 
+    // B20: the reader chose Open newer after a save was refused because the open arrangement was saved again. It opens
+    // again by id, as a view picked in the picker does (R49), so a failure leaves the view, the address and the open
+    // arrangement as they were. It does not ask about unsaved changes (B15), although it replaces the reader's held
+    // positions: choosing Open newer from the conflict was already the reader's answer to that question.
+    private async Task OpenNewer(Guid id)
+    {
+        if (disposed || ViewFocus is null) return;
+        await Read(new(null, ReadKind.Arrangement, id, Picked: true));
+    }
+
     // Automatic placement (B13, R42), from the view picker: the reader leaves the open arrangement for the focus drawn
     // afresh. It forgets the arrangement and the held positions, names the graph in the address, and does not ask for the
     // best view again. Unsaved changes are asked about first (B15).

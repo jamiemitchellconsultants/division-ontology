@@ -50,11 +50,13 @@ public partial class GraphExplorer
     // reader has been asked, focus goes to returnFocus whenever the explorer stays, and also when it goes on if
     // refocusOnProceed says the control that asked is still there to take it (the picker's summary, whose entry has gone).
     // By then the dialog has closed, so the page behind it is no longer inert and focus never falls to the page body.
+    // A save refused for a newer version leaves the controls' conflict dialog open instead, which then has focus (B20).
     private async Task<bool> ConfirmLeaving(Func<Task>? returnFocus, bool refocusOnProceed = false)
     {
         var asked = askingToLeave is false && unsavedDialog is not null && !disposed && Unsaved;
         var proceed = await AskToLeave();
-        if (asked && !disposed && returnFocus is not null && (!proceed || refocusOnProceed)) await returnFocus();
+        if (asked && !disposed && returnFocus is not null && (!proceed || refocusOnProceed) && arrangementControls?.Asking != true)
+            await returnFocus();
         return proceed;
     }
 

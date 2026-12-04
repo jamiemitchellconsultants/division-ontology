@@ -4,9 +4,9 @@
 @inject NavigationManager Navigation
 @implements IDisposable
 
-@* B8-B10, B12, B16-B19: save, save as, save as shared, rename, delete, default marking and copy link for the explorer's
-   graph. The dialogs stay inside the explorer frame, so the page script sees an open one and leaves Escape to it rather
-   than restoring a maximised graph.
+@* B8-B10, B12, B16-B20: save, save as, save as shared, rename, delete, default marking and copy link for the explorer's
+   graph, and what a save refused for a newer version offers (ArrangementControls.Conflicts.cs). The dialogs stay inside
+   the explorer frame, so the page script sees an open one and leaves Escape to it rather than restoring a maximised graph.
    No button is disabled while a request runs: a disabled button cannot take focus back from a closing dialog (Q5), so
    each handler refuses to start a second request instead, and the buttons that refuse say so with aria-disabled. *@
 <div class="actions" role="group" aria-label="Arrangement" data-arrangement-controls>
@@ -42,7 +42,7 @@
 <p role="status" aria-live="polite" data-arrangement-status>@status</p>
 
 <dialog @ref="nameDialog" class="graph-arrangement-dialog" data-arrangement-name-dialog aria-labelledby="arrangement-name-title"
-    data-arrangement-busy="@(busy ? "true" : null)" @onclose="PromptClosed">
+    data-arrangement-busy="@(busy ? "true" : null)" @onclose="() => Closed(nameDialog)">
     @if (prompt is Prompt.SaveAs or Prompt.SaveAsShared or Prompt.Rename)
     {
         <form @onsubmit="SubmitName">
@@ -77,7 +77,7 @@
 
 <dialog @ref="deleteDialog" class="graph-arrangement-dialog" data-arrangement-delete-dialog aria-labelledby="arrangement-delete-title"
     aria-describedby="arrangement-delete-warning"
-    data-arrangement-busy="@(busy ? "true" : null)" @onclose="PromptClosed">
+    data-arrangement-busy="@(busy ? "true" : null)" @onclose="() => Closed(deleteDialog)">
     @if (prompt == Prompt.Delete && Open is { } doomed)
     {
         <h2 id="arrangement-delete-title">Delete “@doomed.Name”?</h2>
@@ -94,7 +94,7 @@
    before anything is sent. *@
 <dialog @ref="refocusDialog" class="graph-arrangement-dialog" data-arrangement-refocus-dialog aria-labelledby="arrangement-refocus-title"
     aria-describedby="arrangement-refocus-warning"
-    data-arrangement-busy="@(busy ? "true" : null)" @onclose="PromptClosed">
+    data-arrangement-busy="@(busy ? "true" : null)" @onclose="() => Closed(refocusDialog)">
     @if (prompt == Prompt.Refocus && refocusing is { Open: var moving })
     {
         <h2 id="arrangement-refocus-title">Save “@moving.Name”?</h2>
@@ -106,6 +106,10 @@
         </div>
     }
 </dialog>
+
+<SaveConflict @ref="conflictDialog" Name="@(prompt == Prompt.Conflict ? conflicted?.Name : null)" Confirming="confirmingReplace" Busy="busy"
+    Status="@(prompt == Prompt.Conflict ? dialogStatus : null)" OnSaveAs="ConflictSaveAs" OnOpenNewer="OpenNewer" OnReplace="AskReplace"
+    OnConfirmReplace="ConfirmReplace" OnCancel="ClosePrompt" OnClose="() => Closed(ConflictElement)" />
 
 @code {
     /// <summary>The arrangement the explorer has open, if any.</summary>
@@ -124,6 +128,8 @@
     /// <summary>The open arrangement changed without a save: a new name, or whether it is the default.</summary>
     [Parameter] public EventCallback<ArrangementRecord> OnChanged { get; set; }
     [Parameter] public EventCallback OnDeleted { get; set; }
+    /// <summary>Opens the arrangement with this id again, as it is saved now (B20).</summary>
+    [Parameter] public EventCallback<Guid> OnOpenNewer { get; set; }
     /// <summary>Puts focus somewhere else on the page when the button that opened a dialog has gone and there is no Save as
     /// to take it, because no graph is drawn (B24, Q5).</summary>
     [Parameter] public EventCallback OnFocusElsewhere { get; set; }
@@ -131,7 +137,7 @@
     /// says what happened: it does not open, rename or close anything, nor change the address.</summary>
     [Parameter] public long Entry { get; set; }
 
-    private enum Prompt { None, SaveAs, SaveAsShared, Rename, Delete, Refocus }
+    private enum Prompt { None, SaveAs, SaveAsShared, Rename, Delete, Refocus, Conflict }
     // A save held back by the B18 warning: what it would send, over the arrangement that was open when it was asked for,
     // and the route entry it was asked for under. Like every other dialog's result, a confirmation after that entry changed
     // only says what happened (Entry).
@@ -141,6 +147,7 @@
     private const string NotAllowed = "You can't change this arrangement. Use Save as to keep your own copy.";
     private const string Personal = "personal";
     private const string Shared = "shared";
+    private const string VersionConflict = "versionConflict";
 
     private Prompt prompt, opener;
     private string name = "";
@@ -164,6 +171,9 @@
 
     // Q5: a button that refuses clicks while a request runs stays focusable and says it is unavailable.
     private string? Busy => busy ? "true" : null;
+
+    /// <summary>Whether a dialog of these controls is open, which then has focus (B20, Q5).</summary>
+    public bool Asking => prompt != Prompt.None;
 
     // Whether a request that started under the given route entry may still change the explorer.
     private bool Current(long started) => !disposed && Entry == started;
@@ -225,6 +235,12 @@
             focusName = false;
             await Focus(nameInput);
         }
+        if (focusConflict)
+        {
+            // The conflict's choices changed under the button that had focus (B20).
+            focusConflict = false;
+            if (prompt == Prompt.Conflict && conflictDialog is not null) await conflictDialog.FocusCancelAsync();
+        }
         if (focusPickAnother)
         {
             // The submit button that had focus gave way to the clash's choices.
@@ -246,7 +262,7 @@
     {
         Prompt.Rename when Changeable => renameButton,
         Prompt.Delete when Changeable => deleteButton,
-        Prompt.Refocus when Changeable && CanSave => saveButton,
+        Prompt.Refocus or Prompt.Conflict when Changeable && CanSave => saveButton,
         Prompt.SaveAsShared when Manages && CanSave => saveAsSharedButton,
         _ when CanSave => saveAsButton,
         _ => null
@@ -256,6 +272,7 @@
     {
         Prompt.Delete => deleteDialog,
         Prompt.Refocus => refocusDialog,
+        Prompt.Conflict => ConflictElement,
         _ => nameDialog
     };
 
@@ -275,6 +292,7 @@
         prompt = next;
         clash = false;
         clashing = null;
+        confirmingReplace = false;
         dialogStatus = null;
         showPrompt = true;
     }
@@ -353,9 +371,14 @@
             await Refuse();
             return;
         }
+        catch (WorkspaceApiException problem) when (problem.Code == VersionConflict)
+        {
+            // B20: saved again since it was opened. The view stays as it is, and the reader chooses what happens.
+            await Conflicted(open, started);
+            return;
+        }
         catch (WorkspaceApiException problem)
         {
-            // A newer save elsewhere leaves the view as it is; the server says why.
             Tell($"Could not save “{open.Name}”. {problem.Message}");
             return;
         }
@@ -404,6 +427,10 @@
         catch (WorkspaceApiException problem) when (problem.Status == System.Net.HttpStatusCode.Forbidden)
         {
             await Refuse();
+        }
+        catch (WorkspaceApiException problem) when (problem.Code == VersionConflict)
+        {
+            await RefusedAsStale(open, "marked as the default", started);
         }
         catch (WorkspaceApiException problem)
         {
@@ -614,6 +641,10 @@
         {
             await Refuse();
         }
+        catch (WorkspaceApiException problem) when (problem.Code == VersionConflict)
+        {
+            await RefusedAsStale(open, "renamed", started);
+        }
         catch (WorkspaceApiException problem)
         {
             Tell($"Could not rename “{open.Name}”. {problem.Message}");
@@ -649,6 +680,11 @@
         catch (WorkspaceApiException problem) when (problem.Status == System.Net.HttpStatusCode.Forbidden)
         {
             await Refuse();
+        }
+        catch (WorkspaceApiException problem) when (problem.Code == VersionConflict)
+        {
+            // Read again, it may turn out to be gone already, as after a 404 above.
+            if (await RefusedAsStale(open, "deleted", started) && Current(started)) await OnDeleted.InvokeAsync();
         }
         catch (WorkspaceApiException problem)
         {
@@ -701,11 +737,21 @@
         clash = false;
         clashing = null;
         refocusing = null;
+        conflicted = null;
+        confirmingReplace = false;
         dialogStatus = null;
         showPrompt = false;
         focusName = false;
         focusPickAnother = false;
+        focusConflict = false;
         SettleLeaving();
+    }
+
+    // A dialog's close event. The browser sends it after the dialog has closed, so it may arrive once another dialog has
+    // taken over (a conflict's Save as, say), and then it does not close that one.
+    private void Closed(ElementReference closing)
+    {
+        if (prompt == Prompt.None || Dialog(prompt).Id == closing.Id) PromptClosed();
     }
 
     private async Task CallPage(string identifier, ElementReference element)

@@ -80,7 +80,7 @@ else
         <ArrangementControls Open="arrangements.Open" CanManage="@(session?.CanManage == true)" CanSave="diagramAvailable"
             Loading="@(pending is not null || ArrangementUnfinished)" Capture="CaptureArrangement" Entry="routeEntry" Label="Name"
             OnSaved="ArrangementSaved" OnChanged="ArrangementChanged" OnDeleted="ArrangementDeleted" OnFocusElsewhere="FocusPicker"
-            @ref="arrangementControls" />
+            OnOpenNewer="OpenNewer" @ref="arrangementControls" />
         @if (pending is null && ArrangementUnfinished)
         {
             <p role="status" data-arrangement-unfinished>@(frame.View.OutOfDate ? "Reload" : "Retry") to finish opening the arrangement before saving.</p>
