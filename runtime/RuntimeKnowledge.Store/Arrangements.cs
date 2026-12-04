@@ -73,6 +73,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
             var deleted = new ArrangementDeletedEvent(existing.Id, existing.Version + 1);
             await AppendAsync(tx, Deleted, snapshot, existing.Id, deleted.Version, actor, now, deleted, token);
             await ApplyDeletedAsync(tx, state, deleted.ArrangementId, deleted.Version, now, token);
+            await ForgetSeenAsync(tx, deleted.ArrangementId, token);
         }
 
         var id = Guid.NewGuid();
@@ -172,6 +173,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
         var now = Now();
         await AppendAsync(tx, Deleted, snapshot, id, payload.Version, actor, now, payload, token);
         await ApplyDeletedAsync(tx, state, id, payload.Version, now, token);
+        await ForgetSeenAsync(tx, id, token);
         if (BeforeCommit is { } hook) await hook();
         await tx.CommitAsync(token);
     }
@@ -386,6 +388,11 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
              WHERE generation = $1 AND arrangement_id = $4 AND scope = 'shared' AND NOT deleted
             ON CONFLICT (reader_issuer, reader_subject, arrangement_id) DO UPDATE SET seen_at = EXCLUDED.seen_at
             """, token, state.Generation, reader.Issuer, reader.Subject, id);
+
+    /// <summary>Removes every reader's mark of an arrangement a live write deletes, so the table does not keep rows for
+    /// arrangements that can never be listed again (#352). Replay never calls it, as for <see cref="RecordSeenAsync"/>.</summary>
+    private static Task<int> ForgetSeenAsync(NpgsqlTransaction tx, Guid id, CancellationToken token) =>
+        ExecuteAsync(tx, "DELETE FROM workspace_state.arrangement_views WHERE arrangement_id = $1", token, id);
 
     /// <summary>Page <paramref name="page"/> of a live arrangement opened in <paramref name="ordered"/> order, after
     /// earlier pages with <paramref name="gone"/> unavailable keys. Only the first page carries the arrangement;
