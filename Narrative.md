@@ -122,6 +122,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [112](#entry-build-rearrange-and-save-graph-layout-305) | 2026-12-04 | Build rearrange and save graph layout (#305) | product | - **Default events (R29).** `arrangementDefaultMarked` and `arrangementDefaultCleared` are journalled with no aggregate, carrying the arrangement id, version and focus in the payload. Replay validates them strictly. |
 | [113](#entry-docs-feature-rearrange-and-save-graph-layout-docs-and-acceptance-311) | 2026-12-04 | docs(feature): rearrange and save graph layout docs and acceptance (#311) | product | Jamie accepted both as a known limitation for this release, so they do not block the User phase, and tracked them in #359 to pick up if they become significant. |
 | [114](#entry-fit-graph-labels-add-a-hop-limit-and-filter-explore-by-kind) | 2026-12-04 | Fit graph labels, add a hop limit and filter Explore by kind | product | The hop limit is the reader's setting, not part of a saved arrangement. It lives in the address (`hops`, 1–8, the same ceiling as a traversal's `maxDepth`), and having no value keeps the old unbounded expansion. |
+| [115](#entry-fix-eight-305-side-issues-harness-exit-code-view-marks-refocus-warning-n) | 2026-12-04 | Fix eight #305 side issues: harness exit code, view marks, refocus warning, new marks, GraphExplorer state | product | Fix all eight on one branch, one commit per issue, each test-first where behaviour changes. R66 is reversed: marks go with the arrangement. R68 now decides on held positions only. |
 
 ---
 
@@ -3164,3 +3165,29 @@ Closes #362
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
 AI-Fingerprint: sha256:9f248ed40327
+
+---
+
+<a id="entry-fix-eight-305-side-issues-harness-exit-code-view-marks-refocus-warning-n"></a>
+
+## Entry 115 — 2026-12-04 — Fix eight #305 side issues: harness exit code, view marks, refocus warning, new marks, GraphExplorer state
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The #305 build accepted several limitations and parked them as side issues: view marks of deleted arrangements kept forever (R66), a Reload keep-or-adopt test that counted focus and direction changes (R68), a refocus warning that could name an outdated focus (R35), a "finish opening" status that could name a control that was not offered, a stale "(new)" label on off-screen nodes, a measurement harness that exited 0 when incomplete, a theoretical race in bUnit test reads, and shared mutable state in GraphExplorer. A review of the open side issues found that each had a clear fix that needed no owner decision.
+
+## Decision
+
+Fix all eight on one branch, one commit per issue, each test-first where behaviour changes. R66 is reversed: marks go with the arrangement. R68 now decides on held positions only. A failed non-arrangement read now keeps an unfinished arrangement for Reload, extending R57 beyond picks. An incomplete harness run gets its own exit code (2), so it is not confused with a fail or with the wrapper's credential retries. The GraphExplorer refactor keeps behaviour unchanged.
+
+## Consequences
+
+The view-marks table no longer grows with deleted arrangements. Readers no longer see a misleading refocus warning, a status that names a missing control, or stale "(new)" labels. CI or operators reading the harness exit code can tell an incomplete run from a pass. bUnit tests no longer read renderer-owned collections from the test thread. GraphExplorer's late-result guards now live in one place. Still open: #359 (large-graph centre and held-position drift) and #358 (the saver is named by subject ID).
+
+---
+
+AI-Fingerprint: sha256:52d1ffd95668
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
