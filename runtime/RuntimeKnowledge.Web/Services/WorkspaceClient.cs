@@ -10,8 +10,12 @@ public sealed class WorkspaceClient(HttpClient http) : IDisposable
 {
     public Task<WorkspaceSession> Session(CancellationToken cancellationToken = default) =>
         Send<WorkspaceSession>(HttpMethod.Get, "api/session", cancellationToken: cancellationToken);
-    public Task<InventoryPage> Inventory(string? cursor = null) =>
-        Get<InventoryPage>(cursor is null ? "api/inventory" : $"api/inventory?cursor={Uri.EscapeDataString(cursor)}");
+    public Task<InventoryPage> Inventory(string? cursor = null, IReadOnlyCollection<string>? kinds = null)
+    {
+        var query = (kinds ?? []).Select(kind => $"kind={Uri.EscapeDataString(kind)}").ToList();
+        if (cursor is not null) query.Insert(0, $"cursor={Uri.EscapeDataString(cursor)}");
+        return Get<InventoryPage>(query.Count == 0 ? "api/inventory" : $"api/inventory?{string.Join('&', query)}");
+    }
     public Task<EntityDetail> Entity(PublishedKey key, CancellationToken cancellationToken = default) =>
         Post<EntityDetail>("api/entities/detail", new EntityDetailRequest(key), cancellationToken);
     public Task<RelationshipDetail> Relationship(RelationshipDetailRequest request, CancellationToken cancellationToken = default) =>

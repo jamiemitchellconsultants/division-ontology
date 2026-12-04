@@ -132,7 +132,15 @@ public partial class GraphExplorer
     // the address changes again, any parameters the page is given describe that address, even when they arrive in parts
     // (a changed query value can be supplied before the router supplies the new route's values), so none of them restarts
     // the view.
+    // The hop limit is the reader's, not the view's, so every address the explorer names keeps it.
     private void ReplaceAddress((string, Guid?, string?, string?, string?) route, string address)
+    {
+        var (key, arrangement, direction, action, id) = route;
+        if (HopsText is { } text) address += $"{(address.Contains('?') ? '&' : '?')}hops={text}";
+        ReplaceRoute((key, arrangement, direction, action, id, HopsText), address);
+    }
+
+    private void ReplaceRoute((string, Guid?, string?, string?, string?, string?) route, string address)
     {
         if (disposed) return;
         entry = route;
@@ -260,7 +268,7 @@ public partial class GraphExplorer
         // R53: the notice describes the saved view, so it is said only while that view is on screen; a Follow or Back that
         // let these pages keep loading has already cleared it.
         if (frame?.View == view && frame.Focus == view.Entry && history.Count == 0) arrangements.SayChanges(page.Change);
-        _ = scheduler.Start(view, frame?.View == view ? frame.Focus : view.Entry);
+        _ = scheduler.Start(view, frame?.View == view ? frame.Focus : view.Entry, hops);
     }
 
     // B24: the arrangement's focus is no longer available, so page one has nothing to draw. The arrangement is open, so

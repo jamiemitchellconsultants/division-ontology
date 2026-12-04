@@ -189,6 +189,63 @@ public sealed class GraphExplorerExpansionTests
 
     private static Provenance Origin(PublishedKey key) => new(key, "commit", "snapshot", null, []);
 
+    [Fact]
+    public async Task AHopCountInTheLinkStopsExpansionAtThatDepth()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(Page(Ecommerce, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        var graph = RenderWithHops(context, "1");
+        graph.WaitForAssertion(() => Assert.Contains("Handoff", graph.Markup));
+        Assert.Equal("1", graph.Find("select[data-graph-hops]").GetAttribute("value"));
+        await Offer(graph, Warehouse);
+        graph.WaitForAssertion(() => Assert.Equal("Everything within 1 hop of the focus is loaded.", Status(graph)));
+        Assert.DoesNotContain(api.Requests, request => request.Start == Warehouse);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("0")]
+    [InlineData("9")]
+    [InlineData("two")]
+    public async Task ALinkWithoutAValidHopCountHasNoLimit(string? value)
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(Page(request.Start, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        var graph = RenderWithHops(context, value);
+        graph.WaitForAssertion(() => Assert.Contains("Handoff", graph.Markup));
+        Assert.Equal("", graph.Find("select[data-graph-hops]").GetAttribute("value"));
+        await Offer(graph, Warehouse);
+        graph.WaitForAssertion(() => Assert.Contains(api.Requests, request => request.Start == Warehouse));
+    }
+
+    [Fact]
+    public async Task ChoosingAHopCountRestartsTheGraphAndPutsTheCountInTheAddress()
+    {
+        var api = new ReadHandler((request, _) => Task.FromResult(Json(Page(Ecommerce, label: "Handoff"))));
+        using var context = GraphTestContext.Create(api);
+        var navigation = context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+        var graph = Render(context);
+        graph.WaitForAssertion(() => Assert.Contains("Handoff", graph.Markup));
+        var reads = api.Requests.Count(request => request.Start == Ecommerce);
+
+        graph.Find("select[data-graph-hops]").Change("1");
+        graph.WaitForAssertion(() => Assert.Equal(reads + 1, api.Requests.Count(request => request.Start == Ecommerce)));
+        Assert.Contains("hops=1", navigation.Uri);
+        await Offer(graph, Warehouse);
+        graph.WaitForAssertion(() => Assert.Equal("Everything within 1 hop of the focus is loaded.", Status(graph)));
+
+        graph.Find("select[data-graph-hops]").Change("");
+        graph.WaitForAssertion(() => Assert.DoesNotContain("hops=", navigation.Uri));
+    }
+
+    private static IRenderedComponent<GraphExplorer> RenderWithHops(BunitContext context, string? hops)
+    {
+        var navigation = context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+        var address = WorkspaceLinks.Graph(Ecommerce);
+        navigation.NavigateTo(hops is null ? address : $"{address}?hops={Uri.EscapeDataString(hops)}");
+        return Render(context);
+    }
+
     private static string Status(IRenderedComponent<GraphExplorer> graph) => graph.Find("[data-graph-expansion]").TextContent;
 
     private static async Task Offer(IRenderedComponent<GraphExplorer> graph, params PublishedKey[] inside)

@@ -450,8 +450,25 @@ test('node and edge text uses the same minimum on-screen size', async () => {
   for (const selector of ['node', 'edge']) {
     const rule = sheet.find(row => row.selector === selector);
     assert.equal(rule.style['min-zoomed-font-size'], 8);
-    assert.equal(rule.style.label, 'data(label)');
+    assert.equal(rule.style.label, selector === 'node' ? 'data(display)' : 'data(label)');
   }
+});
+
+test('a node label is wrapped and cut to fit inside its box', async () => {
+  const { fitLabel } = await import(new URL('graph-diagram.mjs', web));
+  const measure = text => text.length * 8;
+  const fits = text => text.split('\n').every(line => measure(line) <= 104);
+
+  assert.equal(fitLabel('Order\nfixture/sales', '', measure), 'Order\nfixture/sales');
+  const long = fitLabel('Customer order fulfilment workflow step\nfixture/sales-and-distribution', '', measure);
+  assert.deepEqual(long.split('\n'), ['Customer', 'order fulfil…', 'fixture/sale…']);
+  assert.ok(fits(long));
+  const unbroken = fitLabel('CustomerOrderFulfilmentWorkflowStep\nx', '', measure);
+  assert.deepEqual(unbroken.split('\n'), ['CustomerOrder', 'FulfilmentWo…', 'x']);
+  assert.equal(fitLabel('Plain name without a source line here', '', measure), 'Plain name\nwithout a\nsource line…');
+  const marked = fitLabel('Customer order fulfilment workflow\nx', ' (new)', measure);
+  assert.ok(marked.split('\n')[1].endsWith('… (new)'));
+  assert.ok(fits(marked));
 });
 
 test('the label threshold scales with the device pixel ratio', async () => {
@@ -1068,6 +1085,7 @@ test('the "(new)" mark ends the entity name on the first line, and applies to a 
     const d = cy.getElementById('d');
     assert.equal(d.hasClass('new-to-arrangement'), true);
     assert.equal(d.data('label'), 'Order (new)\nfixture/sales');
+    assert.equal(d.data('display'), 'Order (new)\nfixture/sales');
     // A new exploration starts without marks.
     renderer.render(modelOf(2, 1, ['a', 'd'], [['a', 'd']]));
     flush();

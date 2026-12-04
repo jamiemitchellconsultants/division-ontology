@@ -281,6 +281,7 @@ export function createRenderer(cy, callbacks, options = {}) {
     element.toggleClass('new-to-arrangement', isNew);
     // The mark is in the label too, so it never relies on the border alone (Q5).
     element.data('label', isNew ? newLabel(node.label) : node.label);
+    element.data('display', fitLabel(node.label, isNew ? ' (new)' : ''));
     element.toggleClass('focus', node.id === model.focus);
     element.toggleClass('busy', Boolean(node.busy));
     element.toggleClass('expanding', node.expansion === 'Expanding');
@@ -613,6 +614,50 @@ export function newLabel(label) {
   return lines.join('\n');
 }
 
+// Node boxes are a fixed size (hit tests rely on it), and Cytoscape cannot cap a label's lines, so the drawn text is
+// wrapped and cut here: the name gets two lines and the source line one, each ending in an ellipsis when it is cut.
+// The suffix, such as " (new)", always survives the cut. The full label stays in the node's data and shows on hover.
+const labelWidth = 104;
+const labelFont = 'bold 11px system-ui';
+let labelContext;
+
+function textWidth(text) {
+  if (labelContext === undefined) {
+    labelContext = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+    if (labelContext) labelContext.font = labelFont;
+  }
+  return labelContext ? labelContext.measureText(text).width : text.length * 6.5;
+}
+
+export function fitLabel(label, suffix = '', measure = textWidth) {
+  const lines = String(label ?? '').split('\n');
+  const source = lines.length > 1 ? lines.pop() : null;
+  const name = wrapLines(lines.join(' '), source === null ? 3 : 2, suffix, measure);
+  return (source === null ? name : [...name, shortenLine(source, '', measure)]).join('\n');
+}
+
+function wrapLines(text, maxLines, suffix, measure) {
+  const lines = [];
+  let rest = text.trim().replace(/\s+/g, ' ');
+  while (lines.length < maxLines - 1 && measure(rest + suffix) > labelWidth) {
+    let end = 1;
+    while (end < rest.length && measure(rest.slice(0, end + 1)) <= labelWidth) end++;
+    const space = rest.lastIndexOf(' ', end);
+    if (space > 0) end = space;
+    lines.push(rest.slice(0, end).trimEnd());
+    rest = rest.slice(end).trimStart();
+  }
+  lines.push(shortenLine(rest, suffix, measure));
+  return lines;
+}
+
+function shortenLine(text, suffix, measure) {
+  if (measure(text + suffix) <= labelWidth) return text + suffix;
+  let end = text.length;
+  while (end > 1 && measure(`${text.slice(0, end).trimEnd()}…${suffix}`) > labelWidth) end--;
+  return `${text.slice(0, end).trimEnd()}…${suffix}`;
+}
+
 // Labels smaller than this many CSS pixels on screen are not drawn (B11). The label stays in each
 // element's data, so text reappears as the reader zooms back in. Cytoscape compares the threshold
 // with font-size × 2^ceil(log2(zoom × devicePixelRatio)), in device pixels, so it is scaled by the
@@ -625,7 +670,7 @@ export function diagramStyles(ink, paper, pixelRatio = 1) {
   return [
     { selector: 'node', style: {
       'background-color': paper, 'border-color': ink, 'border-width': 2, color: ink,
-      label: 'data(label)', shape: 'round-rectangle', width: 120, height: 50,
+      label: 'data(display)', shape: 'round-rectangle', width: 120, height: 50,
       'text-valign': 'center', 'text-wrap': 'wrap', 'text-max-width': '108px',
       'font-family': 'system-ui', 'font-size': 11, 'min-zoomed-font-size': minZoomedFontSize
     } },
@@ -758,6 +803,8 @@ export function mount(host, dotNetCallbacks) {
   cy.on('tap', event => {
     if (event.target === cy) renderer.tapBackground(event.position);
   });
+  cy.on('mouseover', 'node', event => { host.title = event.target.data('label') ?? ''; });
+  cy.on('mouseout', 'node', () => host.removeAttribute('title'));
 
   const resizeObserver = typeof ResizeObserver !== 'undefined'
     ? new ResizeObserver(() => followResize(cy, disposed))

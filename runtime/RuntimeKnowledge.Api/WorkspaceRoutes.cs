@@ -19,15 +19,16 @@ internal static class WorkspaceRoutes
                 return Identity.GetSession(user);
             })
             .WithSummary("Show the caller's workspace access").WithTags(Reading);
-        api.MapGet("/inventory", async (string? cursor, int? limit, GraphQueries graph, HttpContext context, CancellationToken token) =>
+        api.MapGet("/inventory", async (string? cursor, int? limit, string[]? kind, GraphQueries graph, HttpContext context,
+                CancellationToken token) =>
             {
-                var page = await graph.InventoryAsync(new PageRequest(cursor, limit ?? 50), token);
-                WorkspaceLinks.Append(context, WorkspaceLinks.NextPage("/api/inventory", page.NextCursor, limit: limit));
+                var page = await graph.InventoryAsync(new PageRequest(cursor, limit ?? 50), token, kind);
+                WorkspaceLinks.Append(context, WorkspaceLinks.NextPage("/api/inventory", page.NextCursor, limit: limit, kinds: kind));
                 WorkspaceLinks.Append(context, WorkspaceLinks.Inventory);
                 return page;
             })
             .WithSummary("List published entities, relationship types and relationships").WithTags(Reading)
-            .ProducesWorkspaceErrors("invalidLimit", "invalidCursor", "staleCursor", "snapshotUnavailable");
+            .ProducesWorkspaceErrors("invalidLimit", "invalidCursor", "invalidKind", "staleCursor", "snapshotUnavailable");
         api.MapPost("/entities/detail", ContributionReadRoutes.EntityAsync)
             .WithSummary("Get one published entity and the first page of its annotations").WithTags(Reading)
             .Produces<EntityDetail>()

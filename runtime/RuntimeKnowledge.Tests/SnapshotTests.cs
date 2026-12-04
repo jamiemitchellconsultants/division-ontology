@@ -44,6 +44,56 @@ public sealed class SnapshotTests
     }
 
     [Fact]
+    public async Task InventoryListsOnlyTheRequestedKinds()
+    {
+        await using var s = await Scenario.OpenAsync();
+        await s.ActivateAsync("initial");
+        var all = await s.InventoryAsync();
+        Assert.Null(all.NextCursor);
+
+        var nodes = await s.Graph.InventoryAsync(new PageRequest(), CancellationToken.None, ["node"]);
+        Assert.NotEmpty(nodes.Entities);
+        Assert.Equal(all.Entities.Where(entity => entity.Key.Kind == "node").Select(entity => entity.Key),
+            nodes.Entities.Select(entity => entity.Key));
+        Assert.Empty(nodes.RelationshipTypes);
+        Assert.Empty(nodes.Relationships);
+
+        var links = await s.Graph.InventoryAsync(new PageRequest(), CancellationToken.None, ["relationship", "relationshipType"]);
+        Assert.Empty(links.Entities);
+        Assert.Equal(all.Relationships.Select(edge => edge.Key), links.Relationships.Select(edge => edge.Key));
+        Assert.Equal(all.RelationshipTypes.Select(type => type.Key), links.RelationshipTypes.Select(type => type.Key));
+    }
+
+    [Fact]
+    public async Task AKindFilteredCursorKeepsItsKindsAndRefusesOthers()
+    {
+        await using var s = await Scenario.OpenAsync();
+        await s.ActivateAsync("initial");
+        string[] kinds = ["node", "concept"];
+        var expected = (await s.Graph.InventoryAsync(new PageRequest(), CancellationToken.None, kinds)).Entities.Select(entity => entity.Key);
+        var keys = new List<PublishedKey>();
+        string? cursor = null;
+        do
+        {
+            var page = await s.Graph.InventoryAsync(new PageRequest(cursor, 1), CancellationToken.None, ["concept", "node", "node"]);
+            Assert.Empty(page.Relationships);
+            keys.AddRange(page.Entities.Select(entity => entity.Key));
+            cursor = page.NextCursor;
+        } while (cursor is not null);
+        Assert.Equal(expected, keys);
+
+        var first = await s.Graph.InventoryAsync(new PageRequest(null, 1), CancellationToken.None, kinds);
+        var other = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            s.Graph.InventoryAsync(new PageRequest(first.NextCursor, 1), CancellationToken.None, ["node"]));
+        Assert.Equal("invalidCursor", other.Code);
+        var unfiltered = await Assert.ThrowsAsync<WorkspaceException>(() => s.InventoryAsync(new PageRequest(first.NextCursor, 1)));
+        Assert.Equal("invalidCursor", unfiltered.Code);
+        var unknown = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            s.Graph.InventoryAsync(new PageRequest(), CancellationToken.None, ["assertion"]));
+        Assert.Equal("invalidKind", unknown.Code);
+    }
+
+    [Fact]
     public async Task InventoryPagesFindRelationshipsBeyondTheTraversalLimit()
     {
         await using var s = await Scenario.OpenAsync();

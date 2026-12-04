@@ -118,7 +118,10 @@ This document records what was asked, what was decided, why, and what followed.
 | [108](#entry-docs-feature-amend-graph-layout-behaviours-for-architect-pushback-307) | 2026-12-03 | docs(feature): amend graph layout behaviours for architect pushback (#307) | product | - The notice appears only when the arrangement's own entities change: a saved entity is no longer available, or a relationship a saved entity has in the arrangement's direction is added or removed, including a link to a newly published… |
 | [109](#entry-docs-feature-amend-graph-layout-architecture-for-b30-and-q9-308) | 2026-12-03 | docs(feature): amend graph layout architecture for B30 and Q9 (#308) | product | - The relationship fingerprint covers every relationship a held entity has in the arrangement's direction, published or contributed, under the default unavailable-endpoint rule. |
 | [110](#entry-docs-feature-rearrange-and-save-graph-layout-implementation-plan-309) | 2026-12-03 | docs(feature): rearrange and save graph layout implementation plan (#309) | product | - **Seven increments.** 1 move and hold (B1, B2, B4–B6); 2 Maximise (B25–B27); 3 save and open (B8–B10, B12, B14, B23); 4 share and defaults (B16–B19); 5 find views (B11, B13, B28); 6 changes since saving (B24, B30); 7 the P2 behaviours… |
-| [111](#entry-build-rearrange-and-save-graph-layout-305) | 2026-12-04 | Build rearrange and save graph layout (#305) | product | - **Default events (R29).** `arrangementDefaultMarked` and `arrangementDefaultCleared` are journalled with no aggregate, carrying the arrangement id, version and focus in the payload. Replay validates them strictly. |
+| [111](#entry-shorten-graph-edge-labels-and-keep-entity-details-in-view) | 2026-12-04 | Shorten graph edge labels and keep entity details in view | product | The diagram shows the local name of a relationship (after the last `#`) and relies on the dashed line to mark workspace edges. The details panel sits beside the diagram on wide screens and directly under it on narrow ones. |
+| [112](#entry-build-rearrange-and-save-graph-layout-305) | 2026-12-04 | Build rearrange and save graph layout (#305) | product | - **Default events (R29).** `arrangementDefaultMarked` and `arrangementDefaultCleared` are journalled with no aggregate, carrying the arrangement id, version and focus in the payload. Replay validates them strictly. |
+| [113](#entry-docs-feature-rearrange-and-save-graph-layout-docs-and-acceptance-311) | 2026-12-04 | docs(feature): rearrange and save graph layout docs and acceptance (#311) | product | Jamie accepted both as a known limitation for this release, so they do not block the User phase, and tracked them in #359 to pick up if they become significant. |
+| [114](#entry-fit-graph-labels-add-a-hop-limit-and-filter-explore-by-kind) | 2026-12-04 | Fit graph labels, add a hop limit and filter Explore by kind | product | The hop limit is the reader's setting, not part of a saved arrangement. It lives in the address (`hops`, 1–8, the same ceiling as a traversal's `maxDepth`), and having no value keeps the old unbounded expansion. |
 
 ---
 
@@ -3042,9 +3045,35 @@ AI-Fingerprint: sha256:b221be6d1718
 
 ---
 
+<a id="entry-shorten-graph-edge-labels-and-keep-entity-details-in-view"></a>
+
+## Entry 111 — 2026-12-04 — Shorten graph edge labels and keep entity details in view
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Using the graph explorer, relationship labels were full IRIs and crowded the diagram, and clicking a node appeared to do nothing because its details were drawn far below the diagram. Double-clicking followed the node but closed its details.
+
+## Decision
+
+The diagram shows the local name of a relationship (after the last `#`) and relies on the dashed line to mark workspace edges. The details panel sits beside the diagram on wide screens and directly under it on narrow ones. A diagram double-click follows the node and opens its details. Scrolling the page to the inspector on click was rejected because it moves the diagram out of view.
+
+## Consequences
+
+Edge labels lose their namespace and origin text on the diagram; both remain in the list and the inspector, so two relationships with the same local name from different namespaces look alike on the diagram. Opening details narrows the diagram on wide screens, and the details now come before the connection list in tab order. Follow from the list or inspector still closes the details.
+
+---
+
+AI-Fingerprint: sha256:b2c7c9a758ff
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
 <a id="entry-build-rearrange-and-save-graph-layout-305"></a>
 
-## Entry 111 — 2026-12-04 — Build rearrange and save graph layout (#305)
+## Entry 112 — 2026-12-04 — Build rearrange and save graph layout (#305)
 
 *Kind: product. Status: accepted.*
 
@@ -3078,3 +3107,60 @@ The architecture (ADRs 0049–0052) fixed the shape: arrangements as journal eve
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
 AI-Fingerprint: sha256:6a991d44ee81
+
+---
+
+<a id="entry-docs-feature-rearrange-and-save-graph-layout-docs-and-acceptance-311"></a>
+
+## Entry 113 — 2026-12-04 — docs(feature): rearrange and save graph layout docs and acceptance (#311)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Acceptance on the reference large fixture found two intermittent misses:
+
+- Q3: a held entity that left the graph on a direction change came back away from its held position in two of four runs.
+- Q8: the view centre moved after Restore or a maximised resize in two of three Mac runs. It passed on the home lab.
+
+It is not established whether the cause is the build or the measurement checks.
+
+## Decision
+
+Jamie accepted both as a known limitation for this release, so they do not block the User phase, and tracked them in #359 to pick up if they become significant. The view picker showing the saver's subject ID, not a name, was also accepted and parked in #358. A pushback to the build was raised and then withdrawn.
+
+## Consequences
+
+The feature can close with Q3 and Q8 open as a tracked limitation. Readers may occasionally see a held entity, or the view centre, shift on very large graphs. The next step on #359 is to record coordinates and timings in the two checks, which would tell a build defect from a measurement artefact. The VoiceOver listening pass stays optional.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+AI-Fingerprint: sha256:d7bdb0f9026a
+
+---
+
+<a id="entry-fit-graph-labels-add-a-hop-limit-and-filter-explore-by-kind"></a>
+
+## Entry 114 — 2026-12-04 — Fit graph labels, add a hop limit and filter Explore by kind
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The graph explorer expanded with no depth limit other than the visible area and the node-count cap, so neither a reader nor a link could ask for a bounded neighbourhood. Node labels spilled out of their fixed-size boxes. Explore listed the whole inventory with no way to narrow it.
+
+## Decision
+
+The hop limit is the reader's setting, not part of a saved arrangement. It lives in the address (`hops`, 1–8, the same ceiling as a traversal's `maxDepth`), and having no value keeps the old unbounded expansion. Explore filters by record kind (concept, node, relationship type, relationship), not by an entity's own `types`; the server applies the filter so paging stays correct. Labels are cut to fit fixed boxes rather than resizing the boxes, which would break the badge and hit-test geometry.
+
+## Consequences
+
+Lowering the hop count reloads the graph rather than hiding nodes in place. Saved arrangements do not record a hop count. Filtering by an entity's own types is still open if it is wanted later.
+
+---
+
+Closes #362
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+AI-Fingerprint: sha256:9f248ed40327
