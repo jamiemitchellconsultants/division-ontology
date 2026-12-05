@@ -262,41 +262,63 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
   const dragGap = checkDragGap(Math.max(earlyGap, lateGap));
   const heldChecks = [];
   const settle = quiet;
-  const record = async (step, { requirePresent = false } = {}) => {
+  // #359: each held node's drawn position through a step, recorded whenever it changes, so a miss shows whether the
+  // node arrived away from its held spot or arrived on it and moved later.
+  const traceHeld = () => {
+    const started = Date.now(), changes = [], last = {};
+    let running = true;
+    const polling = (async () => {
+      while (running) {
+        const positions = (await withDiagram(page, 'modelPositions')) ?? {};
+        for (const id of heldIds) {
+          const at = positions[id] ?? null;
+          const key = at ? at.x + ',' + at.y : 'absent';
+          if (last[id] !== key) {
+            last[id] = key;
+            changes.push({ ms: Date.now() - started, id, at });
+          }
+        }
+        await pause(50);
+      }
+    })();
+    return async () => {
+      running = false;
+      await polling;
+      return changes;
+    };
+  };
+  const step = async (name, act, { requirePresent = false } = {}) => {
+    const stopTrace = traceHeld();
+    const started = Date.now();
+    await act();
+    await settle();
+    const settledMs = Date.now() - started;
+    const trace = await stopTrace();
     const after = pick(await withDiagram(page, 'modelPositions'));
     const check = checkHeld(held, after);
     const present = Object.keys(held).length - check.missing.length;
     // At least one held node has to load again here, or the step proves nothing about held positions.
     const ok = check.ok && (!requirePresent || present > 0);
-    heldChecks.push({ step, ok, moved: check.moved, missing: check.missing, present,
+    heldChecks.push({ step: name, ok, moved: check.moved, missing: check.missing, present, settledMs,
+      positions: Object.fromEntries(Object.entries(held).map(([id, spot]) => [id, { held: spot, now: after[id] ?? null }])), trace,
       reasons: [...check.reasons, ...(ok || !check.ok ? [] : ['no held node loaded again'])] });
     return check;
   };
   const direction = page.getByLabel('Direction', { exact: true });
-  await page.locator('[data-graph-follow]').first().click();
-  await settle();
-  await record('follow');
-  await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await settle();
-  await record('back');
-  await direction.selectOption('incoming');
-  await settle();
-  await record('direction changed');
-  await direction.selectOption('outgoing');
-  await settle();
-  await record('direction restored', { requirePresent: true });
+  const follow = () => page.locator('[data-graph-follow]').first().click();
+  const back = () => page.getByRole('button', { name: 'Back', exact: true }).click();
+  await step('follow', follow);
+  await step('back', back);
+  await step('direction changed', () => direction.selectOption('incoming'));
+  await step('direction restored', () => direction.selectOption('outgoing'), { requirePresent: true });
   // B6 ends held positions when the reader leaves the page, so there is no browser reload here. The restart that
   // Back causes after a direction change ("Back reloaded the view") starts a new exploration instead.
-  await page.locator('[data-graph-follow]').first().click();
-  await settle();
-  await record('follow before the restart');
-  await direction.selectOption('incoming');
-  await settle();
-  await record('direction changed after following');
-  await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await page.getByText('The view was reloaded.', { exact: true }).waitFor();
-  await settle();
-  await record('back reloaded the view');
+  await step('follow before the restart', follow);
+  await step('direction changed after following', () => direction.selectOption('incoming'));
+  await step('back reloaded the view', async () => {
+    await back();
+    await page.getByText('The view was reloaded.', { exact: true }).waitFor();
+  });
   report.samples.held = { dragged: heldIds, redragged: lateDrag, expandingAtFirstDrag, reachedCap, loadedAtCap, cap, longestDragGapMs: dragGap.maximum, dragBoundMs, steps: heldChecks };
   const heldProblems = [...(heldIds.length === 3 ? [] : ['Only ' + heldIds.length + ' nodes could be dragged']),
     ...(expandingAtFirstDrag ? [] : ['Expansion had already stopped before the first drag']),
@@ -322,9 +344,12 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
     return { w: box.width, h: box.height };
   });
   // The centre of the view in graph units at the current zoom, so a shift can be reported in pixels.
-  const centreOf = async () => {
+  // #359: with the pan, zoom and the drawing area Cytoscape reports, so a shift shows whether the pan followed the resize.
+  const viewOf = async () => {
     const state = await withDiagram(page, 'inspectState');
-    return { x: (state.extent.x1 + state.extent.x2) / 2 * state.zoom, y: (state.extent.y1 + state.extent.y2) / 2 * state.zoom };
+    const { extent, zoom, pan } = state;
+    return { centre: { x: (extent.x1 + extent.x2) / 2 * zoom, y: (extent.y1 + extent.y2) / 2 * zoom }, pan, zoom,
+      area: { w: extent.w * zoom, h: extent.h * zoom } };
   };
   // B25/B26: the frame covers the window and the diagram runs from the controls above it to the window's bottom less
   // the frame's padding. The targets are read from the laid-out page, never from the stylesheet's numbers.
@@ -364,20 +389,26 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
   const heldBefore = await heldNow();
   const fitSteps = [];
   const sampleFit = async (step, act, targetOf, { maximised = false } = {}) => {
-    const before = await centreOf();
+    const beforeView = await viewOf(), before = beforeView.centre;
     const started = Date.now();
     await act();
     // Sample once the size fits and the centre has stopped moving, or when the 500 ms budget is spent, so the
     // keep-centre adjustment has applied before the shift is read.
-    let size = await diagramSize(), target = await targetOf(), after = await centreOf(), last = null;
-    const fits = () => Math.abs(size.w - target.w) <= 1 && Math.abs(size.h - target.h) <= 1;
-    while (Date.now() - started < fitBoundMs && !(fits() && last && Math.hypot(after.x - last.x, after.y - last.y) < 0.5)) {
+    const samples = [];
+    const sample = async () => {
+      const view = await viewOf();
+      const now = { ms: Date.now() - started, size: await diagramSize(), target: await targetOf(), ...view };
+      samples.push(now);
+      return now;
+    };
+    let now = await sample(), last = null;
+    const fits = () => Math.abs(now.size.w - now.target.w) <= 1 && Math.abs(now.size.h - now.target.h) <= 1;
+    while (Date.now() - started < fitBoundMs && !(fits() && last && Math.hypot(now.centre.x - last.x, now.centre.y - last.y) < 0.5)) {
       await pause(30);
-      last = after;
-      size = await diagramSize();
-      target = await targetOf();
-      after = await centreOf();
+      last = now.centre;
+      now = await sample();
     }
+    const { size, target, centre: after } = now;
     const elapsedMs = Date.now() - started;
     const check = checkFit({ elapsedMs, size, target, centreShift: Math.hypot(after.x - before.x, after.y - before.y) });
     const geometry = maximised ? await maximisedGeometry() : null;
@@ -385,6 +416,7 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
     const held = checkHeld(heldBefore, await heldNow());
     const heldOk = held.ok && held.missing.length === 0;
     fitSteps.push({ step, elapsedMs, size, target, layout: geometry?.layout ?? null, held: { moved: held.moved, missing: held.missing },
+      before: beforeView, samples,
       ok: check.ok && layout.ok && heldOk,
       reasons: [...check.reasons, ...layout.reasons, ...held.reasons, ...(held.missing.length ? [held.missing.length + ' held node(s) missing'] : [])] });
   };
