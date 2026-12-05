@@ -126,6 +126,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [116](#entry-fix-keep-the-centre-on-resize-and-stop-stacking-placed-nodes-359) | 2026-12-05 | fix: keep the centre on resize and stop stacking placed nodes (#359) | product | We instrumented the measurements, reproduced both misses on `main`, and fixed both in the renderer. The resize handler no longer relies on Cytoscape's stored size, and placement's grid no longer splits one point across two cells. |
 | [117](#entry-fix-name-the-saver-in-the-view-picker-not-the-sign-in-subject-358) | 2026-12-05 | fix: name the saver in the view picker, not the sign-in subject (#358) | product | Record the display name from the saver's token with each arrangement save, in the journal payload and a nullable projection column, and show it in the picker with the subject as fallback. |
 | [118](#entry-docs-plan-large-workspace-responses-through-signed-links) | 2026-12-05 | docs: plan large workspace responses through signed links | product | A response above 5 MiB is written to a private bucket, and the client receives a five-minute signed link instead. The client handles this in one shared handler, so pages never see the difference. |
+| [119](#entry-fix-restore-only-the-traversal-paths-a-page-expands-143) | 2026-12-05 | fix: restore only the traversal paths a page expands (#143) | product | Restore a path only when the page dequeues it for expansion. Share lookups by reference within a request. Count each restoration lookup against the examined budget, and stop the page before a restoration whose worst case would go over it. |
 
 ---
 
@@ -3285,5 +3286,31 @@ Three decisions pass to feature #373's phases:
 ---
 
 AI-Fingerprint: sha256:d0710687217d
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-fix-restore-only-the-traversal-paths-a-page-expands-143"></a>
+
+## Entry 119 — 2026-12-05 — fix: restore only the traversal paths a page expands (#143)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Issue #143, deferred from the developer-plan review of PR #134: every continued page rebuilt each queued path from the cursor before walking. Each step cost a published-record or contribution lookup, and each runtime step two more endpoint lookups. None of it counted against ADR 0019's 1,000-row budget, which only the cursor size cap limited. On the new depth-3 fixture a page did up to 117 restoration lookups outside the budget, so wide or deep walks could make later pages slow or time out.
+
+## Decision
+
+Restore a path only when the page dequeues it for expansion. Share lookups by reference within a request. Count each restoration lookup against the examined budget, and stop the page before a restoration whose worst case would go over it. Rejected: a batch existence check of every queued reference at page start. It would keep altered-cursor errors on the first page, but the rows it reads still grow with the frontier, which is the cost #143 removes.
+
+## Consequences
+
+Restoration work grows with the nodes a page expands, not with the size of the frontier, and per-request work stays bounded by one budget. Issued cursors and the resume position are unchanged. A hand-altered cursor whose bad path sits behind valid ones now fails with 422 `invalidCursor` on the page that reaches it, not on the first page. The pages before it come from the valid paths ahead of it. This loosens the letter of B9 for altered cursors only. It is recorded in ADR 0019, and the behaviour text is not amended here.
+
+---
+
+AI-Fingerprint: sha256:c81e12bde340
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
