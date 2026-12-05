@@ -122,7 +122,7 @@ Each walkthrough below is a numbered script with its expected results. Its execu
 
 ## Results
 
-### Local build — Mac mini Docker demo, 4 December 2026
+### Local build — `<local-build-host>` Docker demo, 4 December 2026
 
 Claude ran every walkthrough through its executable check. The application was built from `14da461` (which contains #346), and the harness came from this branch. Playwright was 1.63.0 with its bundled headless Chromium, at display scale 1. The standard fixture snapshot was `b8bfec86e193c1cb79acef1331d20cd16e73d8084fc05611ab2036ee698bfa65`. The measurements ran on seed 17, `135dedd8b3d2a924d17aeeb2f502a6ef9ae006cb2a5420d1dab9ba6bc6b3a6b9`, after seeds 18 and 19 were also activated, so the store held five activated snapshots. Evidence is in `fixture305/evidence` in the session scratchpad.
 
@@ -156,7 +156,7 @@ The full run had 97 passes and one failure, E14 from #277. E14 compared the raw 
 
 ### Deployed — home lab, 4 December 2026
 
-Jamie published the workspace images for `14da461` and redeployed the home lab from `7e3a56a`, which is kept as the rollback point. The deployment verified healthy and reachable over HTTPS, with the standard snapshot `5ba1cdfd4dbd15574d6f5d20df31a47d0f52a4cd206bf12ffca9727bc035113d` active. Jamie then ran `issue-305-acceptance.ps1` on ai-mcp-server, and the harness drove every walkthrough through its executable check, as on the Mac. Evidence is in `C:\mcp\division-277-acceptance` on ai-mcp-server.
+Jamie published the workspace images for `14da461` and redeployed the home lab from `7e3a56a`, which is kept as the rollback point. The deployment verified healthy and reachable over HTTPS, with the standard snapshot `5ba1cdfd4dbd15574d6f5d20df31a47d0f52a4cd206bf12ffca9727bc035113d` active. Jamie then ran `issue-305-acceptance.ps1` on `<home-lab-host>`, and the harness drove every walkthrough through its executable check, as on the Mac. Evidence is in `<acceptance-root>\division-277-acceptance` on `<home-lab-host>`.
 
 | Run | Evidence | Result |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ Jamie published the workspace images for `14da461` and redeployed the home lab f
 
 So W1–W12 passed in the deployed environment, with the same observations as locally: focus lands on **Save** after **Open newer**, two off-screen nodes keep the **(new)** text until brought into view (#357), and the picker names the saver by subject ID (#358). Q5's axe scans found no violations, and Q6's refusals matched (8 × 403, signed-out 401). The unthrottled search entry drew in 233 ms and stopped in 675 ms.
 
-The large-fixture measurements in the first run did not start. The fixture generator printed nothing on Windows: its main-module check compared a `file:` URL built from a Windows path. Once that was fixed, the re-run built seeds 18 and 19 on ai-mcp-server, with the same digests as on the Mac. It activated them and then seed 17, measured, and activated the standard snapshot again. Evidence is in `C:\mcp\division-305-large\graph-regression-a99c0459-c7c0-4a15-b759-4c6e65473062`.
+The large-fixture measurements in the first run did not start. The fixture generator printed nothing on Windows: its main-module check compared a `file:` URL built from a Windows path. Once that was fixed, the re-run built seeds 18 and 19 on `<home-lab-host>`, with the same digests as on the Mac. It activated them and then seed 17, measured, and activated the standard snapshot again. Evidence is in `<acceptance-root>\division-305-large\graph-regression-a99c0459-c7c0-4a15-b759-4c6e65473062`.
 
 | Quality | Result |
 | --- | --- |

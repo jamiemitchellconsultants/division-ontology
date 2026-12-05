@@ -162,7 +162,7 @@ Codex ran the approved automated walkthrough and executable checks from clean re
 
 ### Home lab on 28 November 2026
 
-James Mitchell ran the automated walkthrough and deployed executable checks on `ai-mcp-server` via local Caddy. The runner reported **8 of 8 scripted checks passed** in `evidence-eafe9d0e-10f3-4432-96c0-27f52474d500`. It used acceptance checkout `8adff907de92ecea3861bd4e76eb0aa309d35b2b` and [workspace images for `7f07af8`](https://github.com/jamiemitchellconsultants/division-ontology/actions/runs/46156566902).
+James Mitchell ran the automated walkthrough and deployed executable checks on `<home-lab-host>` via local Caddy. The runner reported **8 of 8 scripted checks passed** in `evidence-eafe9d0e-10f3-4432-96c0-27f52474d500`. It used acceptance checkout `8adff907de92ecea3861bd4e76eb0aa309d35b2b` and [workspace images for `7f07af8`](https://github.com/jamiemitchellconsultants/division-ontology/actions/runs/46156566902).
 
 | Deployed check | Result |
 | --- | --- |
@@ -179,7 +179,7 @@ Codex verified the supplemental launcher on a disposable Mac deployment. All ten
 
 ### Supplemental home-lab results on 28 November 2026
 
-James Mitchell ran the automated walkthrough and executable checks on `ai-mcp-server` via local Caddy. All **10 of 10 supplemental check groups passed** on workspace release `7f07af85b0c7ad86ade19abc19db5df75be159ed` with acceptance checkout `eaea2d92f57f25f745aa8203744a68751e161aa0`. The run also passed fixture and HTTPS ingress preflight. `run.json`, `impact-fixtures.log` and the eight manifest digests in `impact-fixtures.json` are in `C:\mcp\division-198-acceptance\evidence-db69290c-0a22-41e4-a1d4-078f381e8e7f`.
+James Mitchell ran the automated walkthrough and executable checks on `<home-lab-host>` via local Caddy. All **10 of 10 supplemental check groups passed** on workspace release `7f07af85b0c7ad86ade19abc19db5df75be159ed` with acceptance checkout `eaea2d92f57f25f745aa8203744a68751e161aa0`. The run also passed fixture and HTTPS ingress preflight. `run.json`, `impact-fixtures.log` and the eight manifest digests in `impact-fixtures.json` are in `<acceptance-root>\division-198-acceptance\evidence-db69290c-0a22-41e4-a1d4-078f381e8e7f`.
 
 | Deployed check | Walkthrough and executable result |
 | --- | --- |

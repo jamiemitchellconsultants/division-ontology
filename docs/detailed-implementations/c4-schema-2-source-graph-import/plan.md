@@ -401,7 +401,7 @@ public sealed class BundleGraphSchemaTests
 
 ```sh
 importer=$(pwd -P)
-validation=$(mktemp -d /private/tmp/division-c4-175-catalog.XXXXXX)
+validation=$(mktemp -d $TMPDIR/division-c4-175-catalog.XXXXXX)
 DEMO_DIR="$validation/demo" npm run --silent demo:setup
 (
   cd "$validation/demo/division" || exit
@@ -422,10 +422,10 @@ Expect the same three source pins and a clean generated diff. Review the catalog
 
 ## Final pinned verification
 
-- [ ] Start with a clean committed importer checkout. Reuse the four disposable inputs created during the compatibility investigation when available at `/private/tmp/internalontology-185-b23-pinned.4gSEzD`. Their JSON files are `dummy-v1.json`, `kit-v1.json`, `local-b23.json` and `deployed-b23.json`. Rebind only `importerCheckout` and `importerCommit` to the candidate. Keep the source and catalog identities fixed.
+- [ ] Start with a clean committed importer checkout. Reuse the four disposable inputs created during the compatibility investigation when available at `$TMPDIR/internalontology-185-b23-pinned.4gSEzD`. Their JSON files are `dummy-v1.json`, `kit-v1.json`, `local-b23.json` and `deployed-b23.json`. Rebind only `importerCheckout` and `importerCommit` to the candidate. Keep the source and catalog identities fixed.
 ```sh
-inputs=/private/tmp/internalontology-185-b23-pinned.4gSEzD
-rebound=$(mktemp -d /private/tmp/division-c4-175-pins.XXXXXX)
+inputs=$TMPDIR/internalontology-185-b23-pinned.4gSEzD
+rebound=$(mktemp -d $TMPDIR/division-c4-175-pins.XXXXXX)
 importer=$(pwd -P)
 candidate=$(git rev-parse HEAD)
 for fixture in dummy-v1 kit-v1 local-b23 deployed-b23; do

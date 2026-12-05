@@ -48,16 +48,16 @@ For example, `{"fixture/ecommerce":"https://github.com/fixture/ecommerce"}` conf
 - Run the Graph Explorer regression suite below after walkthrough and executable-test approval, with the home lab assigned to fixture acceptance. Use the shared workspace smoke separately to verify the broader workspace and persistence.
 - On Mac, use `npm run demo:status` to check the walkthrough workspace. Leave the retained input checkouts available until the before-and-after evidence has been recorded. Once the disposable walkthrough is done, `npm run demo:down` tears down its containers and volumes.
 
-### Graph Explorer regression on ai-mcp-server
+### Graph Explorer regression on `<home-lab-host>`
 
-From the updated repository checkout on Windows host `ai-mcp-server`, run this PowerShell fragment against `https://division.tqaentry.com`. Set the three pins at the top to the retained fixture run directory, the expected installed application commit and the active synthetic snapshot. Run `npm ci` and `node node_modules/playwright/cli.js install chromium` in the checkout if the locked dependencies or browser are missing.
+From the updated repository checkout on Windows host `<home-lab-host>`, run this PowerShell fragment against `https://division.tqaentry.com`. Set the three pins at the top to the retained fixture run directory, the expected installed application commit and the active synthetic snapshot. Run `npm ci` and `node node_modules/playwright/cli.js install chromium` in the checkout if the locked dependencies or browser are missing.
 
 ```powershell
 $FixtureRunRoot = '<retained fixture run directory>'
 $ExpectedRevision = '<40-character installed commit>'
 $Snapshot = '<64-character active fixture digest>'
 & ./deploy/workspace/run-home-lab-graph-regression.ps1 `
-    -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $ExpectedRevision -Snapshot $Snapshot -AllowFixtureWrites
+    -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $ExpectedRevision -WorkspaceRoot '<acceptance-root>\division-workspace' -Snapshot $Snapshot -AllowFixtureWrites
 ```
 
 The default run covers B1–B15. It checks the deployment evidence, retained manifest and live snapshot before creating records. Playwright uses local Caddy ingress and opens visible Chromium for the Windows keyboard case. It reuses the fixture account passwords from the current PowerShell process and prompts with masked input when a password is missing or Keycloak rejects it at preflight. The reader and manager accounts must already be set up in Keycloak.

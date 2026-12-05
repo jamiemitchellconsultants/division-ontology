@@ -15,12 +15,12 @@ Acceptance uses two environments:
 
 | Environment | Where | Sign-in | Fixture |
 | --- | --- | --- | --- |
-| Local build | Disposable Docker demo on the Mac mini, `http://workspace.localhost:18877` | Local Keycloak, `workspace-reader` and `workspace-manager` | Order Fulfilment standard fixture, plus the seed 17 large fixture for measurements |
-| Deployed | Home lab on `ai-mcp-server`, `https://division.tqaentry.com` | Shared Keycloak on `ai-mcp-server`, `readknowledgegraph` and `manageknowledgegraph` | Same fixtures, published through the workspace publisher |
+| Local build | Disposable Docker demo on the `<local-build-host>`, `http://workspace.localhost:18877` | Local Keycloak, `workspace-reader` and `workspace-manager` | Order Fulfilment standard fixture, plus the seed 17 large fixture for measurements |
+| Deployed | Home lab on `<home-lab-host>`, `https://division.tqaentry.com` | Shared Keycloak on `<home-lab-host>`, `readknowledgegraph` and `manageknowledgegraph` | Same fixtures, published through the workspace publisher |
 
 ## Deploy
 
-### Local build (Mac mini, bash)
+### Local build (`<local-build-host>`, bash)
 
 Run from a checkout at the release revision. The demo generates its own passwords into `demo.env`, and the scripts read them from there.
 
@@ -41,13 +41,13 @@ printf '{"directory":"fixture","manifestId":"%s"}\n' "$manifest" > "$FIXTURE_ROO
 
 Open `http://workspace.localhost:18877` and sign in as `workspace-reader` or `workspace-manager`.
 
-### Home lab (ai-mcp-server, Administrator PowerShell)
+### Home lab (`<home-lab-host>`, Administrator PowerShell)
 
-Deploy `main` at or after `458adee`. First run **Publish workspace images** on `main` (`gh workflow run workspace-images.yml --ref main`) and wait for it to succeed. Then, in an interactive Administrator PowerShell 7 session on `ai-mcp-server`, pull that commit's images and run the host's redeploy script. Docker reaches its credential store only from an interactive session, not over SSH. The script records the running deployment as the rollback point. It then installs the commit through the staged-image installer, which runs the migration job (applying `010`), and keeps the standard Order Fulfilment snapshot active. The PostgreSQL and MinIO volumes are kept.
+Deploy `main` at or after `458adee`. First run **Publish workspace images** on `main` (`gh workflow run workspace-images.yml --ref main`) and wait for it to succeed. Then, in an interactive Administrator PowerShell 7 session on `<home-lab-host>`, pull that commit's images and run the host's redeploy script. Docker reaches its credential store only from an interactive session, not over SSH. The script records the running deployment as the rollback point. It then installs the commit through the staged-image installer, which runs the migration job (applying `010`), and keeps the standard Order Fulfilment snapshot active. The PostgreSQL and MinIO volumes are kept.
 
 ```powershell
 $Commit = '<40-character main commit with published images>'
-$Root = 'C:\mcp\division-277-acceptance'
+$Root = '<acceptance-root>\division-277-acceptance'
 foreach ($Component in 'api', 'worker', 'web', 'db', 'minio') {
     docker pull "ghcr.io/jamiemitchellconsultants/division-ontology-workspace-${Component}:sha-$Commit"
     if ($LASTEXITCODE -ne 0) { throw "Pull of $Component failed." }
@@ -55,14 +55,14 @@ foreach ($Component in 'api', 'worker', 'web', 'db', 'minio') {
 & "$Root\issue-305-redeploy.ps1" -Expected $Commit
 ```
 
-The acceptance checkout is `C:\mcp\division-277-acceptance\src`. Move it to the harness revision with `git fetch https://github.com/jamiemitchellconsultants/division-ontology.git <branch>`, then `git checkout --detach FETCH_HEAD` and `npm ci`.
+The acceptance checkout is `<acceptance-root>\division-277-acceptance\src`. Move it to the harness revision with `git fetch https://github.com/jamiemitchellconsultants/division-ontology.git <branch>`, then `git checkout --detach FETCH_HEAD` and `npm ci`.
 
 ### Configuration and health
 
 No new configuration. Check the deployment like any workspace release:
 
 ```powershell
-$WorkspaceRoot = 'C:\mcp\division-workspace'
+$WorkspaceRoot = '<acceptance-root>\division-workspace'
 $ComposeArgs = @('compose', '-p', 'runtime-knowledge-workspace',
     '-f', "$WorkspaceRoot\src\deploy\workspace\home-lab\compose.yml", '--env-file', "$WorkspaceRoot\workspace.env")
 docker @ComposeArgs logs --tail 40 migrate
@@ -82,7 +82,7 @@ Readers save personal arrangements and managers save shared ones and mark defaul
 
 The browser regression in `deploy/workspace/graph-regression` runs the earlier explorer checks (B1–B15, E1–E19) and this feature's checks (L1–L30, Q5) in one run. Each arrangement case saves arrangements named `acceptance-<run>-…` and deletes them before it ends. The runner removes the temporary notes and relationships it adds. Q7 runs separately, with a restart between its two halves. The large-fixture measurements (Q1, Q3, Q4, Q8, Q9) run with `--measure`.
 
-**Mac mini, bash.** Run the full regression, then Q7 with a restart, then the measurements:
+**`<local-build-host>`, bash.** Run the full regression, then Q7 with a restart, then the measurements:
 
 ```bash
 DEMO_DIR="$HOME/division-305/demo"
@@ -102,29 +102,29 @@ bash deploy/workspace/local/graph-measure.sh
 
 The two runs with seeds 18 and 19 leave two more large snapshots in the journal, so the seed 17 run measures save and reopen with several activated snapshots, as the build's handoff asked.
 
-**ai-mcp-server, Administrator PowerShell.** `C:\mcp\division-277-acceptance\issue-305-acceptance.ps1` runs everything below in order after one masked prompt per fixture account, carries on past a failure, and prints a summary. The steps it runs are as follows. The wrapper prompts for each fixture account's password with masked input and keeps it only in the process environment.
+**`<home-lab-host>`, Administrator PowerShell.** `<acceptance-root>\division-277-acceptance\issue-305-acceptance.ps1` runs everything below in order after one masked prompt per fixture account, carries on past a failure, and prints a summary. The steps it runs are as follows. The wrapper prompts for each fixture account's password with masked input and keeps it only in the process environment.
 
 ```powershell
-$FixtureRunRoot = 'C:\mcp\division-277-acceptance'
-$WorkspaceRoot = 'C:\mcp\division-workspace'
+$FixtureRunRoot = '<acceptance-root>\division-277-acceptance'
+$WorkspaceRoot = '<acceptance-root>\division-workspace'
 $Revision = (Get-Content -LiteralPath "$WorkspaceRoot\deployment-evidence.json" -Raw | ConvertFrom-Json).commit
 $Snapshot = (Get-Content -LiteralPath "$FixtureRunRoot\fixture-state.json" -Raw | ConvertFrom-Json).manifestId
-& ./deploy/workspace/run-home-lab-graph-regression.ps1 -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision `
+& ./deploy/workspace/run-home-lab-graph-regression.ps1 -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision -WorkspaceRoot $WorkspaceRoot `
     -Snapshot $Snapshot -AllowFixtureWrites
-& ./deploy/workspace/run-home-lab-graph-regression.ps1 -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision `
+& ./deploy/workspace/run-home-lab-graph-regression.ps1 -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision -WorkspaceRoot $WorkspaceRoot `
     -Snapshot $Snapshot -AllowFixtureWrites -Behaviour Q7SAVE
 $ComposeArgs = @('compose', '-p', 'runtime-knowledge-workspace',
     '-f', "$WorkspaceRoot\src\deploy\workspace\home-lab\compose.yml", '--env-file', "$WorkspaceRoot\workspace.env")
 docker @ComposeArgs restart db api web
 docker @ComposeArgs up -d --wait db api web
-& ./deploy/workspace/run-home-lab-graph-regression.ps1 -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision `
+& ./deploy/workspace/run-home-lab-graph-regression.ps1 -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision -WorkspaceRoot $WorkspaceRoot `
     -Snapshot $Snapshot -AllowFixtureWrites -Behaviour Q7CHECK
 ```
 
 For the deployed measurements, run the next block in the same terminal. It activates the large fixtures with seeds 18, 19 and 17 in that order, measures against seed 17, then activates the standard fixture again.
 
 ```powershell
-$LargeRoot = 'C:\mcp\division-305-large'
+$LargeRoot = '<acceptance-root>\division-305-large'
 $Origin = 'https://division.tqaentry.com'
 $Reader = 'readknowledgegraph'
 

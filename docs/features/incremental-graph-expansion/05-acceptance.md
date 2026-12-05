@@ -46,7 +46,7 @@ Run the walkthroughs first on the disposable Mac Docker build and then on the ho
 
 Codex ran the scripted browser walkthroughs and automated checks on the Mac on 2 December 2026. The full local browser regression passed all 62 checks. The home lab was deployed and verified healthy on the same date. Jamie ran the deployed browser regression on 2 December 2026. All 63 checks passed. The deployed responsiveness check Q2 failed at 702 ms against the 500 ms limit. On 2 December 2026, Jamie deferred the responsiveness investigation and directed the remaining User acceptance to continue. Jamie completed both visual walkthroughs in each environment and approved the executable-test coverage. Jamie deferred the manual VoiceOver check. [User acceptance PR](https://github.com/jamiemitchellconsultants/division-ontology/pull/302)
 
-On 3 December 2026 the home lab was redeployed at `7e3a56a94d88d00aeee39c1f2489f89b036056c0`, which includes the Q2 build amendment from [#282](https://github.com/jamiemitchellconsultants/division-ontology/issues/282). Jamie ran the large-fixture measurement again on ai-mcp-server. Q2 passed with a longest input-to-frame gap of 106 ms. [Build amendment PR](https://github.com/jamiemitchellconsultants/division-ontology/pull/317)
+On 3 December 2026 the home lab was redeployed at `7e3a56a94d88d00aeee39c1f2489f89b036056c0`, which includes the Q2 build amendment from [#282](https://github.com/jamiemitchellconsultants/division-ontology/issues/282). Jamie ran the large-fixture measurement again on `<home-lab-host>`. Q2 passed with a longest input-to-frame gap of 106 ms. [Build amendment PR](https://github.com/jamiemitchellconsultants/division-ontology/pull/317)
 
 ### Completion decision
 
@@ -66,10 +66,10 @@ The installed application revision is in the table above. The separate browser h
 
 | Run | Web image digest | Retained evidence directory |
 | --- | --- | --- |
-| Mac standard browser and false-click runs | Local image manifest `sha256:94021b3f0b3ff74bf538c1562777279bc551ac85340054daa251a5dd6d8bdd35` | `/private/tmp/issue-277-acceptance-evidence/evidence` on the Mac |
+| Mac standard browser and false-click runs | Local image manifest `sha256:94021b3f0b3ff74bf538c1562777279bc551ac85340054daa251a5dd6d8bdd35` | `$TMPDIR/issue-277-acceptance-evidence/evidence` on the Mac |
 | Mac large-fixture runs | Local image indexes `sha256:9a161621d87b7f5b3d7f5ea53df230ccaea78b79d492c90fa2ec65ba4235bff5` and `sha256:e1b3ec24d2a1699a927f5cd80f0ef470945efbee5c0f5810f30c7ea2f035de29` | Same Mac evidence directory |
-| Home lab | Deployed web image `sha256:9226d50108327583fc164e950944d0b4cd3ddef78260af2c20285c322b70a138` | `C:\mcp\division-277-acceptance` on ai-mcp-server |
-| Home lab Q2 rerun, 3 December | Deployed web image `sha256:a18199cbc8745e33650b6fb323b043a6aeaea53b57205ed7f2b37fe99d24d7e9` | `C:\mcp\division-277-acceptance\graph-regression-3b111ac2-584c-4592-9d25-11fe2ee05bed` on ai-mcp-server |
+| Home lab | Deployed web image `sha256:9226d50108327583fc164e950944d0b4cd3ddef78260af2c20285c322b70a138` | `<acceptance-root>\division-277-acceptance` on `<home-lab-host>` |
+| Home lab Q2 rerun, 3 December | Deployed web image `sha256:a18199cbc8745e33650b6fb323b043a6aeaea53b57205ed7f2b37fe99d24d7e9` | `<acceptance-root>\division-277-acceptance\graph-regression-3b111ac2-584c-4592-9d25-11fe2ee05bed` on `<home-lab-host>` |
 
 ### Local browser checks
 

@@ -11,7 +11,7 @@ sources: [01-vision.md, 02-behaviours.md, 03-architecture.md]
 
 ## Deploy
 
-Use a reviewed workspace release containing PRs #298 and #300. Record the full revision, web image digest, active snapshot, browser version, screen scale, and graph settings in the acceptance evidence. Local acceptance uses a disposable Mac Docker workspace. Deployed acceptance uses the Windows operator host `ai-mcp-server` and `https://division.tqaentry.com` when the home lab is assigned to synthetic acceptance.
+Use a reviewed workspace release containing PRs #298 and #300. Record the full revision, web image digest, active snapshot, browser version, screen scale, and graph settings in the acceptance evidence. Local acceptance uses a disposable Mac Docker workspace. Deployed acceptance uses the Windows operator host `<home-lab-host>` and `https://division.tqaentry.com` when the home lab is assigned to synthetic acceptance.
 
 ### Mac local build
 
@@ -39,7 +39,7 @@ Open `http://workspace.localhost:18877`. The demo generates the reader and manag
 
 Use the existing LocalAI workspace installer and the image set for the pinned release. Preserve the PostgreSQL and MinIO volumes. Publish and activate the retained synthetic fixture through the workspace publisher once the installation is assigned to acceptance. Keep the previous active bundle and image digests available for recovery. Use the [home-lab deployment contract](../../../deploy/workspace/home-lab/deployment-contract.md) and the [workspace publication commands](../runtime-knowledge-workspace/05-runbook.md#operate).
 
-The reader needs `ReadKnowledgeGraph` and the separate fixture manager needs `ManageKnowledgeGraph`. Use the deployed revision in `C:\mcp\division-workspace\deployment-evidence.json` and the active synthetic snapshot as pins. The PowerShell runner prompts for missing credentials with masked input.
+The reader needs `ReadKnowledgeGraph` and the separate fixture manager needs `ManageKnowledgeGraph`. Use the deployed revision in `<acceptance-root>\division-workspace\deployment-evidence.json` and the active synthetic snapshot as pins. The PowerShell runner prompts for missing credentials with masked input.
 
 ### Configuration and health
 
@@ -58,20 +58,20 @@ bash deploy/workspace/local/graph-measure.sh
 bash deploy/workspace/database/test-db.sh run dotnet test runtime/RuntimeKnowledge.Tests/RuntimeKnowledge.Tests.csproj
 ```
 
-On `ai-mcp-server`, run from a checkout containing the acceptance harness in [PR #302](https://github.com/jamiemitchellconsultants/division-ontology/pull/302), with Node dependencies and Chromium installed. Use the standard fixture first. `$Revision` is the installed application revision from `deployment-evidence.json`. The acceptance harness checkout can be newer than that revision.
+On `<home-lab-host>`, run from a checkout containing the acceptance harness in [PR #302](https://github.com/jamiemitchellconsultants/division-ontology/pull/302), with Node dependencies and Chromium installed. Use the standard fixture first. `$Revision` is the installed application revision from `deployment-evidence.json`. The acceptance harness checkout can be newer than that revision.
 
 ```powershell
 $FixtureRunRoot = '<retained Order Fulfilment fixture root>'
 $Revision = '<installed 40-character revision>'
 $Snapshot = '<active 64-character snapshot>'
 & ./deploy/workspace/run-home-lab-graph-regression.ps1 `
-    -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision -Snapshot $Snapshot -AllowFixtureWrites
+    -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision -WorkspaceRoot '<acceptance-root>\division-workspace' -Snapshot $Snapshot -AllowFixtureWrites
 ```
 
 For the read-only false-click comparison, use the same revision and standard fixture pins. On the operator host, `--local-ingress` sends the browser to local Caddy while preserving the HTTPS host.
 
 ```powershell
-$WorkspaceRoot = 'C:\mcp\division-workspace'
+$WorkspaceRoot = '<acceptance-root>\division-workspace'
 $Origin = 'https://division.tqaentry.com'
 $EvidenceRoot = $FixtureRunRoot
 $Reader = 'readknowledgegraph'

@@ -24,7 +24,7 @@ cat "$evidence_root/local/checks.tsv"
 
 ### Home-lab acceptance
 
-Run the script in Administrator PowerShell on `ai-mcp-server`. Finish the current use case first, then use the same workspace deployment for acceptance. The [LocalAI installer guide](https://github.com/jamiemitchellconsultants/LocalAI/blob/main/docs/deploy-division-workspace.md) covers the host prerequisites.
+Run the script in Administrator PowerShell on `<home-lab-host>`. Finish the current use case first, then use the same workspace deployment for acceptance. The [LocalAI installer guide](https://github.com/jamiemitchellconsultants/LocalAI/blob/main/docs/deploy-division-workspace.md) covers the host prerequisites.
 
 If you already have the acceptance checkout, run `git pull --ff-only` there once to get the script. Use your existing `$RunRoot` to reuse its fixture and retain the prior evidence. On a new terminal or host, prepare a checkout once:
 
@@ -49,7 +49,7 @@ If you already have the acceptance checkout, run `git pull --ff-only` there once
 From the acceptance checkout, run the six steps with one command:
 
 ```powershell
-& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot
+& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot -WorkspaceRoot '<acceptance-root>\division-workspace'
 ```
 
 The script runs preflight and waits for the selected release images, installs the locked dependencies and browser, builds or reuses the fixture, publishes it on the existing workspace, collects test credentials and runs the deployed walkthrough. It reports exceptions and the new evidence directory. The deployed walkthrough checks browser search and persistence after restart and guarded replay. It records the independent B14 review as deferred. Use `-Operator 'Name'` to override the Windows username in the evidence.
@@ -57,7 +57,7 @@ The script runs preflight and waits for the selected release images, installs th
 For the optional checkout update and preflight retry, rerun with the same directory:
 
 ```powershell
-& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot -RetryPreflight
+& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot -WorkspaceRoot '<acceptance-root>\division-workspace' -RetryPreflight
 ```
 
 `-RetryPreflight` adds `git pull --ff-only` before preparation. Both commands reuse a valid fixture bundle and a matching deployment, then create a fresh evidence directory. Use `-Redeploy` to republish the same fixture if the actual deployment has drifted from its installer evidence. Use `-ReleaseRef` to select a reviewed lightweight release tag. The default is `main`.
@@ -81,7 +81,7 @@ Record the outcome and any remaining host scenarios in the [acceptance record](0
 Check the running workspace from the operator terminal. Use the standard LocalAI installer paths below.
 
 ```powershell
-$WorkspaceRoot = 'C:\mcp\division-workspace'
+$WorkspaceRoot = '<acceptance-root>\division-workspace'
 $Deployment = Join-Path $WorkspaceRoot 'deployment-evidence.json'
 $ComposeArgs = @('compose', '-p', 'runtime-knowledge-workspace',
     '-f', "$WorkspaceRoot\src\deploy\workspace\home-lab\compose.yml",
@@ -122,10 +122,10 @@ curl.exe -fsSI --max-time 15 "https://$($Installed.publicHost)/"
 if ($LASTEXITCODE -ne 0) { throw 'Check the workspace HTTPS route before retrying the browser.' }
 ```
 
-If Windows resolves the names but Chromium still reports a DNS error on `ai-mcp-server`, rerun through that server's local Caddy:
+If Windows resolves the names but Chromium still reports a DNS error on `<home-lab-host>`, rerun through that server's local Caddy:
 
 ```powershell
-& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot -LocalIngress
+& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot -WorkspaceRoot '<acceptance-root>\division-workspace' -LocalIngress
 ```
 
 `-LocalIngress` checks the workspace and Keycloak HTTPS endpoints on port 443 at `127.0.0.1` using their configured hostnames and normal certificate validation. It then maps those two names to loopback for the test browser. Use this option on the host that runs Caddy. The runner reuses the fixture and records the browser route in `run.json`.

@@ -4,7 +4,7 @@
 
 Cursor pagination adds no component, table, migration, setting or background job ([architecture](03-architecture.md#deployment-and-runtime)). It ships inside the existing workspace API release, so it is deployed, operated and recovered with the [runtime knowledge workspace runbook](../runtime-knowledge-workspace/05-runbook.md). This page covers only the extra traversal-paging steps.
 
-**Deployed environment for acceptance:** the home-lab workspace on `ai-mcp-server` (Compose project `runtime-knowledge-workspace`), running the synthetic Ecommerce, Warehouse and Accounting fixture. The **local build** is the disposable Mac Docker stack started by `deploy/workspace/acceptance.sh local`.
+**Deployed environment for acceptance:** the home-lab workspace on `<home-lab-host>` (Compose project `runtime-knowledge-workspace`), running the synthetic Ecommerce, Warehouse and Accounting fixture. The **local build** is the disposable Mac Docker stack started by `deploy/workspace/acceptance.sh local`.
 
 ## Deploy
 
@@ -36,10 +36,10 @@ cd runtime && ../deploy/workspace/database/test-db.sh run dotnet test RuntimeKno
 
 ### Home lab
 
-Use the existing one-command procedure from an acceptance checkout on `ai-mcp-server` ([home-lab acceptance](../runtime-knowledge-workspace/05-runbook.md#home-lab-acceptance)). On a checkout that already exists, run `git pull --ff-only` first so the runner includes the paging step.
+Use the existing one-command procedure from an acceptance checkout on `<home-lab-host>` ([home-lab acceptance](../runtime-knowledge-workspace/05-runbook.md#home-lab-acceptance)). On a checkout that already exists, run `git pull --ff-only` first so the runner includes the paging step.
 
 ```powershell
-& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot
+& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot -WorkspaceRoot '<acceptance-root>\division-workspace'
 ```
 
 The runner deploys or reuses the `main` release, then runs these steps in order: **initial browser**, **traversal paging**, restart, guarded replay and persistence. The **traversal paging** step signs in as the fixture manager and reader. It creates 105 runtime relationships from Ecommerce **Order** to Warehouse **Order**, labelled `paging-acceptance-<run>-<n>`, and pages through them as the reader. It checks the cursor errors and staleness, then removes every relationship it created. The removals are journal events, so contribution history keeps them. The active snapshot is not changed.
