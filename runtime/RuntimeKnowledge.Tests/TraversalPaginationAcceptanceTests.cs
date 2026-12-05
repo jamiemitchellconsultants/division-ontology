@@ -509,17 +509,20 @@ public sealed class TraversalPaginationAcceptanceTests
         await using var s = await Scenario.OpenAsync();
         await s.ActivateTraversalAsync("wide");
         var counts = new List<int>();
+        var restorations = new List<int>();
         string? cursor = null;
         do
         {
             var counters = new TraversalCounters();
             var page = await s.Graph.TraverseAsync(new TraversalRequest(s.Hub, MaxDepth: 2, Cursor: cursor), CancellationToken.None, counters);
             counts.Add(counters.ExaminedSteps);
+            restorations.Add(counters.RestorationLookups);
             cursor = page.NextCursor;
         } while (cursor is not null);
 
         Assert.True(counts.Count > 60);
-        Assert.All(counts, count => Assert.InRange(count, 0, 1000));
+        Assert.All(counts.Zip(restorations), page => Assert.InRange(page.First + page.Second, 0, 1000));
+        Assert.All(restorations, count => Assert.InRange(count, 0, 3));
         Assert.Equal(40 + 40 * 150, counts.Sum());
         Assert.True(counts.Skip(counts.Count / 2).Max() <= counts.Take(counts.Count / 2).Max() + 101,
             $"late pages examined more than early pages: {string.Join(",", counts)}");
