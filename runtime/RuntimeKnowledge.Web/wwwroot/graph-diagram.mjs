@@ -23,7 +23,11 @@ export function diagramFor(host) {
   return diagrams.get(host) ?? null;
 }
 
-export const cellKey = ({ x, y }) => `${Math.floor(x / cellSize)},${Math.floor(y / cellSize)}`;
+// Placement's trigonometry leaves a point on a cell's edge, such as one straight above a node at x = 0, a rounding
+// error to either side of it, so the same point computed from two anchors fell in two cells and one node was placed
+// on another (#359). A point is read to the nearest millionth of a unit first.
+const onGrid = value => Math.round(value * 1e6) / 1e6;
+export const cellKey = ({ x, y }) => `${Math.floor(onGrid(x) / cellSize)},${Math.floor(onGrid(y) / cellSize)}`;
 
 // How many placed nodes sit in each cell, so a hold can tell whether it empties a cell without a scan.
 export function countCells(positions) {
@@ -728,19 +732,21 @@ export function restoreView(cy, view, apply = viewport => cy.viewport(viewport))
   });
 }
 
-// Runs a change to the drawing area, then pans so the same graph point stays at the middle.
-export function keepCentre(cy, change) {
-  const view = captureView(cy);
-  change();
-  cy.resize();
-  restoreView(cy, view);
-}
-
-// Keeps the centre when the drawing area resizes. An observation can arrive after teardown has destroyed Cytoscape,
-// so it does nothing once the diagram is disposed or Cytoscape is gone.
-export function followResize(cy, disposed) {
-  if (disposed || cy.destroyed()) return;
-  keepCentre(cy, () => {});
+// Keeps the centre when the drawing area resizes: returns the observer's callback. Cytoscape keeps the size it last read
+// until cy.resize(), which its own observers also call on a 100 ms debounce, so when the callback runs Cytoscape may
+// already have the new size and its pan alone no longer says what was at the centre (#359). The centre is taken from
+// the size this last saw instead. An observation can arrive after teardown has destroyed Cytoscape, so the callback
+// does nothing once the diagram is disposed or Cytoscape is gone.
+export function followResize(cy) {
+  let area = { w: cy.width(), h: cy.height() };
+  return disposed => {
+    if (disposed || cy.destroyed()) return;
+    const pan = cy.pan(), zoom = cy.zoom();
+    const view = { centreX: (area.w / 2 - pan.x) / zoom, centreY: (area.h / 2 - pan.y) / zoom, zoom };
+    cy.resize();
+    area = { w: cy.width(), h: cy.height() };
+    restoreView(cy, view);
+  };
 }
 
 export function mount(host, dotNetCallbacks) {
@@ -806,8 +812,9 @@ export function mount(host, dotNetCallbacks) {
   cy.on('mouseover', 'node', event => { host.title = event.target.data('label') ?? ''; });
   cy.on('mouseout', 'node', () => host.removeAttribute('title'));
 
+  const follow = followResize(cy);
   const resizeObserver = typeof ResizeObserver !== 'undefined'
-    ? new ResizeObserver(() => followResize(cy, disposed))
+    ? new ResizeObserver(() => follow(disposed))
     : null;
   resizeObserver?.observe(host);
 
