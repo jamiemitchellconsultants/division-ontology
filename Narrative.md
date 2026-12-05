@@ -124,6 +124,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [114](#entry-fit-graph-labels-add-a-hop-limit-and-filter-explore-by-kind) | 2026-12-04 | Fit graph labels, add a hop limit and filter Explore by kind | product | The hop limit is the reader's setting, not part of a saved arrangement. It lives in the address (`hops`, 1–8, the same ceiling as a traversal's `maxDepth`), and having no value keeps the old unbounded expansion. |
 | [115](#entry-fix-eight-305-side-issues-harness-exit-code-view-marks-refocus-warning-n) | 2026-12-04 | Fix eight #305 side issues: harness exit code, view marks, refocus warning, new marks, GraphExplorer state | product | Fix all eight on one branch, one commit per issue, each test-first where behaviour changes. R66 is reversed: marks go with the arrangement. R68 now decides on held positions only. |
 | [116](#entry-fix-keep-the-centre-on-resize-and-stop-stacking-placed-nodes-359) | 2026-12-05 | fix: keep the centre on resize and stop stacking placed nodes (#359) | product | We instrumented the measurements, reproduced both misses on `main`, and fixed both in the renderer. The resize handler no longer relies on Cytoscape's stored size, and placement's grid no longer splits one point across two cells. |
+| [117](#entry-fix-name-the-saver-in-the-view-picker-not-the-sign-in-subject-358) | 2026-12-05 | fix: name the saver in the view picker, not the sign-in subject (#358) | product | Record the display name from the saver's token with each arrangement save, in the journal payload and a nullable projection column, and show it in the picker with the subject as fallback. |
 
 ---
 
@@ -3216,5 +3217,31 @@ The limitation accepted for #305 is withdrawn. Q3 and Q8 passed on all four larg
 ---
 
 AI-Fingerprint: sha256:a5495389635b
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-fix-name-the-saver-in-the-view-picker-not-the-sign-in-subject-358"></a>
+
+## Entry 117 — 2026-12-05 — fix: name the saver in the view picker, not the sign-in subject (#358)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+At the #305 user-phase acceptance on 4 December 2026, the view picker named each view's saver by sign-in subject rather than a person, falling short of B28. It was accepted as a known limitation and parked as #358. Arrangement records kept only the actor's issuer and subject, so a readable name had to be stored or resolved.
+
+## Decision
+
+Record the display name from the saver's token with each arrangement save, in the journal payload and a nullable projection column, and show it in the picker with the subject as fallback. Rejected: making the name part of the shared `Actor` and journal columns for every workspace write (wider than this issue, and it changes the shared journal shape), and resolving names from Keycloak or Entra at read time (needs provider admin credentials and a cache).
+
+## Consequences
+
+The picker names people for every save made from now on; older saves show the subject until re-saved. Names are a snapshot at save time, so a later rename at the identity provider is not reflected until the next save. The assessment page and contributions still identify people by subject, deliberately left open. Demo realms depend on Keycloak's default profile scope, now guarded by the L16 regression check.
+
+---
+
+AI-Fingerprint: sha256:560175bb87d0
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
