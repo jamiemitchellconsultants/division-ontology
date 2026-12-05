@@ -98,6 +98,8 @@ internal sealed class TraversalCounters
     public int? Budget { get; set; }
     public int ExaminedSteps { get; set; }
     public int NeighbourQueries { get; set; }
+    /// <summary>Lookups spent restoring cursor paths; they share the examined-row budget.</summary>
+    public int RestorationLookups { get; set; }
     /// <summary>Test-only seam for the issue-time cursor cap; the API never sets it.</summary>
     public int? MaxCursorChars { get; set; }
 }

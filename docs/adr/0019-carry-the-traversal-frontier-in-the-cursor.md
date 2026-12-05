@@ -29,3 +29,11 @@ Traversal stays read-only and stateless: no new tables, sessions, expiry, or cle
 - **Server-retained walk state** (cursor as a session id, frontier rows in Postgres with expiry): smaller cursors, but adds stored state, a lifecycle (expiry, cleanup, orphaned walks), and a stateful element to a read-only query path. Rejected by the user at the architect phase, 21 November 2026, in favour of the repository's stateless precedent.
 - **Deterministic replay** (re-walk from the start, discarding the first N paths): no frontier to carry, but per-request work grows with page number, which B16 explicitly forbids and its counting measure would catch. Rejected.
 - **Keyset-only resumption without a frontier** (like inventory): traversal has no single sort key — the breadth-first order is produced by the queue, not by any stored ordering — so there is nothing to keyset against except the frontier itself. Rejected as inapplicable.
+
+## Note, 5 December 2026: restoration work shares the examined budget
+
+[#143](https://github.com/jamiemitchellconsultants/division-ontology/issues/143) found that a continued page restored every queued path before walking. Each restored step costs a published-record or contribution lookup, and a runtime step also resolves both endpoints. None of that counted against the 1,000-row budget, so a wide or deep walk could make later pages slow.
+
+A page now restores a path only when it is about to expand it. Other queued paths are carried back into the next cursor as references, unread. Within one request, each distinct reference is looked up once and shared by every path that passes through it. Each lookup counts against the same 1,000 budget as the neighbour rows. A page stops before restoring a path whose worst-case cost (one lookup per published step, three per runtime step) would go over the budget, and leaves that path at the head of the queue. The first restoration on a page always runs. One path costs at most 21 lookups, so every page still makes progress. The resume position and the issued cursor are unchanged.
+
+Because unread paths are not checked, an altered cursor whose bad path sits behind valid ones now fails with 422 `invalidCursor` on the page that reaches it, not on the first page. The pages before that come from the valid paths ahead of it. Cursors the service issued are not affected.

@@ -89,6 +89,10 @@ public sealed class GraphQueries(Db db)
             throw new WorkspaceException("invalidTraversal", "Traversal requires a start, a valid direction and a depth from 1 to 8.");
         var examined = 0;
         var queries = 0;
+        var restorations = 0;
+        var restoredEdges = new Dictionary<string, PublishedEdge>(StringComparer.Ordinal);
+        var restoredRuntime = new Dictionary<string, (RuntimeContribution Runtime, RelationshipData Relationship)>(StringComparer.Ordinal);
+        var restoredEndpoints = new Dictionary<string, EndpointContext?>(StringComparer.Ordinal);
         var snapshot = state.RequireSnapshot();
         TraversalCursorPayload? resume = null;
         if (request.Cursor is not null)
@@ -105,39 +109,51 @@ public sealed class GraphQueries(Db db)
         var reached = new Dictionary<PublishedKey, EndpointContext>();
         if (origin is not null) reached[origin.Key] = origin;
         var attempted = new List<string>();
-        var queue = new Queue<WalkNode>();
+        // Restored pending paths stay as references until dequeued, so a page pays only for the nodes it expands.
+        var queue = new Queue<QueuedNode>();
         WalkNode? active = null;
 
         if (resume is null)
         {
-            queue.Enqueue(new WalkNode(request.Start.StorageKey, [], [], new HashSet<string>(StringComparer.Ordinal) { request.Start.StorageKey }));
+            var start = new WalkNode(request.Start.StorageKey, [], [], new HashSet<string>(StringComparer.Ordinal) { request.Start.StorageKey });
+            queue.Enqueue(new QueuedNode(start.Refs, start));
         }
         else
         {
-            if (resume.Resume.Current is { } current)
-                active = await RebuildAsync(current.Path, resume.Resume.Refs);
+            var refs = resume.Resume.Refs;
             foreach (var pending in resume.Resume.Pending)
-                queue.Enqueue(await RebuildAsync(pending.Path, resume.Resume.Refs));
-            if (active is not null && resume.Resume.Current is { } saved)
             {
-                active.Scope = saved.Scope == "runtime" ? 1 : 0;
-                active.After = saved.After;
+                if (pending.Path.Count >= request.MaxDepth) throw InvalidResume();
+                queue.Enqueue(new QueuedNode(pending.Path.Select(index => refs[index]).ToArray(), null));
+            }
+            if (resume.Resume.Current is { } current)
+            {
+                active = await RebuildAsync(current.Path.Select(index => refs[index]).ToArray());
+                active.Scope = current.Scope == "runtime" ? 1 : 0;
+                active.After = current.After;
             }
         }
 
         var exhausted = false;
         while (!exhausted)
         {
-            if (result.Count >= MaxPaths || examined >= budget) break;
-            active ??= queue.TryDequeue(out var next) ? next : null;
-            if (active is null) { exhausted = true; break; }
+            if (result.Count >= MaxPaths || examined + restorations >= budget) break;
+            if (active is null)
+            {
+                if (!queue.TryPeek(out var next)) { exhausted = true; break; }
+                // The first restoration on a page always runs; the budget exceeds any one path's worst case.
+                if (next.Walk is null && examined + restorations > 0 &&
+                    examined + restorations + RestorationCeiling(next.Refs) > budget) break;
+                queue.Dequeue();
+                active = next.Walk ?? await RebuildAsync(next.Refs);
+            }
             if (!attempted.Contains(active.At)) attempted.Add(active.At);
 
             var stop = false;
             while (active.Scope < 2 && !stop)
             {
                 var scope = active.Scope == 0 ? snapshot : "runtime";
-                var fetchLimit = Math.Min(101, budget - examined);
+                var fetchLimit = Math.Min(101, budget - examined - restorations);
                 // Filtered rows take no path slot, so slot-capping them costs a round trip per row.
                 if (active.Scope == 0 || request.IncludeUnavailable)
                     fetchLimit = Math.Min(fetchLimit, MaxPaths - result.Count);
@@ -182,7 +198,8 @@ public sealed class GraphQueries(Db db)
                     if (steps.Length < request.MaxDepth && !active.Visited.Contains(nextKey))
                     {
                         var visited = new HashSet<string>(active.Visited, StringComparer.Ordinal) { nextKey };
-                        queue.Enqueue(new WalkNode(nextKey, steps, [.. active.Refs, reference], visited));
+                        var queued = new WalkNode(nextKey, steps, [.. active.Refs, reference], visited);
+                        queue.Enqueue(new QueuedNode(queued.Refs, queued));
                     }
                     if (result.Count >= MaxPaths) { stop = true; break; }
                 }
@@ -214,6 +231,7 @@ public sealed class GraphQueries(Db db)
             new TraversalEntity(endpoint.Key, endpoint.Label, endpoint.Provenance, endpoint.Available, ContributionPage.Empty)).ToArray();
         counter.ExaminedSteps = examined;
         counter.NeighbourQueries = queries;
+        counter.RestorationLookups = restorations;
         return new TraversalResult(snapshot, result, await GapsAsync(tx, state, cancellationToken), truncated, entities, nextCursor);
 
         static string DirectionOf(PublishedKey from, string at) => from.StorageKey == at ? "outgoing" : "incoming";
@@ -228,7 +246,7 @@ public sealed class GraphQueries(Db db)
             catch (JsonException) { return null; }
         }
 
-        string EncodeResume(TraversalRequest req, string snap, long journal, WalkNode? current, Queue<WalkNode> rest, int maxCursorChars)
+        string EncodeResume(TraversalRequest req, string snap, long journal, WalkNode? current, Queue<QueuedNode> rest, int maxCursorChars)
         {
             var refs = new List<string>();
             var index = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -247,36 +265,55 @@ public sealed class GraphQueries(Db db)
                 new TraversalResume(refs, pendingEncoded, encodedCurrent)), maxCursorChars);
         }
 
+        // A restored path costs one lookup per uncached published step and up to three per uncached runtime step
+        // (the contribution and its two endpoints).
+        int RestorationCeiling(IReadOnlyList<string> references) => references.Sum(reference =>
+            restoredEdges.ContainsKey(reference) || restoredRuntime.ContainsKey(reference) ? 0
+                : reference.StartsWith("p:", StringComparison.Ordinal) ? 1 : 3);
+
+        async Task<EndpointContext?> RestoreEndpointAsync(PublishedKey key)
+        {
+            if (restoredEndpoints.TryGetValue(key.StorageKey, out var known)) return known;
+            restorations++;
+            return restoredEndpoints[key.StorageKey] = await ResolveAsync(key);
+        }
+
         // A restored path must be a walk the forward traversal could have queued: each step touches the node
         // reached so far in the requested direction, reaches an unvisited node, stays in scope, and the path is
         // still shorter than maxDepth. Anything else is not a continuation the caller could have requested.
-        async Task<WalkNode> RebuildAsync(IReadOnlyList<int> path, IReadOnlyList<string> refs)
+        async Task<WalkNode> RebuildAsync(IReadOnlyList<string> path)
         {
             if (path.Count >= request.MaxDepth) throw InvalidResume();
             var steps = new List<TraversalStep>();
-            var references = new List<string>();
             var visited = new HashSet<string>(StringComparer.Ordinal) { request.Start.StorageKey };
             var at = request.Start.StorageKey;
-            foreach (var index in path)
+            foreach (var reference in path)
             {
-                var reference = refs[index];
-                references.Add(reference);
                 TraversalStep step;
                 if (reference.StartsWith("p:", StringComparison.Ordinal))
                 {
-                    var edgeKey = reference[2..];
-                    var raw = await ReadPublishedAsync(tx, state, edgeKey, cancellationToken) ??
-                        throw InvalidResume();
-                    var edge = ReadJson<PublishedEdge>(raw);
+                    if (!restoredEdges.TryGetValue(reference, out var edge))
+                    {
+                        restorations++;
+                        var raw = await ReadPublishedAsync(tx, state, reference[2..], cancellationToken) ??
+                            throw InvalidResume();
+                        restoredEdges[reference] = edge = ReadJson<PublishedEdge>(raw);
+                    }
                     step = PublishedStep(edge, DirectionOf(edge.From, at));
                 }
                 else
                 {
-                    if (!Guid.TryParse(reference[2..], out var id)) throw InvalidResume();
-                    var runtime = await ContributionStore.FindAsync(tx, state, id, cancellationToken);
-                    if (runtime is not { Relationship: { } relationship, Removed: false }) throw InvalidResume();
-                    var from = await ResolveAsync(relationship.From) ?? throw InvalidResume();
-                    var to = await ResolveAsync(relationship.To) ?? throw InvalidResume();
+                    if (!restoredRuntime.TryGetValue(reference, out var found))
+                    {
+                        if (!Guid.TryParse(reference[2..], out var id)) throw InvalidResume();
+                        restorations++;
+                        var contribution = await ContributionStore.FindAsync(tx, state, id, cancellationToken);
+                        if (contribution is not { Relationship: { } restored, Removed: false }) throw InvalidResume();
+                        restoredRuntime[reference] = found = (contribution, restored);
+                    }
+                    var (runtime, relationship) = found;
+                    var from = await RestoreEndpointAsync(relationship.From) ?? throw InvalidResume();
+                    var to = await RestoreEndpointAsync(relationship.To) ?? throw InvalidResume();
                     var unavailable = !from.Available || !to.Available;
                     if (unavailable && !request.IncludeUnavailable) throw InvalidResume();
                     step = RuntimeStep(runtime, relationship, from, to, DirectionOf(relationship.From, at));
@@ -290,7 +327,7 @@ public sealed class GraphQueries(Db db)
                 steps.Add(step);
                 at = next;
             }
-            return new WalkNode(at, steps, references, visited);
+            return new WalkNode(at, steps, path, visited);
         }
 
         static WorkspaceException InvalidResume() =>
@@ -344,6 +381,9 @@ public sealed class GraphQueries(Db db)
         public int Scope { get; set; }
         public string After { get; set; } = "";
     }
+
+    /// <summary>A queued expansion: walked this request, or restored from the cursor as references only.</summary>
+    private sealed record QueuedNode(IReadOnlyList<string> Refs, WalkNode? Walk);
 
     internal static async Task<EntityDetail> EntityDetailAsync(NpgsqlTransaction tx, ProjectionState state,
         PublishedKey key, CancellationToken token)

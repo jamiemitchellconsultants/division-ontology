@@ -195,6 +195,87 @@ public sealed class TraversalPagingTests
         Assert.Equal(150, busyExaminedTotal);
     }
 
+    private static List<string> DeepSequence()
+    {
+        var expected = new List<string>();
+        for (var m = 0; m < 4; m++) expected.Add($"https://fixture.test/t#h-m{m}");
+        for (var m = 0; m < 4; m++)
+            for (var sub = 0; sub < 30; sub++)
+                expected.Add($"https://fixture.test/t#h-m{m}>https://fixture.test/t#m{m}-s{sub:00}");
+        for (var m = 0; m < 4; m++)
+            for (var sub = 0; sub < 30; sub++)
+                for (var l = 0; l < 10; l++)
+                    expected.Add($"https://fixture.test/t#h-m{m}>https://fixture.test/t#m{m}-s{sub:00}>https://fixture.test/t#s{m}{sub:00}-l{l}");
+        return expected;
+    }
+
+    private static async Task<(List<string> Signatures, List<TraversalCounters> Counts)> PageCountedAsync(
+        Scenario s, TraversalRequest request, int? budget = null)
+    {
+        var signatures = new List<string>();
+        var counts = new List<TraversalCounters>();
+        string? cursor = null;
+        do
+        {
+            Assert.True(counts.Count < 1000, "paging made no progress");
+            var counters = new TraversalCounters { Budget = budget };
+            var page = await s.Graph.TraverseAsync(request with { Cursor = cursor }, CancellationToken.None, counters);
+            signatures.AddRange(page.Paths.Select(Signature));
+            counts.Add(counters);
+            cursor = page.NextCursor;
+        } while (cursor is not null);
+        return (signatures, counts);
+    }
+
+    [Fact]
+    public async Task LatePagesRestoreOnlyTheNodesTheyExpand()
+    {
+        await using var s = await Scenario.OpenAsync();
+        await s.ActivateTraversalAsync("deep");
+
+        var (signatures, counts) = await PageCountedAsync(s, new TraversalRequest(s.Hub, MaxDepth: 3));
+
+        Assert.Equal(DeepSequence(), signatures);
+        Assert.All(counts, c => Assert.True(c.RestorationLookups + c.ExaminedSteps <= 1000,
+            $"restored {c.RestorationLookups}, examined {c.ExaminedSteps}"));
+        // A page expands about ten depth-2 nodes; restoring all 120 queued paths would cost 240 lookups.
+        Assert.All(counts, c => Assert.True(c.RestorationLookups <= 20, $"restored {c.RestorationLookups}"));
+        Assert.Equal(1324, counts.Sum(c => c.ExaminedSteps));
+    }
+
+    [Fact]
+    public async Task RestorationSharesTheExaminedBudgetAndStillPagesExactlyOnce()
+    {
+        await using var s = await Scenario.OpenAsync();
+        await s.ActivateTraversalAsync("deep");
+
+        var (signatures, counts) = await PageCountedAsync(s, new TraversalRequest(s.Hub, MaxDepth: 3), budget: 25);
+
+        Assert.Equal(DeepSequence(), signatures);
+        Assert.All(counts, c => Assert.True(c.RestorationLookups + c.ExaminedSteps <= 25,
+            $"restored {c.RestorationLookups}, examined {c.ExaminedSteps}"));
+        Assert.Contains(counts, c => c.RestorationLookups > 0 && c.RestorationLookups + c.ExaminedSteps < 25);
+        Assert.Equal(1324, counts.Sum(c => c.ExaminedSteps));
+    }
+
+    [Fact]
+    public async Task UnresolvableQueuedPathFailsOnThePageThatReachesIt()
+    {
+        await using var s = await Scenario.OpenAsync();
+        await s.ActivateTraversalAsync("wide");
+        var request = new TraversalRequest(s.Hub, MaxDepth: 2);
+        var first = await s.Graph.TraverseAsync(request, CancellationToken.None);
+        var cursor = TraversalCursor.Encode(new TraversalCursorPayload(1, s.Hub.StorageKey, "outgoing", 2, false,
+            first.SnapshotId, await JournalHeadAsync(s), new TraversalResume(
+                [PublishedRef("h-m00"), PublishedRef("does-not-exist")], [new TraversalPending([0]), new TraversalPending([1])], null)));
+
+        var reached = await s.Graph.TraverseAsync(request with { Cursor = cursor }, CancellationToken.None);
+        Assert.Equal(100, reached.Paths.Count);
+        var error = await Assert.ThrowsAsync<WorkspaceException>(() =>
+            s.Graph.TraverseAsync(request with { Cursor = reached.NextCursor }, CancellationToken.None));
+        Assert.Equal("invalidCursor", error.Code);
+    }
+
     private static string PublishedRef(string edge) =>
         "p:" + new PublishedKey("fixture/T", "assertion", $"https://fixture.test/t#{edge}").StorageKey;
 

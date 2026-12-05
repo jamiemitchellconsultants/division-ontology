@@ -179,6 +179,18 @@ internal sealed class MemoryBundles : IBundleObjects
                     for (var l = 0; l < 150; l++) { Entity($"mid{m:00}-leaf{l:000}"); Edge($"m{m:00}-l{l:000}", $"mid{m:00}", $"mid{m:00}-leaf{l:000}"); }
                 }
                 break;
+            // #143: a depth-3 fan-out whose queued depth-2 paths share their first step.
+            case "deep":
+                for (var m = 0; m < 4; m++)
+                {
+                    Entity($"mid{m}"); Edge($"h-m{m}", "hub", $"mid{m}");
+                    for (var s = 0; s < 30; s++)
+                    {
+                        Entity($"sub{m}-{s:00}"); Edge($"m{m}-s{s:00}", $"mid{m}", $"sub{m}-{s:00}");
+                        for (var l = 0; l < 10; l++) { Entity($"sub{m}-{s:00}-leaf{l}"); Edge($"s{m}{s:00}-l{l}", $"sub{m}-{s:00}", $"sub{m}-{s:00}-leaf{l}"); }
+                    }
+                }
+                break;
             // #305 arrangements: a hub with 449 spokes and two cross edges. "same" differs only in its division
             // commit, so it is a new snapshot id; "grown" adds a neighbour of s0; "shrunk" loses s5; "relabelled"
             // renames s3; "hubless" loses the hub and its relationships.
