@@ -139,7 +139,9 @@ internal static class AgeGraph
     /// the key count, and planned the undirected pattern as a nested loop over every vertex pair and edge, which ran past
     /// the command timeout at a few hundred keys. Every vertex is an <c>Entity</c> and every edge a <c>Relationship</c>,
     /// and an AGE edge's endpoints always exist, so this matches what <c>(a:Entity)-[r:Relationship]-(b:Entity)</c>
-    /// matches.</remarks>
+    /// matches. The held keys' edges are materialized before any properties are cast (#351): otherwise the planner
+    /// tests the scope on every edge before the semi-join on its endpoint, and snapshots add edges that are never
+    /// removed, so a one-way read grew with every catalog sync.</remarks>
     public static async Task<IReadOnlyList<(string Scope, string EdgeKey)>> EdgeKeysAtAsync(NpgsqlTransaction tx,
         string graph, IReadOnlyCollection<string> atKeys, string snapshotScope, string direction, CancellationToken token)
     {
@@ -156,10 +158,11 @@ internal static class AgeGraph
             WITH held AS MATERIALIZED (
                 SELECT v.id FROM "{graph}"."Entity" v
                   JOIN unnest($1::text[]) AS k(key) ON v.properties::text::jsonb ->> 'key' = k.key),
-            edges AS (
-                SELECT r.start_id, r.end_id, r.properties::text::jsonb AS p FROM "{graph}"."Relationship" r)
-            SELECT DISTINCT p ->> 'scope', p ->> 'key' FROM edges r
-             WHERE p ->> 'scope' IN ($2, 'runtime') AND {at}
+            edges AS MATERIALIZED (
+                SELECT r.properties FROM "{graph}"."Relationship" r WHERE {at}),
+            read AS (SELECT properties::text::jsonb AS p FROM edges)
+            SELECT DISTINCT p ->> 'scope', p ->> 'key' FROM read
+             WHERE p ->> 'scope' IN ($2, 'runtime')
             """, tx.Connection!, tx);
         command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text, Value = atKeys.ToArray() });
         command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = snapshotScope });
