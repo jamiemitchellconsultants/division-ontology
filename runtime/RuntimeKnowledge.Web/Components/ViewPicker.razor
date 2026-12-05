@@ -30,7 +30,7 @@
                             {
                                 <span class="graph-view-picker-new" data-view-new> · New or changed</span>
                             }
-                            <span class="graph-view-picker-saved">Saved by @view.LastSavedBy.Subject on @view.SavedAt.ToString("u")</span>
+                            <span class="graph-view-picker-saved">Saved by @(view.LastSavedByName ?? view.LastSavedBy.Subject) on @view.SavedAt.ToString("u")</span>
                         </button>
                     </li>
                 }

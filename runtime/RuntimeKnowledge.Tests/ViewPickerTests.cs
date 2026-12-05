@@ -24,7 +24,8 @@ public sealed class ViewPickerTests
     private static readonly DateTimeOffset Later = DateTimeOffset.Parse("2026-12-01T10:00:00Z");
 
     private static readonly ArrangementSummary S1 = new(Guid.Parse("11111111-1111-4111-8111-111111111111"), "S1", "shared", Hub,
-        "Hub", Manager, Earlier, IsDefault: true, FocusAvailable: true, Mine: false, NewOrChanged: false);
+        "Hub", Manager, Earlier, IsDefault: true, FocusAvailable: true, Mine: false, NewOrChanged: false,
+        LastSavedByName: "Mo Manager");
     private static readonly ArrangementSummary P1 = new(Guid.Parse("22222222-2222-4222-8222-222222222222"), "P1", "personal", Hub,
         "Hub", Reader, Later, IsDefault: false, FocusAvailable: true, Mine: true, NewOrChanged: false);
     private static readonly ArrangementSummary S2 = new(Guid.Parse("33333333-3333-4333-8333-333333333333"), "S2", "shared", Elsewhere,
@@ -128,8 +129,10 @@ public sealed class ViewPickerTests
         var shared = Entry(picker, "S1").TextContent;
         Assert.Contains("Default", shared);
         Assert.Contains("Shared", shared);
-        Assert.Contains($"Saved by manager on {Earlier:u}", shared);
+        Assert.Contains($"Saved by Mo Manager on {Earlier:u}", shared);
         Assert.Contains("Personal", Entry(picker, "P1").TextContent);
+        // #358: a save recorded without a name still names its saver, by sign-in subject.
+        Assert.Contains($"Saved by {P1.LastSavedBy.Subject} on {Later:u}", Entry(picker, "P1").TextContent);
         Assert.DoesNotContain("Default", Entry(picker, "P1").TextContent);
         Assert.Equal("graph/arrangements", picker.Find("a[data-view-picker-all]").GetAttribute("href"));
         Assert.Equal("All arrangements", picker.Find("a[data-view-picker-all]").TextContent.Trim());

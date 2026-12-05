@@ -859,6 +859,10 @@ export async function l16({ login, stage, pass, run, origin }) {
     const teamRecord = await h.record(m, manager.token(), team.id);
     assert.equal(teamRecord.scope, 'shared');
     assert.ok(teamRecord.createdBy?.subject && teamRecord.lastSavedBy?.subject);
+    // #358: the realm's profile scope must put a readable name on the token, or the picker falls back to the subject.
+    assert.ok(typeof teamRecord.lastSavedByName === 'string' && teamRecord.lastSavedByName.trim() &&
+      teamRecord.lastSavedByName !== teamRecord.lastSavedBy.subject,
+      'The save records a readable name for the manager, not their sign-in subject: ' + JSON.stringify(teamRecord.lastSavedByName));
     await h.button(m, 'data-arrangement-save-as-shared').click();
     const dialog = m.locator('[data-arrangement-name-dialog]');
     await dialog.getByLabel('Name', { exact: true }).fill(shared.toUpperCase());

@@ -135,9 +135,11 @@ internal sealed class ApiFixture : IAsyncDisposable
 
     public HttpClient ClientWithToken(string[] roles, bool expired = false, string? issuer = null,
         string? audience = null, bool wrongSignature = false, string? keycloakClient = null, bool injectCapability = false,
-        string subject = "fixture-user")
+        string subject = "fixture-user", string? name = null, string? preferredUsername = null)
     {
         var claims = new List<Claim> { new("sub", subject) };
+        if (name is not null) claims.Add(new Claim("name", name));
+        if (preferredUsername is not null) claims.Add(new Claim("preferred_username", preferredUsername));
         if (_provider == "Keycloak")
         {
             var resources = new Dictionary<string, object> { [keycloakClient ?? ClientId] = new { roles } };
