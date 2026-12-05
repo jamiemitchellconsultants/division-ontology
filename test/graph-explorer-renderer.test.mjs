@@ -892,16 +892,70 @@ async function sizedCy() {
   return { cy, size };
 }
 
+// Cytoscape reads its container's size once and keeps it until cy.resize(), which its own observers also call, on a
+// 100 ms debounce. `area` is the container's real size; Cytoscape sees it only after a resize.
+async function cachingCy() {
+  const { default: cytoscape } = await import(new URL('cytoscape.esm.min.mjs', vendor));
+  const cy = cytoscape({ headless: true });
+  const area = { w: 800, h: 600 };
+  let seen = { ...area }, resized = 0;
+  cy.width = () => seen.w; cy.height = () => seen.h;
+  cy.resize = () => { seen = { ...area }; resized++; return cy; };
+  return { cy, area, resized: () => resized };
+}
+
+const centreOf = (cy, area) => ({ x: (area.w / 2 - cy.pan().x) / cy.zoom(), y: (area.h / 2 - cy.pan().y) / cy.zoom() });
+
+test('a spot on a cell edge is in one cell whichever side rounding leaves it, so no node is placed on another (#359)', async () => {
+  const { cellKey, placeBeside } = await import(new URL('graph-diagram.mjs', web));
+  // Straight above the origin, as automatic placement puts the focus's first neighbour.
+  const n1 = { x: 180 * Math.cos(-Math.PI / 2), y: -180 };
+  assert.equal(cellKey({ x: -2.842170943040401e-14, y: -180 }), cellKey(n1));
+  // Beside an anchor whose parent is straight above it, the sixth spot tried is that same point less a rounding
+  // error. The first five are taken, so only the cell's edge decides whether the new node lands on n1.
+  const anchor = { x: 127.27922061357856, y: -52.72077938642144 };
+  const positions = { p: { x: anchor.x, y: anchor.y - 180 }, a: anchor, n1 };
+  const occupancy = new Set(Object.values(positions).map(cellKey));
+  for (let step = 0; step < 5; step++) {
+    const angle = Math.PI / 2 + Math.ceil(step / 2) * (step % 2 === 1 ? 1 : -1) * 2 * Math.PI / 8;
+    occupancy.add(cellKey({ x: anchor.x + 180 * Math.cos(angle), y: anchor.y + 180 * Math.sin(angle) }));
+  }
+  const { positions: placed } = placeBeside(['b'], [{ source: 'a', target: 'b' }], positions, occupancy, { a: 'p' });
+  assert.ok(Math.hypot(placed.b.x - n1.x, placed.b.y - n1.y) > 1, `b was placed on n1 at ${placed.b.x}, ${placed.b.y}`);
+});
+
 test('a resize keeps the same graph point at the centre and the zoom', async () => {
-  const { keepCentre } = await import(new URL('graph-diagram.mjs', web));
-  const { cy, size } = await sizedCy();
+  const { followResize } = await import(new URL('graph-diagram.mjs', web));
+  const { cy, area } = await cachingCy();
   try {
     cy.zoom(1.5); cy.pan({ x: 100, y: -40 });
-    const centre = () => ({ x: (size.w / 2 - cy.pan().x) / cy.zoom(), y: (size.h / 2 - cy.pan().y) / cy.zoom() });
-    const before = centre();
-    keepCentre(cy, () => { size.w = 1600; size.h = 1000; });
-    assert.ok(Math.abs(centre().x - before.x) <= 1 && Math.abs(centre().y - before.y) <= 1);
+    const follow = followResize(cy);
+    const before = centreOf(cy, area);
+    area.w = 1600; area.h = 1000;
+    follow(false);
+    assert.ok(Math.abs(centreOf(cy, area).x - before.x) <= 1 && Math.abs(centreOf(cy, area).y - before.y) <= 1);
     assert.equal(cy.zoom(), 1.5);
+  } finally {
+    cy.destroy();
+  }
+});
+
+test('a resize keeps the centre when Cytoscape has already read the new size (#359)', async () => {
+  const { followResize } = await import(new URL('graph-diagram.mjs', web));
+  const { cy, area } = await cachingCy();
+  try {
+    cy.zoom(0.5); cy.pan({ x: 30, y: 12 });
+    const follow = followResize(cy);
+    for (const [w, h] of [[690, 470], [1280, 760], [375, 700]]) {
+      const before = centreOf(cy, area);
+      area.w = w; area.h = h;
+      // Cytoscape's own debounced resize lands after the area changed but before the observer reports it.
+      cy.resize();
+      follow(false);
+      const after = centreOf(cy, area);
+      assert.ok(Math.hypot(after.x - before.x, after.y - before.y) * cy.zoom() <= 1,
+        `${w}x${h}: centre moved from ${before.x}, ${before.y} to ${after.x}, ${after.y}`);
+    }
   } finally {
     cy.destroy();
   }
@@ -944,16 +998,15 @@ test('restoring a view whose zoom is outside the allowed range clamps it first a
 
 test('a resize observed after teardown leaves a destroyed Cytoscape alone', async () => {
   const { followResize } = await import(new URL('graph-diagram.mjs', web));
-  const { cy } = await sizedCy();
-  let resized = 0;
-  cy.resize = () => { resized++; return cy; };
-  followResize(cy, false);
-  assert.equal(resized, 1);
-  followResize(cy, true);
-  assert.equal(resized, 1);
+  const { cy, resized } = await cachingCy();
+  const follow = followResize(cy);
+  follow(false);
+  assert.equal(resized(), 1);
+  follow(true);
+  assert.equal(resized(), 1);
   cy.destroy();
-  assert.doesNotThrow(() => followResize(cy, false));
-  assert.equal(resized, 1);
+  assert.doesNotThrow(() => follow(false));
+  assert.equal(resized(), 1);
 });
 
 test('a new generation with a saved view centres that point at its zoom instead of fitting', async () => {
