@@ -41,7 +41,9 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
     internal int Fingerprints => _fingerprints;
     private int _fingerprints;
 
-    public async Task<ArrangementSaved> CreateAsync(Actor actor, bool canManage, ArrangementDraft draft, CancellationToken token)
+    /// <param name="actorName">The display name on the actor's token, if any. One the store would not show is dropped.</param>
+    public async Task<ArrangementSaved> CreateAsync(Actor actor, bool canManage, ArrangementDraft draft, CancellationToken token,
+        string? actorName = null)
     {
         RequireActor(actor);
         if (draft is null) throw Invalid("Supply the arrangement to save.");
@@ -79,7 +81,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
         var id = Guid.NewGuid();
         var fingerprint = await FingerprintUnderLockAsync(tx, prepared, state, head, draft.Positions, draft.Direction, token);
         var payload = new ArrangementEvent(id, 1, name, draft.Scope, actor, draft.Focus, draft.Direction, draft.Viewport,
-            draft.Positions, fingerprint);
+            draft.Positions, fingerprint, SaverName(actorName));
         var position = await AppendAsync(tx, Saved, snapshot, id, 1, actor, now, payload, token);
         await ApplySavedAsync(tx, state, id, 1, actor, now, snapshot, payload, token);
         await RecordSeenAsync(tx, state, actor, id, token);
@@ -89,7 +91,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
     }
 
     public async Task<ArrangementSaved> SaveAsync(Actor actor, bool canManage, Guid id, ArrangementChanges changes,
-        CancellationToken token)
+        CancellationToken token, string? actorName = null)
     {
         RequireActor(actor);
         if (changes is null) throw Invalid("Supply the arrangement to save.");
@@ -113,7 +115,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
             await AppendClearedAsync(tx, state, snapshot, actor, now, new ArrangementDefaultEvent(id, current.Version, current.Focus), token);
         var fingerprint = await FingerprintUnderLockAsync(tx, prepared, state, head, changes.Positions, changes.Direction, token);
         var payload = new ArrangementEvent(id, version, current.Name, current.Scope, current.Owner, changes.Focus,
-            changes.Direction, changes.Viewport, changes.Positions, fingerprint);
+            changes.Direction, changes.Viewport, changes.Positions, fingerprint, SaverName(actorName));
         var position = await AppendAsync(tx, Saved, snapshot, id, version, actor, now, payload, token);
         await ApplySavedAsync(tx, state, id, version, actor, now, snapshot, payload, token);
         await RecordSeenAsync(tx, state, actor, id, token);
@@ -125,7 +127,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
     /// <summary>Renames an arrangement by re-recording its stored content under the new name (B10). The positions,
     /// viewport and relationship fingerprint are those of the last save.</summary>
     public async Task<ArrangementSaved> RenameAsync(Actor actor, bool canManage, Guid id, int expectedVersion, string name,
-        CancellationToken token)
+        CancellationToken token, string? actorName = null)
     {
         RequireActor(actor);
         var newName = ValidName(name);
@@ -145,7 +147,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
         var version = current.Version + 1;
         var now = Now();
         var payload = new ArrangementEvent(id, version, newName, current.Scope, current.Owner, current.Focus,
-            current.Direction, current.Viewport, current.Positions, current.Fingerprint);
+            current.Direction, current.Viewport, current.Positions, current.Fingerprint, SaverName(actorName));
         var position = await AppendAsync(tx, Saved, snapshot, id, version, actor, now, payload, token);
         await ApplySavedAsync(tx, state, id, version, actor, now, snapshot, payload, token);
         await RecordSeenAsync(tx, state, actor, id, token);
@@ -431,7 +433,8 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
             SELECT EXISTS (SELECT FROM workspace_projection.arrangement_defaults WHERE generation = $1 AND arrangement_id = $2)
             """, token, state.Generation, id) is true;
         return new ArrangementRecord(id, row.Version, row.Name, row.Scope, row.Owner, row.Focus, row.Direction, row.Viewport,
-            row.Positions, row.SnapshotId, row.CreatedBy, row.SavedBy, row.SavedAt, isDefault, CanChange(row, viewer, canManage));
+            row.Positions, row.SnapshotId, row.CreatedBy, row.SavedBy, row.SavedAt, isDefault, CanChange(row, viewer, canManage),
+            row.SavedByName);
     }
 
     /// <summary>Projects a recorded arrangement event during replay, from its journal row and payload alone. Anything the
@@ -493,12 +496,12 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
                     INSERT INTO workspace_projection.arrangements
                         (generation, arrangement_id, version, name, scope, owner_issuer, owner_subject, focus_key, direction,
                          centre_x, centre_y, zoom, positions, snapshot_id, fingerprint, created_by_issuer, created_by_subject,
-                         saved_by_issuer, saved_by_subject, saved_at, changed_at)
-                    VALUES ($1, $2, 1, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $15, $16, $17, $17)
+                         saved_by_issuer, saved_by_subject, saved_by_name, saved_at, changed_at)
+                    VALUES ($1, $2, 1, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $15, $16, $18, $17, $17)
                     ON CONFLICT DO NOTHING
                     """, token, state.Generation, id, name, scope, owner.Issuer, owner.Subject, focus.StorageKey, direction,
                     viewport.CentreX, viewport.CentreY, viewport.Zoom, positionsJson, snapshotId, fingerprint,
-                    actor.Issuer, actor.Subject, at) != 1)
+                    actor.Issuer, actor.Subject, at, payload.SavedByName) != 1)
                 throw InvalidJournal("Arrangement creation repeats an id or a live name.");
             return;
         }
@@ -506,12 +509,13 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
                 UPDATE workspace_projection.arrangements
                    SET version = $3, name = $4, focus_key = $8,
                        direction = $9, centre_x = $10, centre_y = $11, zoom = $12, positions = $13::jsonb, snapshot_id = $14,
-                       fingerprint = $15, saved_by_issuer = $16, saved_by_subject = $17, saved_at = $18, changed_at = $18
+                       fingerprint = $15, saved_by_issuer = $16, saved_by_subject = $17, saved_at = $18, changed_at = $18,
+                       saved_by_name = $19
                  WHERE generation = $1 AND arrangement_id = $2 AND version = $3 - 1 AND NOT deleted
                    AND scope = $5 AND owner_issuer = $6 AND owner_subject = $7
                 """, token, state.Generation, id, version, name, scope, owner.Issuer, owner.Subject, focus.StorageKey, direction,
                 viewport.CentreX, viewport.CentreY, viewport.Zoom, positionsJson, snapshotId, fingerprint,
-                actor.Issuer, actor.Subject, at) != 1)
+                actor.Issuer, actor.Subject, at, payload.SavedByName) != 1)
             // R25: a later save keeps the arrangement's scope and owner; only the first save sets them.
             throw InvalidJournal("Arrangement save does not follow a live arrangement's previous version with the same scope and owner.");
         if (await ScalarAsync(tx, """
@@ -606,6 +610,8 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
             if (ValidName(payload.Name) != payload.Name || payload.Scope is not ("personal" or "shared"))
                 throw InvalidJournal("Arrangement save has a name or scope the store would refuse.");
             ValidContent(payload.Focus, payload.Direction, payload.Viewport, payload.Positions);
+            if (payload.SavedByName is { } saverName && SaverName(saverName) != saverName)
+                throw InvalidJournal("Arrangement save has a saver name the store would not record.");
         }
         catch (WorkspaceException error) when (error.Code == "invalidArrangement")
         {
@@ -656,7 +662,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
 
     private sealed record StoredArrangement(int Version, string Name, string Scope, Actor Owner, PublishedKey Focus,
         string Direction, ArrangementViewport Viewport, IReadOnlyList<HeldPosition> Positions, string SnapshotId,
-        Actor CreatedBy, Actor SavedBy, DateTimeOffset SavedAt, string Fingerprint);
+        Actor CreatedBy, Actor SavedBy, DateTimeOffset SavedAt, string Fingerprint, string? SavedByName);
 
     private static async Task<StoredArrangement?> ReadAsync(NpgsqlTransaction tx, ProjectionState state, Guid id,
         bool forUpdate, CancellationToken token)
@@ -664,7 +670,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
         await using var command = Command(tx, $"""
             SELECT version, name, scope, owner_issuer, owner_subject, focus_key, direction, centre_x, centre_y, zoom,
                    positions::text, snapshot_id, created_by_issuer, created_by_subject, saved_by_issuer, saved_by_subject, saved_at,
-                   fingerprint
+                   fingerprint, saved_by_name
               FROM workspace_projection.arrangements
              WHERE generation = $1 AND arrangement_id = $2 AND NOT deleted{(forUpdate ? " FOR UPDATE" : "")}
             """, state.Generation, id);
@@ -675,7 +681,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
             new ArrangementViewport(row.GetDouble(7), row.GetDouble(8), row.GetDouble(9)),
             ReadJson<HeldPosition[]>(row.GetString(10)), row.GetString(11),
             new Actor(row.GetString(12), row.GetString(13)), new Actor(row.GetString(14), row.GetString(15)),
-            row.GetFieldValue<DateTimeOffset>(16), row.GetString(17));
+            row.GetFieldValue<DateTimeOffset>(16), row.GetString(17), row.IsDBNull(18) ? null : row.GetString(18));
     }
 
     // The same predicate as the partial unique indexes: one owner's personal names, or all shared names, ignoring case.
@@ -706,6 +712,15 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
         if (HasControl(trimmed))
             throw Invalid("An arrangement's name cannot contain control characters.");
         return trimmed;
+    }
+
+    // Like R26's limits, these may only ever be loosened once released: replay re-checks recorded names against them.
+    private const int MaxSaverNameLength = 200;
+
+    private static string? SaverName(string? name)
+    {
+        var trimmed = name?.Trim();
+        return string.IsNullOrEmpty(trimmed) || trimmed.Length > MaxSaverNameLength || HasControl(trimmed) ? null : trimmed;
     }
 
     private static bool HasControl(string value) => value.AsSpan().ContainsAnyInRange('\u0000', '\u001f');
@@ -785,7 +800,7 @@ public sealed partial class ArrangementStore(Db db, TimeProvider? clock = null)
 /// <summary>The payload of <c>arrangementSaved</c>: the whole arrangement.</summary>
 internal sealed record ArrangementEvent(Guid ArrangementId, int Version, string? Name, string? Scope, Actor? Owner,
     PublishedKey? Focus, string? Direction, ArrangementViewport? Viewport, IReadOnlyList<HeldPosition>? Positions,
-    string? Fingerprint);
+    string? Fingerprint, string? SavedByName = null);
 
 /// <summary>The payload of <c>arrangementDeleted</c>: only the id and the version the deletion takes it to.</summary>
 internal sealed record ArrangementDeletedEvent(Guid ArrangementId, int Version);

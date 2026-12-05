@@ -20,7 +20,8 @@ internal static class ArrangementRoutes
         app.MapPost("/api/arrangements", async (ArrangementDraft draft, ClaimsPrincipal user, ArrangementStore store, HttpContext context,
                 CancellationToken token) =>
             {
-                var saved = await store.CreateAsync(Identity.GetActor(user), CanManage(user), draft, token);
+                var saved = await store.CreateAsync(Identity.GetActor(user), CanManage(user), draft, token,
+                    Identity.GetActorName(user));
                 WorkspaceLinks.Append(context, WorkspaceLinks.Arrangement(saved.Id));
                 return Results.Created($"/api/arrangements/{saved.Id:D}", saved);
             })
@@ -44,7 +45,8 @@ internal static class ArrangementRoutes
         read.MapPut("/{id:guid}", async (Guid id, ArrangementChanges changes, ClaimsPrincipal user, ArrangementStore store,
                 HttpContext context, CancellationToken token) =>
             {
-                var saved = await store.SaveAsync(Identity.GetActor(user), CanManage(user), id, changes, token);
+                var saved = await store.SaveAsync(Identity.GetActor(user), CanManage(user), id, changes, token,
+                    Identity.GetActorName(user));
                 WorkspaceLinks.Append(context, WorkspaceLinks.Arrangement(id));
                 return saved;
             })
@@ -57,7 +59,7 @@ internal static class ArrangementRoutes
                 ArrangementStore store, HttpContext context, CancellationToken token) =>
             {
                 var saved = await store.RenameAsync(Identity.GetActor(user), CanManage(user), id, request.ExpectedVersion,
-                    request.Name, token);
+                    request.Name, token, Identity.GetActorName(user));
                 WorkspaceLinks.Append(context, WorkspaceLinks.Arrangement(id));
                 return saved;
             })

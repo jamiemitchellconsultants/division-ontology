@@ -15,9 +15,12 @@ public sealed record ArrangementDraft(string Name, string Scope, PublishedKey Fo
 public sealed record ArrangementChanges(int ExpectedVersion, PublishedKey Focus, string Direction,
     ArrangementViewport Viewport, IReadOnlyList<HeldPosition> Positions);
 
+/// <remarks><paramref name="LastSavedByName"/> is the display name on the latest saver's token, or null when the token
+/// carried none or the save predates names being recorded (#358).</remarks>
 public sealed record ArrangementRecord(Guid Id, int Version, string Name, string Scope, Actor Owner, PublishedKey Focus,
     string Direction, ArrangementViewport Viewport, IReadOnlyList<HeldPosition> Positions, string SnapshotId,
-    Actor CreatedBy, Actor LastSavedBy, DateTimeOffset SavedAt, bool IsDefault, bool CanChange);
+    Actor CreatedBy, Actor LastSavedBy, DateTimeOffset SavedAt, bool IsDefault, bool CanChange,
+    string? LastSavedByName = null);
 
 public sealed record ArrangementSaved(Guid Id, int Version, long Position);
 
@@ -46,9 +49,11 @@ public sealed record ArrangementChange(bool Changed, int UnavailableCount);
 
 /// <summary>An arrangement as a list or the view picker shows it (B11, B28). <paramref name="FocusLabel"/> is the focus
 /// entity's label, or its identifier when it no longer resolves, and <paramref name="FocusAvailable"/> says whether the
-/// active snapshot holds it. <paramref name="Mine"/> is true when the caller owns it.</summary>
+/// active snapshot holds it. <paramref name="Mine"/> is true when the caller owns it. <paramref name="LastSavedByName"/>
+/// is as on <see cref="ArrangementRecord"/>.</summary>
 public sealed record ArrangementSummary(Guid Id, string Name, string Scope, PublishedKey Focus, string FocusLabel,
-    Actor LastSavedBy, DateTimeOffset SavedAt, bool IsDefault, bool FocusAvailable, bool Mine, bool NewOrChanged);
+    Actor LastSavedBy, DateTimeOffset SavedAt, bool IsDefault, bool FocusAvailable, bool Mine, bool NewOrChanged,
+    string? LastSavedByName = null);
 
 /// <summary>One page of the arrangements the caller may see; pass <c>NextCursor</c> back for the next.</summary>
 public sealed record ArrangementPage(IReadOnlyList<ArrangementSummary> Items, string? NextCursor);

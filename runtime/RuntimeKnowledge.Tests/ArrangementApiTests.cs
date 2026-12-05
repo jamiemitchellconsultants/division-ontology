@@ -134,6 +134,25 @@ public sealed class ArrangementApiTests
     }
 
     [Fact]
+    public async Task A_save_carries_the_name_on_the_savers_token_else_their_username()                // B28, #358
+    {
+        await using var api = await OpenAsync();
+        var named = api.ClientWithToken(Read, name: "Rae Reader", preferredUsername: "rae");
+        var saved = await CreateAsync(named, Draft(api.Scenario));
+        Assert.Equal("Rae Reader", (await GetAsync(named, saved.Id)).LastSavedByName);
+
+        var username = api.ClientWithToken(Read, preferredUsername: "rae");
+        using var changed = await PutAsync(username, saved.Id, Changes(api.Scenario, 1));
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        Assert.Equal("rae", (await GetAsync(username, saved.Id)).LastSavedByName);
+
+        var bare = api.ClientWithToken(Read);
+        using var renamed = await RenameAsync(bare, saved.Id, 2, "Billing view");
+        Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        Assert.Null(Assert.Single((await ListAsync(bare)).Items).LastSavedByName);
+    }
+
+    [Fact]
     public async Task A_second_reader_reads_it_read_only_and_every_change_is_refused()                    // Review focus 2
     {
         await using var api = await OpenAsync();

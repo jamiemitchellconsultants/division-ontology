@@ -108,6 +108,12 @@ internal static class Identity
     public static Actor GetActor(ClaimsPrincipal principal) =>
         new(principal.FindFirstValue(ActorIssuer)!, principal.FindFirstValue(ActorSubject)!);
 
+    /// <summary>The display name on the caller's token: <c>name</c>, else <c>preferred_username</c>, else none. It is
+    /// shown to others, never used to decide who someone is.</summary>
+    public static string? GetActorName(ClaimsPrincipal principal) =>
+        new[] { principal.FindFirstValue("name"), principal.FindFirstValue("preferred_username") }
+            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+
     public static WorkspaceSession GetSession(ClaimsPrincipal principal) =>
         new(principal.HasClaim(Capability, "read"), principal.HasClaim(Capability, "manage"));
 }

@@ -4720,6 +4720,12 @@
           },
           "canChange": {
             "type": "boolean"
+          },
+          "lastSavedByName": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -4803,6 +4809,12 @@
           },
           "newOrChanged": {
             "type": "boolean"
+          },
+          "lastSavedByName": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

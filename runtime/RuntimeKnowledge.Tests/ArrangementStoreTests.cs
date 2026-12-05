@@ -1271,6 +1271,35 @@ public sealed class ArrangementStoreTests
         Assert.Equal(0L, await ViewMarks(scenario, scenario.Actor));
     }
 
+    // #358: the saver's name is the one the latest save, rename included, was made under. A name the store would not
+    // show is dropped rather than refusing the save.
+    [Fact]
+    public async Task Each_save_records_the_name_of_who_made_it_and_a_rebuild_keeps_it()  // B28
+    {
+        var (scenario, store) = await OpenAsync();
+        await using var _ = scenario;
+        var shared = await store.CreateAsync(Manager, true, Draft(scenario, "Team view", "shared"), None, "  Mo Manager ");
+        Assert.Equal("Mo Manager", (await store.GetAsync(Manager, true, shared.Id, None))!.LastSavedByName);
+
+        await store.SaveAsync(Manager2, true, shared.Id, Changes(scenario, 1, scenario.Hub), None);
+        Assert.Null((await store.GetAsync(Manager, true, shared.Id, None))!.LastSavedByName);
+
+        await store.RenameAsync(Manager2, true, shared.Id, 2, "Release view", None, "Max Manager");
+        var personal = await store.CreateAsync(scenario.Actor, false, Draft(scenario), None, "Bad\u0007name");
+        Assert.Null((await store.GetAsync(scenario.Actor, false, personal.Id, None))!.LastSavedByName);
+        var listed = (await store.ListAsync(scenario.Actor, null, null, null, 50, None)).Items;
+        Assert.Equal("Max Manager", listed.Single(item => item.Id == shared.Id).LastSavedByName);
+
+        var replay = new ReplayStore(scenario.Db, scenario.Bundles);
+        var live = await replay.DescribeCurrentAsync(None);
+        var rebuilt = await replay.RebuildAsync(live.ThroughPosition, None);
+        await replay.SetWritesPausedAsync(true, None);
+        await replay.CutoverAsync(rebuilt.Generation, rebuilt.ThroughPosition, None);
+        await replay.SetWritesPausedAsync(false, None);
+        Assert.Equal("Max Manager", (await store.GetAsync(Manager, true, shared.Id, None))!.LastSavedByName);
+        Assert.Null((await store.GetAsync(scenario.Actor, false, personal.Id, None))!.LastSavedByName);
+    }
+
     // R61: the view marks live outside the rebuildable projections and changed_at replays from the events' times, so a
     // rebuild leaves every reader's marks as they were.
     [Fact]
