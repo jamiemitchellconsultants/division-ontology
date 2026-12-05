@@ -123,6 +123,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [113](#entry-docs-feature-rearrange-and-save-graph-layout-docs-and-acceptance-311) | 2026-12-04 | docs(feature): rearrange and save graph layout docs and acceptance (#311) | product | Jamie accepted both as a known limitation for this release, so they do not block the User phase, and tracked them in #359 to pick up if they become significant. |
 | [114](#entry-fit-graph-labels-add-a-hop-limit-and-filter-explore-by-kind) | 2026-12-04 | Fit graph labels, add a hop limit and filter Explore by kind | product | The hop limit is the reader's setting, not part of a saved arrangement. It lives in the address (`hops`, 1–8, the same ceiling as a traversal's `maxDepth`), and having no value keeps the old unbounded expansion. |
 | [115](#entry-fix-eight-305-side-issues-harness-exit-code-view-marks-refocus-warning-n) | 2026-12-04 | Fix eight #305 side issues: harness exit code, view marks, refocus warning, new marks, GraphExplorer state | product | Fix all eight on one branch, one commit per issue, each test-first where behaviour changes. R66 is reversed: marks go with the arrangement. R68 now decides on held positions only. |
+| [116](#entry-fix-keep-the-centre-on-resize-and-stop-stacking-placed-nodes-359) | 2026-12-05 | fix: keep the centre on resize and stop stacking placed nodes (#359) | product | We instrumented the measurements, reproduced both misses on `main`, and fixed both in the renderer. The resize handler no longer relies on Cytoscape's stored size, and placement's grid no longer splits one point across two cells. |
 
 ---
 
@@ -3189,5 +3190,31 @@ The view-marks table no longer grows with deleted arrangements. Readers no longe
 ---
 
 AI-Fingerprint: sha256:52d1ffd95668
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-fix-keep-the-centre-on-resize-and-stop-stacking-placed-nodes-359"></a>
+
+## Entry 116 — 2026-12-05 — fix: keep the centre on resize and stop stacking placed nodes (#359)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+At #305's user-phase acceptance on 4 December 2026, two intermittent misses on the large fixture were accepted as a known limitation, without knowing whether the build or the harness caused them. In Q3, a held entity came back away from its held position after a direction change. In Q8, the graph point at the centre moved after Restore or a resize while maximised.
+
+## Decision
+
+We instrumented the measurements, reproduced both misses on `main`, and fixed both in the renderer. The resize handler no longer relies on Cytoscape's stored size, and placement's grid no longer splits one point across two cells. We kept the coarse 140-unit placement grid rather than replacing it with exact collision checks. The fault was the rounding at cell edges, not the grid. The harness now treats as held only the nodes a drag actually moved.
+
+## Consequences
+
+The limitation accepted for #305 is withdrawn. Q3 and Q8 passed on all four large-fixture runs of this branch, against five failing runs out of nine on `main`. The grid still lets two nodes sit closer than a node's width when they fall either side of a cell edge, as it always has. It no longer puts two nodes on one point. The acceptance record in `docs/features/rearrange-and-save-graph-layout/05-acceptance.md` is left as it was written.
+
+---
+
+AI-Fingerprint: sha256:a5495389635b
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
