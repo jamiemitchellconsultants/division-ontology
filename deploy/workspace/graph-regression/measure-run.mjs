@@ -25,20 +25,26 @@ const withDiagram = (page, action, ...args) => page.evaluate(async ({ action, ar
 }, { action, args });
 const metrics = page => page.evaluate(() => window.__graphMetrics ?? null);
 
-// Drags up to `count` of the given nodes, each drawn at least 40 px inside the diagram, by 60 x 40 px, and returns
-// the ids it dragged. The diagram's box is read again for every call, as the controls above it can change height.
-async function dragNodes(page, ids, count) {
+// Drags the given nodes in turn, each drawn at least 40 px inside the diagram, by 60 x 40 px, until `count` nodes have
+// moved, and returns the ids of the nodes that moved. A press can grab another node drawn over the one aimed at, most
+// often when zoomed out at the cap, so what moved is read from the positions, not assumed (#359). Each drag is logged.
+// The diagram's box is read again for every call, as the controls above it can change height.
+async function dragNodes(page, ids, count, log = []) {
   const box = await page.locator('[data-graph-diagram]').boundingBox();
   const dragged = [];
   for (const id of ids) {
     const spot = await withDiagram(page, 'renderedPosition', id);
     if (!spot || spot.x < 40 || spot.y < 40 || spot.x > box.width - 40 || spot.y > box.height - 40) continue;
+    const before = await withDiagram(page, 'modelPositions'), viewBefore = await withDiagram(page, 'captureViewport');
     await page.mouse.move(box.x + spot.x, box.y + spot.y);
     await page.mouse.down();
     await page.mouse.move(box.x + spot.x + 60, box.y + spot.y + 40, { steps: 8 });
     await page.mouse.up();
-    dragged.push(id);
-    if (dragged.length === count) break;
+    const after = await withDiagram(page, 'modelPositions'), viewAfter = await withDiagram(page, 'captureViewport');
+    const moved = Object.keys(after).filter(key => before[key] && (before[key].x !== after[key].x || before[key].y !== after[key].y));
+    log.push({ id, spot, viewBefore, viewAfter, moved: moved.map(key => ({ id: key, from: before[key], to: after[key] })) });
+    for (const key of moved) if (!dragged.includes(key)) dragged.push(key);
+    if (dragged.length >= count) break;
   }
   return dragged;
 }
@@ -231,7 +237,8 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
   await until('the first draw', async () => (await metrics(page))?.firstViewMs !== null && (await metrics(page)));
   const dragBox = await page.locator('[data-graph-diagram]').boundingBox();
   const heldIds = [];
-  const dragThree = async fresh => dragNodes(page, fresh ? await drawnIds(page) : heldIds, 3);
+  const dragLog = [];
+  const dragThree = async fresh => dragNodes(page, fresh ? await drawnIds(page) : heldIds, 3, dragLog);
   const expanding = async () => !(await metrics(page))?.stopReason || heldWatcher.pending.size > 0;
   const expandingAtFirstDrag = await expanding();
   heldIds.push(...await dragThree(true));
@@ -255,6 +262,8 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
   const reachedCap = (await metrics(page))?.stopReason === 'CapReached';
   const loadedAtCap = (await metrics(page))?.loadedNodes ?? 0;
   const lateDrag = await dragThree(false);
+  // A node a drag at the cap moved instead of the one aimed at is held from now on too.
+  for (const id of lateDrag) if (!heldIds.includes(id)) heldIds.push(id);
   const dragPick = positions => Object.fromEntries(heldIds.filter(id => positions[id]).map(id => [id, positions[id]]));
   const lateGap = (await metrics(page))?.longestDragGapMs ?? 0;
   const pick = dragPick;
@@ -319,17 +328,17 @@ export async function measure({ page, origin, snapshot, revision, seed, stage, p
     await back();
     await page.getByText('The view was reloaded.', { exact: true }).waitFor();
   });
-  report.samples.held = { dragged: heldIds, redragged: lateDrag, expandingAtFirstDrag, reachedCap, loadedAtCap, cap, longestDragGapMs: dragGap.maximum, dragBoundMs, steps: heldChecks };
-  const heldProblems = [...(heldIds.length === 3 ? [] : ['Only ' + heldIds.length + ' nodes could be dragged']),
+  report.samples.held = { dragged: heldIds, redragged: lateDrag, drags: dragLog, expandingAtFirstDrag, reachedCap, loadedAtCap, cap, longestDragGapMs: dragGap.maximum, dragBoundMs, steps: heldChecks };
+  const heldProblems = [...(heldIds.length >= 3 ? [] : ['Only ' + heldIds.length + ' nodes could be dragged']),
     ...(expandingAtFirstDrag ? [] : ['Expansion had already stopped before the first drag']),
-    ...(reachedCap && lateDrag.length === heldIds.length ? [] : ['The loaded graph did not reach the cap (' + loadedAtCap + ' of ' + cap + ' nodes) or the nodes could not be dragged again at the cap']),
+    ...(reachedCap && lateDrag.length >= 3 ? [] : ['The loaded graph did not reach the cap (' + loadedAtCap + ' of ' + cap + ' nodes) or three nodes could not be dragged at the cap']),
     ...dragGap.reasons, ...heldChecks.filter(item => !item.ok).map(item => 'After ' + item.step + ': ' + item.reasons.join(', ') +
       (item.moved.length ? ' (moved: ' + item.moved.join(', ') + ')' : ''))];
   if (heldProblems.length) {
-    result('FAIL', 'measure held positions', 'three dragged nodes held within 1 unit and drag gaps within ' + dragBoundMs + ' ms', heldProblems.join('; '));
+    result('FAIL', 'measure held positions', 'every dragged node held within 1 unit and drag gaps within ' + dragBoundMs + ' ms', heldProblems.join('; '));
     errors.push(new Error(heldProblems[0]));
   } else {
-    pass('measure held positions', 'three dragged nodes held within 1 unit and drag gaps within ' + dragBoundMs + ' ms',
+    pass('measure held positions', 'every dragged node held within 1 unit and drag gaps within ' + dragBoundMs + ' ms',
       heldChecks.length + ' steps held (' + heldChecks.map(item => item.step + ' ' + item.present + '/' + heldIds.length + ' present').join('; ') +
       '), longest drag gap ' + Math.round(dragGap.maximum) + ' ms');
   }
