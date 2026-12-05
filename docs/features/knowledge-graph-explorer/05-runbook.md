@@ -48,9 +48,9 @@ For example, `{"fixture/ecommerce":"https://github.com/fixture/ecommerce"}` conf
 - Run the Graph Explorer regression suite below after walkthrough and executable-test approval, with the home lab assigned to fixture acceptance. Use the shared workspace smoke separately to verify the broader workspace and persistence.
 - On Mac, use `npm run demo:status` to check the walkthrough workspace. Leave the retained input checkouts available until the before-and-after evidence has been recorded. Once the disposable walkthrough is done, `npm run demo:down` tears down its containers and volumes.
 
-### Graph Explorer regression on ai-mcp-server
+### Graph Explorer regression on `<home-lab-host>`
 
-From the updated repository checkout on Windows host `ai-mcp-server`, run this PowerShell fragment against `https://division.tqaentry.com`. Set the three pins at the top to the retained fixture run directory, the expected installed application commit and the active synthetic snapshot. Run `npm ci` and `node node_modules/playwright/cli.js install chromium` in the checkout if the locked dependencies or browser are missing.
+From the updated repository checkout on Windows host `<home-lab-host>`, run this PowerShell fragment against `https://division.tqaentry.com`. Set the three pins at the top to the retained fixture run directory, the expected installed application commit and the active synthetic snapshot. Run `npm ci` and `node node_modules/playwright/cli.js install chromium` in the checkout if the locked dependencies or browser are missing.
 
 ```powershell
 $FixtureRunRoot = '<retained fixture run directory>'

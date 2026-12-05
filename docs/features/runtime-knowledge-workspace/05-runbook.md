@@ -24,7 +24,7 @@ cat "$evidence_root/local/checks.tsv"
 
 ### Home-lab acceptance
 
-Run the script in Administrator PowerShell on `ai-mcp-server`. Finish the current use case first, then use the same workspace deployment for acceptance. The [LocalAI installer guide](https://github.com/jamiemitchellconsultants/LocalAI/blob/main/docs/deploy-division-workspace.md) covers the host prerequisites.
+Run the script in Administrator PowerShell on `<home-lab-host>`. Finish the current use case first, then use the same workspace deployment for acceptance. The [LocalAI installer guide](https://github.com/jamiemitchellconsultants/LocalAI/blob/main/docs/deploy-division-workspace.md) covers the host prerequisites.
 
 If you already have the acceptance checkout, run `git pull --ff-only` there once to get the script. Use your existing `$RunRoot` to reuse its fixture and retain the prior evidence. On a new terminal or host, prepare a checkout once:
 
@@ -81,7 +81,7 @@ Record the outcome and any remaining host scenarios in the [acceptance record](0
 Check the running workspace from the operator terminal. Use the standard LocalAI installer paths below.
 
 ```powershell
-$WorkspaceRoot = 'C:\mcp\division-workspace'
+$WorkspaceRoot = '<acceptance-root>\division-workspace'
 $Deployment = Join-Path $WorkspaceRoot 'deployment-evidence.json'
 $ComposeArgs = @('compose', '-p', 'runtime-knowledge-workspace',
     '-f', "$WorkspaceRoot\src\deploy\workspace\home-lab\compose.yml",
@@ -122,7 +122,7 @@ curl.exe -fsSI --max-time 15 "https://$($Installed.publicHost)/"
 if ($LASTEXITCODE -ne 0) { throw 'Check the workspace HTTPS route before retrying the browser.' }
 ```
 
-If Windows resolves the names but Chromium still reports a DNS error on `ai-mcp-server`, rerun through that server's local Caddy:
+If Windows resolves the names but Chromium still reports a DNS error on `<home-lab-host>`, rerun through that server's local Caddy:
 
 ```powershell
 & ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot -LocalIngress

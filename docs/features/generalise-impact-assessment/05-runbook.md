@@ -7,7 +7,7 @@ sources: [01-vision.md, 02-behaviours.md, 03-architecture.md]
 
 # Impact assessment runbook
 
-The deployed acceptance environment is the LocalAI home-lab workspace on `ai-mcp-server`, Compose project `runtime-knowledge-workspace`, while it is assigned to synthetic acceptance. The local environment is a disposable Docker Compose workspace on the Mac. The deployment contract, installer settings and shared recovery commands are in the [workspace runbook](../runtime-knowledge-workspace/05-runbook.md) and [home-lab deployment contract](../../../deploy/workspace/home-lab/deployment-contract.md).
+The deployed acceptance environment is the LocalAI home-lab workspace on `<home-lab-host>`, Compose project `runtime-knowledge-workspace`, while it is assigned to synthetic acceptance. The local environment is a disposable Docker Compose workspace on the Mac. The deployment contract, installer settings and shared recovery commands are in the [workspace runbook](../runtime-knowledge-workspace/05-runbook.md) and [home-lab deployment contract](../../../deploy/workspace/home-lab/deployment-contract.md).
 
 ## Deploy
 
@@ -33,7 +33,7 @@ For an operator's health check, open the URL printed by the demo. Sign in as `wo
 
 ### Home lab
 
-Use the assigned synthetic workspace and the existing acceptance run directory on `ai-mcp-server`. In an elevated PowerShell 7 (`pwsh`) session, run the existing launcher from the checkout. It prompts for reader and manager passwords if they are absent from the environment. Choose the reviewed release using `-ReleaseRef` if the run needs to reproduce a specific version.
+Use the assigned synthetic workspace and the existing acceptance run directory on `<home-lab-host>`. In an elevated PowerShell 7 (`pwsh`) session, run the existing launcher from the checkout. It prompts for reader and manager passwords if they are absent from the environment. Choose the reviewed release using `-ReleaseRef` if the run needs to reproduce a specific version.
 
 ```powershell
 & ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot

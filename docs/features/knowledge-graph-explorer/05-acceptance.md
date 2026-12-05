@@ -143,7 +143,7 @@ deploy/workspace/database/test-db.sh run bash -c 'cd runtime && dotnet test Runt
 bash deploy/workspace/local/smoke.sh
 ```
 
-The bundled regression automates B1–B15 from the Windows operator machine, including the live cursor invalidation, browser-controlled fault responses, role checks, saved-record reload and input invariants from the walkthrough. Run it against the retained fixture as described in the runbook. The evidence identifies controlled browser responses in their steps and records the expected and actual outcome. Record the bundled run separately from the individually executed walkthroughs and the broader workspace smoke. [PowerShell runner](../../../deploy/workspace/run-home-lab-graph-regression.ps1) · [Runbook](05-runbook.md#graph-explorer-regression-on-ai-mcp-server)
+The bundled regression automates B1–B15 from the Windows operator machine, including the live cursor invalidation, browser-controlled fault responses, role checks, saved-record reload and input invariants from the walkthrough. Run it against the retained fixture as described in the runbook. The evidence identifies controlled browser responses in their steps and records the expected and actual outcome. Record the bundled run separately from the individually executed walkthroughs and the broader workspace smoke. [PowerShell runner](../../../deploy/workspace/run-home-lab-graph-regression.ps1) · [Runbook](05-runbook.md#graph-explorer-regression-on-home-lab-host)
 
 ## Results
 
@@ -183,7 +183,7 @@ On 22 November 2026, the operator supplied the home-lab deployment summary for `
 
 On 22 November 2026, James Mitchell completed the application-only home-lab upgrade. The host verification reported revision `d45bd4c1be563b8bdd62f6dcf055f169ed3614cd`, the same active manifest, and JavaScript delivery for both graph modules. Codex independently confirmed that the public module responses matched the reviewed revision byte for byte. The active manifest is the synthetic Order Fulfilment fixture recorded in the traversal pagination acceptance.
 
-On 22 November 2026, James Mitchell captured the B15 home-lab baseline on `ai-mcp-server` before the Graph Explorer fixture writes. The manifest digest matched the live snapshot verified during the upgrade. Four clean checkouts matched the pinned revisions and seven tracked Turtle files were hashed. The capture is `graph-explorer-inputs-before.json` in the existing traversal pagination fixture run directory.
+On 22 November 2026, James Mitchell captured the B15 home-lab baseline on `<home-lab-host>` before the Graph Explorer fixture writes. The manifest digest matched the live snapshot verified during the upgrade. Four clean checkouts matched the pinned revisions and seven tracked Turtle files were hashed. The capture is `graph-explorer-inputs-before.json` in the existing traversal pagination fixture run directory.
 
 On 22 November 2026, James Mitchell completed B1 on the home lab. The reader matched the active snapshot, searched for **Order**, found and opened the exact Ecommerce **Graph** link, and received HTTP 200 for the exact entity key. The graph showed **Order · fixture/ecommerce** and two labelled, source-qualified connections. A browser-driver assertion in the inspector stopped the first run after these checks. In the targeted B1.2 run the reader opened the Warehouse **Order** entity and used **Open graph**. The graph showed **Order · fixture/warehouse** and two connections. The host saved `home-lab-walkthrough-b1-2.json` in the traversal pagination fixture run directory.
 
@@ -219,7 +219,7 @@ On 22 November 2026, James Mitchell completed B15 on the home lab. The live jour
 
 On 22 November 2026, Codex validated the bundled runner on the disposable Mac fixture at snapshot `82080f568a58ae92ab963ba6c94d039c27731ee90ab86033b3a7d7988d38f9b9`. The full run recorded 49 passing outcomes across B1–B15. It removed all 111 temporary records, including the 105 paging relationships, and verified the original connections and byte-identical input captures. A separate reader-only B9 run also passed. Evidence is in `run.json`, `records.jsonl`, `inputs-before.json` and `inputs-after.json` under the local `graph-regression-49255d29-6a1c-49c5-b008-c6c15cc60796` evidence directory.
 
-On 22 November 2026, James Mitchell reported that the bundled B1–B15 run completed successfully on `ai-mcp-server` against `https://division.tqaentry.com`. The run was pinned to application revision `d45bd4c1be563b8bdd62f6dcf055f169ed3614cd` and synthetic snapshot `540da809651de4e416cb00a13299143f0b56fa81c73e530ad8913d9f23f3d927`. The deployed results below reflect the operator's confirmation. The runner stores its detailed evidence on the host under the retained fixture run directory.
+On 22 November 2026, James Mitchell reported that the bundled B1–B15 run completed successfully on `<home-lab-host>` against `https://division.tqaentry.com`. The run was pinned to application revision `d45bd4c1be563b8bdd62f6dcf055f169ed3614cd` and synthetic snapshot `540da809651de4e416cb00a13299143f0b56fa81c73e530ad8913d9f23f3d927`. The deployed results below reflect the operator's confirmation. The runner stores its detailed evidence on the host under the retained fixture run directory.
 
 | Behaviour | Mac walkthrough | Mac executable | Home-lab walkthrough | Home-lab executable |
 | --- | --- | --- | --- | --- |

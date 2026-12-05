@@ -72,5 +72,5 @@
 
 - [x] Add concise usage, stewardship, provenance and credential guidance; add CI that runs `npm ci` and `npm test` only.
 - [x] Run `npm test` and build against the local JointBooking checkout; inspect counts and the approved link.
-- [x] Run `npm run check -- --checkout jamiemitchellconsultants/JointBooking=/Users/jamesmitchell/RiderProjects/JointBooking`; require success.
+- [x] Run `npm run check -- --checkout jamiemitchellconsultants/JointBooking=/path/to/JointBooking`; require success.
 - [x] Commit the first generated catalog and repository documentation.

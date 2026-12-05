@@ -4,7 +4,7 @@
 
 Cursor pagination adds no component, table, migration, setting or background job ([architecture](03-architecture.md#deployment-and-runtime)). It ships inside the existing workspace API release, so it is deployed, operated and recovered with the [runtime knowledge workspace runbook](../runtime-knowledge-workspace/05-runbook.md). This page covers only the extra traversal-paging steps.
 
-**Deployed environment for acceptance:** the home-lab workspace on `ai-mcp-server` (Compose project `runtime-knowledge-workspace`), running the synthetic Ecommerce, Warehouse and Accounting fixture. The **local build** is the disposable Mac Docker stack started by `deploy/workspace/acceptance.sh local`.
+**Deployed environment for acceptance:** the home-lab workspace on `<home-lab-host>` (Compose project `runtime-knowledge-workspace`), running the synthetic Ecommerce, Warehouse and Accounting fixture. The **local build** is the disposable Mac Docker stack started by `deploy/workspace/acceptance.sh local`.
 
 ## Deploy
 
@@ -36,7 +36,7 @@ cd runtime && ../deploy/workspace/database/test-db.sh run dotnet test RuntimeKno
 
 ### Home lab
 
-Use the existing one-command procedure from an acceptance checkout on `ai-mcp-server` ([home-lab acceptance](../runtime-knowledge-workspace/05-runbook.md#home-lab-acceptance)). On a checkout that already exists, run `git pull --ff-only` first so the runner includes the paging step.
+Use the existing one-command procedure from an acceptance checkout on `<home-lab-host>` ([home-lab acceptance](../runtime-knowledge-workspace/05-runbook.md#home-lab-acceptance)). On a checkout that already exists, run `git pull --ff-only` first so the runner includes the paging step.
 
 ```powershell
 & ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot
