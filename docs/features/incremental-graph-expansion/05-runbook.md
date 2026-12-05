@@ -65,7 +65,7 @@ $FixtureRunRoot = '<retained Order Fulfilment fixture root>'
 $Revision = '<installed 40-character revision>'
 $Snapshot = '<active 64-character snapshot>'
 & ./deploy/workspace/run-home-lab-graph-regression.ps1 `
-    -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision -Snapshot $Snapshot -AllowFixtureWrites
+    -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision -WorkspaceRoot '<acceptance-root>\division-workspace' -Snapshot $Snapshot -AllowFixtureWrites
 ```
 
 For the read-only false-click comparison, use the same revision and standard fixture pins. On the operator host, `--local-ingress` sends the browser to local Caddy while preserving the HTTPS host.

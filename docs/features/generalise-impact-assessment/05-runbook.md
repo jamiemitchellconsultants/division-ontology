@@ -36,7 +36,7 @@ For an operator's health check, open the URL printed by the demo. Sign in as `wo
 Use the assigned synthetic workspace and the existing acceptance run directory on `<home-lab-host>`. In an elevated PowerShell 7 (`pwsh`) session, run the existing launcher from the checkout. It prompts for reader and manager passwords if they are absent from the environment. Choose the reviewed release using `-ReleaseRef` if the run needs to reproduce a specific version.
 
 ```powershell
-& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot
+& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot -WorkspaceRoot '<acceptance-root>\division-workspace'
 ```
 
 The launcher verifies the deployment and active synthetic fixture before making test writes. A reused fixture without `impactInput` is rebuilt and the new manifest is recorded in `fixture-state.json`. Match `run.json` in the printed evidence directory to the intended application revision and snapshot. Check the browser and persistence results and retain the replay evidence. The browser check saves and revises a synthetic `CR-verify-*` assessment that stays in the acceptance journal. Use the [acceptance fixture table](05-acceptance.md#fixtures) to identify scenarios needing other snapshots on an isolated test deployment.

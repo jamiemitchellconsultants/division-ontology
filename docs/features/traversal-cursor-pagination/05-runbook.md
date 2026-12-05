@@ -39,7 +39,7 @@ cd runtime && ../deploy/workspace/database/test-db.sh run dotnet test RuntimeKno
 Use the existing one-command procedure from an acceptance checkout on `<home-lab-host>` ([home-lab acceptance](../runtime-knowledge-workspace/05-runbook.md#home-lab-acceptance)). On a checkout that already exists, run `git pull --ff-only` first so the runner includes the paging step.
 
 ```powershell
-& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot
+& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot -WorkspaceRoot '<acceptance-root>\division-workspace'
 ```
 
 The runner deploys or reuses the `main` release, then runs these steps in order: **initial browser**, **traversal paging**, restart, guarded replay and persistence. The **traversal paging** step signs in as the fixture manager and reader. It creates 105 runtime relationships from Ecommerce **Order** to Warehouse **Order**, labelled `paging-acceptance-<run>-<n>`, and pages through them as the reader. It checks the cursor errors and staleness, then removes every relationship it created. The removals are journal events, so contribution history keeps them. The active snapshot is not changed.

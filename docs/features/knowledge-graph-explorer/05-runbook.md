@@ -57,7 +57,7 @@ $FixtureRunRoot = '<retained fixture run directory>'
 $ExpectedRevision = '<40-character installed commit>'
 $Snapshot = '<64-character active fixture digest>'
 & ./deploy/workspace/run-home-lab-graph-regression.ps1 `
-    -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $ExpectedRevision -Snapshot $Snapshot -AllowFixtureWrites
+    -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $ExpectedRevision -WorkspaceRoot '<acceptance-root>\division-workspace' -Snapshot $Snapshot -AllowFixtureWrites
 ```
 
 The default run covers B1–B15. It checks the deployment evidence, retained manifest and live snapshot before creating records. Playwright uses local Caddy ingress and opens visible Chromium for the Windows keyboard case. It reuses the fixture account passwords from the current PowerShell process and prompts with masked input when a password is missing or Keycloak rejects it at preflight. The reader and manager accounts must already be set up in Keycloak.

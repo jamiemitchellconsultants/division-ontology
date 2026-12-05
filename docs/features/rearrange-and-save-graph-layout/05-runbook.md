@@ -109,15 +109,15 @@ $FixtureRunRoot = '<acceptance-root>\division-277-acceptance'
 $WorkspaceRoot = '<acceptance-root>\division-workspace'
 $Revision = (Get-Content -LiteralPath "$WorkspaceRoot\deployment-evidence.json" -Raw | ConvertFrom-Json).commit
 $Snapshot = (Get-Content -LiteralPath "$FixtureRunRoot\fixture-state.json" -Raw | ConvertFrom-Json).manifestId
-& ./deploy/workspace/run-home-lab-graph-regression.ps1 -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision `
+& ./deploy/workspace/run-home-lab-graph-regression.ps1 -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision -WorkspaceRoot $WorkspaceRoot `
     -Snapshot $Snapshot -AllowFixtureWrites
-& ./deploy/workspace/run-home-lab-graph-regression.ps1 -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision `
+& ./deploy/workspace/run-home-lab-graph-regression.ps1 -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision -WorkspaceRoot $WorkspaceRoot `
     -Snapshot $Snapshot -AllowFixtureWrites -Behaviour Q7SAVE
 $ComposeArgs = @('compose', '-p', 'runtime-knowledge-workspace',
     '-f', "$WorkspaceRoot\src\deploy\workspace\home-lab\compose.yml", '--env-file', "$WorkspaceRoot\workspace.env")
 docker @ComposeArgs restart db api web
 docker @ComposeArgs up -d --wait db api web
-& ./deploy/workspace/run-home-lab-graph-regression.ps1 -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision `
+& ./deploy/workspace/run-home-lab-graph-regression.ps1 -FixtureRunRoot $FixtureRunRoot -ExpectedRevision $Revision -WorkspaceRoot $WorkspaceRoot `
     -Snapshot $Snapshot -AllowFixtureWrites -Behaviour Q7CHECK
 ```
 

@@ -49,7 +49,7 @@ If you already have the acceptance checkout, run `git pull --ff-only` there once
 From the acceptance checkout, run the six steps with one command:
 
 ```powershell
-& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot
+& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot -WorkspaceRoot '<acceptance-root>\division-workspace'
 ```
 
 The script runs preflight and waits for the selected release images, installs the locked dependencies and browser, builds or reuses the fixture, publishes it on the existing workspace, collects test credentials and runs the deployed walkthrough. It reports exceptions and the new evidence directory. The deployed walkthrough checks browser search and persistence after restart and guarded replay. It records the independent B14 review as deferred. Use `-Operator 'Name'` to override the Windows username in the evidence.
@@ -57,7 +57,7 @@ The script runs preflight and waits for the selected release images, installs th
 For the optional checkout update and preflight retry, rerun with the same directory:
 
 ```powershell
-& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot -RetryPreflight
+& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot -WorkspaceRoot '<acceptance-root>\division-workspace' -RetryPreflight
 ```
 
 `-RetryPreflight` adds `git pull --ff-only` before preparation. Both commands reuse a valid fixture bundle and a matching deployment, then create a fresh evidence directory. Use `-Redeploy` to republish the same fixture if the actual deployment has drifted from its installer evidence. Use `-ReleaseRef` to select a reviewed lightweight release tag. The default is `main`.
@@ -125,7 +125,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Check the workspace HTTPS route before retryin
 If Windows resolves the names but Chromium still reports a DNS error on `<home-lab-host>`, rerun through that server's local Caddy:
 
 ```powershell
-& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot -LocalIngress
+& ./deploy/workspace/run-home-lab-acceptance.ps1 -RunRoot $RunRoot -WorkspaceRoot '<acceptance-root>\division-workspace' -LocalIngress
 ```
 
 `-LocalIngress` checks the workspace and Keycloak HTTPS endpoints on port 443 at `127.0.0.1` using their configured hostnames and normal certificate validation. It then maps those two names to loopback for the test browser. Use this option on the host that runs Caddy. The runner reuses the fixture and records the browser route in `run.json`.

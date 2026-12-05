@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $FixtureRunRoot,
     [Parameter(Mandatory)] [ValidatePattern('^[a-f0-9]{40}$')] [string] $ExpectedRevision,
     [Parameter(Mandatory)] [ValidatePattern('^[a-f0-9]{64}$')] [string] $Snapshot,
-    [string] $WorkspaceRoot = 'C:\mcp\division-workspace',
+    [Parameter(Mandatory)] [string] $WorkspaceRoot,
     [string] $Origin = 'https://division.tqaentry.com',
     [string] $Reader = 'readknowledgegraph',
     [string] $Manager = 'manageknowledgegraph',

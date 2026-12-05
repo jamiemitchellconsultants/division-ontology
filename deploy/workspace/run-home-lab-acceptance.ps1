@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $RunRoot,
-    [string] $WorkspaceRoot = 'C:\mcp\division-workspace',
+    [Parameter(Mandatory)] [string] $WorkspaceRoot,
     [string] $ReleaseRef = 'main',
     [string] $Operator = [Environment]::UserName,
     [switch] $RetryPreflight,
