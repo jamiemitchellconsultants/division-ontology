@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Division ontology</title>
+<meta name="description" content="A template repository for a division to steward a shared vocabulary and publish one reviewed catalog of the ontology concepts in its participating repositories.">
+<style>
+  :root {
+    --bg: #fbfaf7;
+    --surface: #ffffff;
+    --ink: #1c1d1f;
+    --muted: #5b5f66;
+    --line: #e3e0d8;
+    --accent: #1f5f8b;
+    --accent-ink: #ffffff;
+    --accent-soft: #e6eff5;
+    --code-bg: #f2f0ea;
+    --warm: #8a5a1e;
+    --warm-soft: #f6ecdd;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141518;
+      --surface: #1b1d21;
+      --ink: #e9e7e2;
+      --muted: #a2a6ad;
+      --line: #2e3137;
+      --accent: #7fb6dd;
+      --accent-ink: #0f1a22;
+      --accent-soft: #1c2a35;
+      --code-bg: #202328;
+      --warm: #e0b277;
+      --warm-soft: #2b241b;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  a { color: var(--accent); text-underline-offset: 0.18em; }
+  a:hover { text-decoration-thickness: 2px; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 0 24px; }
+
+  header.top { border-bottom: 1px solid var(--line); }
+  header.top .wrap { display: flex; align-items: center; justify-content: space-between; height: 60px; }
+  .brand { font-weight: 650; letter-spacing: -0.01em; color: var(--ink); text-decoration: none; }
+  nav.links { display: flex; gap: 22px; font-size: 15px; }
+  nav.links a { color: var(--muted); text-decoration: none; }
+  nav.links a:hover { color: var(--ink); }
+
+  .hero { padding: 88px 0 64px; }
+  .eyebrow { font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 18px; }
+  h1 {
+    font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    font-weight: 600; font-size: clamp(38px, 6vw, 60px); line-height: 1.08;
+    letter-spacing: -0.02em; margin: 0 0 22px; max-width: 16ch;
+  }
+  .lede { font-size: 20px; color: var(--muted); max-width: 60ch; margin: 0 0 34px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+  .btn {
+    display: inline-block; padding: 11px 18px; border-radius: 8px; font-weight: 600; font-size: 15px;
+    text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--surface);
+  }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+
+  section { padding: 56px 0; border-top: 1px solid var(--line); }
+  h2 {
+    font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    font-weight: 600; font-size: 32px; letter-spacing: -0.01em; line-height: 1.2; margin: 0 0 14px;
+  }
+  h3 { font-size: 17px; margin: 0 0 6px; }
+  .intro { color: var(--muted); max-width: 64ch; margin: 0 0 32px; }
+  p { margin: 0 0 14px; }
+
+  .problem { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; }
+  .callout {
+    background: var(--warm-soft); border-left: 3px solid var(--warm); padding: 18px 20px; border-radius: 0 8px 8px 0;
+  }
+  .callout p:last-child { margin: 0; }
+
+  figure.flow { margin: 0; }
+  figure.flow svg { width: 100%; height: auto; display: block; }
+  figure.flow figcaption { font-size: 14px; color: var(--muted); margin-top: 12px; }
+  .flow .box { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
+  .flow .box.key { fill: var(--accent-soft); stroke: var(--accent); }
+  .flow .t { fill: var(--ink); font: 600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+  .flow .s { fill: var(--muted); font: 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+  .flow .arrow { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+  .flow .head { fill: var(--muted); }
+  .flow .gate { fill: var(--warm); font: 600 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; letter-spacing: 0.03em; }
+
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 22px 22px 18px; }
+  .card p { color: var(--muted); font-size: 15.5px; margin: 0; }
+  .card .tag { display: inline-block; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; margin-top: 12px; }
+
+  ol.rules { list-style: none; padding: 0; margin: 0; counter-reset: r; display: grid; gap: 18px; }
+  ol.rules li { counter-increment: r; display: grid; grid-template-columns: 40px 1fr; gap: 6px 14px; }
+  ol.rules li::before {
+    content: counter(r); grid-row: span 2; width: 30px; height: 30px; border-radius: 50%;
+    display: grid; place-items: center; font-weight: 650; font-size: 14px;
+    background: var(--accent-soft); color: var(--accent);
+  }
+  ol.rules li p { margin: 0; color: var(--muted); }
+
+  pre {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; font-size: 14px; line-height: 1.55; margin: 0 0 18px;
+  }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
+  p code, li code, td code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  .steps { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+  .steps h3 { margin-bottom: 10px; }
+  .note { font-size: 15px; color: var(--muted); }
+
+  table.say { width: 100%; border-collapse: collapse; font-size: 15.5px; }
+  table.say th, table.say td { text-align: left; vertical-align: top; padding: 14px 12px 14px 0; border-bottom: 1px solid var(--line); }
+  table.say th { font-weight: 600; width: 38%; }
+  table.say td { color: var(--muted); }
+
+  footer { border-top: 1px solid var(--line); padding: 36px 0 56px; font-size: 14px; color: var(--muted); }
+  footer p { max-width: 72ch; }
+
+  @media (max-width: 760px) {
+    nav.links { display: none; }
+    .hero { padding: 56px 0 44px; }
+    .problem, .steps, .grid { grid-template-columns: 1fr; }
+    section { padding: 44px 0; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#">Division ontology</a>
+    <nav class="links" aria-label="Sections">
+      <a href="#how">How it works</a>
+      <a href="#what">What you get</a>
+      <a href="#start">Get started</a>
+      <a href="https://github.com/jamiemitchellconsultants/division-ontology">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <p class="eyebrow">GitHub template repository</p>
+    <h1>One reviewed vocabulary for a division’s repositories</h1>
+    <p class="lede">Each repository in a division describes its own domain in an ontology. This template gathers them into one catalog, with provenance and a small shared core. Nothing is merged just because two names match: a reviewer has to approve every link between concepts.</p>
+    <div class="actions">
+      <a class="btn primary" href="https://github.com/jamiemitchellconsultants/division-ontology/generate">Use this template</a>
+      <a class="btn" href="https://github.com/jamiemitchellconsultants/division-ontology#readme">Read the README</a>
+      <a class="btn" href="https://github.com/jamiemitchellconsultants/division-ontology/blob/main/dist/catalog.md">See the catalog</a>
+    </div>
+  </div>
+
+  <section>
+    <div class="wrap problem">
+      <div>
+        <h2>The problem</h2>
+        <p>A division’s systems grow up separately. The ecommerce team has an <em>Order</em>, the warehouse team has an <em>Order</em> too, and accounting has something it calls a <em>Customer</em> that sales would not recognise. Each definition is right within its own repository.</p>
+        <p>When someone needs to know how these systems fit together, they have no single place to look. If a tool simply assumes that matching names mean matching concepts, the answers it gives will be wrong.</p>
+      </div>
+      <div class="callout">
+        <p><strong>The approach.</strong> Leave each repository in charge of its own definitions. Publish all of them side by side, with the commit each came from. Keep a small shared core that stewards own. Connect a local concept to a shared one only through an explicit, reviewed link.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <h2>How it works</h2>
+      <p class="intro">Source repositories keep their committed Turtle ontologies. This repository reads them at a recorded commit, validates them against the shared core and reviewed links, and publishes the result as a generated catalog.</p>
+      <figure class="flow">
+        <svg viewBox="0 0 940 300" role="img" aria-labelledby="flow-title flow-desc">
+          <title id="flow-title">Catalog build flow</title>
+          <desc id="flow-desc">Source repositories join either by a steward-reviewed entry in sources.json or by a grant to the read-only source App. The build combines them with the shared core and reviewed links, then writes the catalog to dist. The runtime workspace and the C4 impact pilot read the published catalog.</desc>
+          <defs>
+            <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path class="head" d="M0,0 L10,5 L0,10 z"/>
+            </marker>
+          </defs>
+
+          <rect class="box" x="10" y="30" width="190" height="64" rx="8"/>
+          <text class="t" x="26" y="56">Source repositories</text>
+          <text class="s" x="26" y="77">own their Turtle ontologies</text>
+
+          <rect class="box" x="10" y="206" width="190" height="64" rx="8"/>
+          <text class="t" x="26" y="232">Shared core</text>
+          <text class="s" x="26" y="253">core/ontology.ttl, stewards</text>
+
+          <rect class="box" x="250" y="10" width="200" height="56" rx="8"/>
+          <text class="t" x="266" y="34">Registered</text>
+          <text class="s" x="266" y="53">sources.json, steward review</text>
+
+          <rect class="box" x="250" y="80" width="200" height="56" rx="8"/>
+          <text class="t" x="266" y="104">Granted</text>
+          <text class="s" x="266" y="123">.division-ontology.json + App</text>
+
+          <rect class="box" x="250" y="206" width="200" height="64" rx="8"/>
+          <text class="t" x="266" y="232">Reviewed links</text>
+          <text class="s" x="266" y="253">links/*.json: exact, specializes</text>
+
+          <rect class="box key" x="500" y="100" width="170" height="100" rx="8"/>
+          <text class="t" x="516" y="128">Build and check</text>
+          <text class="s" x="516" y="150">validate at pinned</text>
+          <text class="s" x="516" y="167">source commits</text>
+          <text class="gate" x="516" y="189">FAILS CLOSED</text>
+
+          <rect class="box key" x="720" y="100" width="210" height="100" rx="8"/>
+          <text class="t" x="736" y="128">Published catalog</text>
+          <text class="s" x="736" y="150">dist/catalog.md · .json</text>
+          <text class="s" x="736" y="167">dist/combined.nq</text>
+          <text class="s" x="736" y="184">with source provenance</text>
+
+          <rect class="box" x="720" y="228" width="210" height="56" rx="8"/>
+          <text class="t" x="736" y="252">Workspace · C4 impact</text>
+          <text class="s" x="736" y="271">explore, annotate, assess</text>
+
+          <path class="arrow" d="M200,52 C222,52 228,38 250,38" marker-end="url(#ah)"/>
+          <path class="arrow" d="M200,72 C222,72 228,108 250,108" marker-end="url(#ah)"/>
+          <path class="arrow" d="M450,38 C480,38 470,130 500,130" marker-end="url(#ah)"/>
+          <path class="arrow" d="M450,108 C475,108 475,145 500,145" marker-end="url(#ah)"/>
+          <path class="arrow" d="M450,238 C480,238 470,175 500,175" marker-end="url(#ah)"/>
+          <path class="arrow" d="M200,262 C320,300 560,300 585,200" marker-end="url(#ah)"/>
+          <path class="arrow" d="M670,150 L720,150" marker-end="url(#ah)"/>
+          <path class="arrow" d="M825,200 L825,228" marker-end="url(#ah)"/>
+        </svg>
+        <figcaption>A scheduled sync rebuilds the catalog and proposes the generated output in its own pull request. If a source fails, the last published catalog stays in place.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>Rules the template enforces</h2>
+      <p class="intro">Governance is written down in <a href="https://github.com/jamiemitchellconsultants/division-ontology/blob/main/GOVERNANCE.md">GOVERNANCE.md</a> and checked in CI, so review does not rely on people remembering it.</p>
+      <ol class="rules">
+        <li><h3>Sources stay authoritative</h3><p>A source repository owns its definitions. The catalog includes every concept from that source, unchanged, and records the commit it came from.</p></li>
+        <li><h3>Matching names create no link</h3><p>An <code>exact</code> link asserts equivalence and needs the same meaning and the same label. A <code>specializes</code> link says that the local concept is narrower than the shared one. Similarity search can suggest a link but never creates one.</p></li>
+        <li><h3>Stewards own shared meaning</h3><p>Changes to the shared core, to source registrations and to concepts that already have links all need approval from a steward named in <code>division.json</code>. The <code>merge-policy</code> check enforces this.</p></li>
+        <li><h3>Authored and generated changes stay apart</h3><p>People’s changes and the generated <code>dist/</code> output go in separate pull requests. Routine catalog refreshes can merge on their own, but only after a trusted fresh build reproduces every output file.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="what">
+    <div class="wrap">
+      <h2>What you get</h2>
+      <p class="intro">The catalog is the core of the template. The other parts are optional, and you choose which ones to set up when you create a division.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>Division catalog</h3>
+          <p>A readable Markdown catalog, a structured JSON catalog, and N-Quads that keep each source in its own named graph. Each source’s import status is published too.</p>
+          <span class="tag">Node.js 20+</span>
+        </div>
+        <div class="card">
+          <h3>Sync and merge automation</h3>
+          <p>A sync every two hours keeps one catalog pull request up to date. GitHub Apps read private sources without any person’s credentials, and a poller rechecks review decisions.</p>
+          <span class="tag">GitHub Actions</span>
+        </div>
+        <div class="card">
+          <h3>Runtime knowledge workspace</h3>
+          <p>Search the published knowledge, explore it as a graph across repositories, and record business notes and cross-system relationships without changing any source.</p>
+          <span class="tag">Optional · .NET, PostgreSQL</span>
+        </div>
+        <div class="card">
+          <h3>C4 impact pilot</h3>
+          <p>Build C4 views and evidence-backed impact assessments from source knowledge graphs, all pinned to a published catalog commit. The reports collect evidence and gaps, and people make the decisions.</p>
+          <span class="tag">Optional</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="start">
+    <div class="wrap">
+      <h2>Get started</h2>
+      <div class="steps">
+        <div>
+          <h3>Create a division</h3>
+          <p>Choose <a href="https://github.com/jamiemitchellconsultants/division-ontology/generate">Use this template</a>, then initialise the new repository before you register any sources:</p>
+<pre><code>npm ci
+npm run init-division -- \
+  --namespace https://example.com/sales/ontology# \
+  --steward your-login --steward deputy-login</code></pre>
+          <p class="note">This sets the namespace and stewards, removes the template’s own history and rebuilds <code>dist/</code>. Then finish the <a href="https://github.com/jamiemitchellconsultants/division-ontology/blob/main/docs/automation-setup.md">one-time automation setup</a>.</p>
+        </div>
+        <div>
+          <h3>Try it with sample data</h3>
+          <p>Three made-up repositories, called Ecommerce, Warehouse and Accounting, show what a populated catalog looks like. The demo creates them outside your checkout and changes nothing in it.</p>
+<pre><code>npm ci
+npm run demo:setup     # catalog and C4 commands
+npm run demo:up        # workspace UI (Docker, jq)
+npm run demo:down</code></pre>
+          <p class="note">See the <a href="https://github.com/jamiemitchellconsultants/division-ontology/blob/main/test/fixtures/representative/README.md">fixture guide</a> for commands to run against the sample data.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>Or ask a coding agent</h2>
+      <p class="intro">The repository’s <a href="https://github.com/jamiemitchellconsultants/division-ontology/blob/main/AGENTS.md">AGENTS.md</a> tells Claude, Codex, Copilot and other coding agents what to do when asked these things. They follow the same review rules as a person.</p>
+      <table class="say">
+        <tbody>
+          <tr><th>“Create a division from this template”</th><td>The agent asks for the namespace, stewards and optional setups, then creates and initialises the repository. <a href="https://github.com/jamiemitchellconsultants/division-ontology/blob/main/docs/agents-start-here.md">Agents start here</a>.</td></tr>
+          <tr><th>“Join <code>owner/repo</code> to division ontology”</th><td>For a source owner: the agent writes <code>.division-ontology.json</code> in the source repository, and an App administrator then grants read access. No steward approval is needed.</td></tr>
+          <tr><th>“Add <code>owner/repo</code> to division ontology”</th><td>The agent checks the repository’s committed Turtle ontology and proposes a <code>sources.json</code> entry for a steward to review.</td></tr>
+          <tr><th>“Sync division ontology now”</th><td>The agent starts the sync workflow and reports its result.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>A division repository is public, and its catalog publishes every concept and description from each source. Register a private repository only when its owner agrees that its ontology can be made public.</p>
+    <p>Source-available under the <a href="https://github.com/jamiemitchellconsultants/division-ontology/blob/main/LICENSE">PolyForm Noncommercial License 1.0.0</a>. Commercial use needs a separate licence. · <a href="https://github.com/jamiemitchellconsultants/division-ontology">GitHub repository</a> · <a href="https://github.com/jamiemitchellconsultants/division-ontology/blob/main/SECURITY.md">Security</a></p>
+  </div>
+</footer>
+
+</body>
+</html>
