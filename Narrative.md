@@ -127,6 +127,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [117](#entry-fix-name-the-saver-in-the-view-picker-not-the-sign-in-subject-358) | 2026-12-05 | fix: name the saver in the view picker, not the sign-in subject (#358) | product | Record the display name from the saver's token with each arrangement save, in the journal payload and a nullable projection column, and show it in the picker with the subject as fallback. |
 | [118](#entry-docs-plan-large-workspace-responses-through-signed-links) | 2026-12-05 | docs: plan large workspace responses through signed links | product | A response above 5 MiB is written to a private bucket, and the client receives a five-minute signed link instead. The client handles this in one shared handler, so pages never see the difference. |
 | [119](#entry-fix-restore-only-the-traversal-paths-a-page-expands-143) | 2026-12-05 | fix: restore only the traversal paths a page expands (#143) | product | Restore a path only when the page dequeues it for expansion. Share lookups by reference within a request. Count each restoration lookup against the examined budget, and stop the page before a restoration whose worst case would go over it. |
+| [120](#entry-add-a-github-pages-introduction-page) | 2026-12-09 | Add a GitHub Pages introduction page | product | Publish one hand-written static page from a dedicated `site/` folder through an Actions-based Pages deployment. |
 
 ---
 
@@ -3312,5 +3313,31 @@ Restoration work grows with the nodes a page expands, not with the size of the f
 ---
 
 AI-Fingerprint: sha256:c81e12bde340
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-add-a-github-pages-introduction-page"></a>
+
+## Entry 120 — 2026-12-09 — Add a GitHub Pages introduction page
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The template had no public landing page. Its README is long and written for people already working in a checkout, so there was nowhere short to send someone deciding whether to use the template. Division copies inherit every workflow from the template, and a page about the template would be wrong if a copy published it.
+
+## Decision
+
+Publish one hand-written static page from a dedicated `site/` folder through an Actions-based Pages deployment. The deploy job is guarded by `github.repository == 'jamiemitchellconsultants/division-ontology'`, so copies carry the file but never publish it. Rejected alternatives: serving `docs/` through Jekyll, which would publish every feature artefact and ADR as unstyled pages; and having `init-division` delete the page and workflow, which would add template-only cleanup code for no benefit over the guard.
+
+## Consequences
+
+The page restates facts from the README and GOVERNANCE.md, so it can drift when they change; it links to those files for detail rather than duplicating it. Pages must be enabled by an administrator before anything is published. Whether division copies should get their own landing page is left open.
+
+---
+
+AI-Fingerprint: sha256:c77c0b5ebaef
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
