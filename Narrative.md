@@ -132,6 +132,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [122](#entry-analyst-behaviours-for-relationship-master-list) | 2026-12-10 | [Analyst] Behaviours for Relationship master list | product | A claim's relationship resolves to an entry by the entry's IRI, by a steward-reviewed alternative IRI (such as `kit:contains`), or by name under a namespace that the source itself declares in its division configuration. |
 | [123](#entry-architect-structure-for-relationship-master-list) | 2026-12-10 | [Architect] Structure for Relationship master list | product | - [ADR 0053](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/relationship-master-list/architect/docs/adr/0053-publish-the-relationship-master-list-as-versioned-json-in-relationships.md): the list stays as… |
 | [124](#entry-dev-plan-for-relationship-master-list) | 2026-12-10 | [Dev] Plan for Relationship master list | product | - **Increments.** Five increments, with a walking skeleton first: 1. the list contract and checks; 2. the steward review route; 3. resolution in the impact engine; 4. template freedom and neutrality; 5. |
+| [125](#entry-dev-build-for-relationship-master-list) | 2026-12-10 | [Dev] Build for Relationship master list | product | Build the plan in `docs/superpowers/plans/relationship-master-list/plan.md` as written, increment by increment. The validator `src/relationships.mjs` is the single source of the list rules. |
 
 ---
 
@@ -3467,3 +3468,23 @@ The architecture (#398) set the components and ADRs 0053–0057. The build will 
 AI-Fingerprint: sha256:6aaf12c82edb
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-dev-build-for-relationship-master-list"></a>
+
+## Entry 125 — 2026-12-10 — [Dev] Build for Relationship master list
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Source graph claims may use any relationship IRI today. The impact engine has no governed list of impact directions, and suppliers have no route to propose relationships. The vision, behaviours, architecture (ADRs 0053–0057) and plan for #387 are reviewed and merged.
+
+## Decision
+
+Build the plan in `docs/superpowers/plans/relationship-master-list/plan.md` as written, increment by increment. The validator `src/relationships.mjs` is the single source of the list rules. The repository publishes `relationships/master-list.json` (seven starter relationships) and `relationships/test-list.json`.
+
+## Consequences
+
+Pull requests gain a `relationships` CI job, and `npm run check` also checks the lists. Later increments add steward-governed merging of list changes, claim resolution in the impact engine, template initialisation and the consumer contract.
