@@ -1,0 +1,100 @@
+// Relationship master list rules (feature #387, ADRs 0053–0056). Pure functions: no file or network access, never writes.
+
+export const RELATIONSHIP_LIST_PATH = 'relationships/master-list.json';
+export const TEST_LIST_PATH = 'relationships/test-list.json';
+export const DECLARATION_PATH = '.division-relationships.json';
+export const IMPACTS = ['subject-to-object', 'object-to-subject', 'both', 'none'];
+export const STATUSES = ['current', 'retired'];
+
+const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const HTTP_IRI = /^https?:\/\/\S+$/;
+const ENTRY_KEYS = new Set(['name', 'iri', 'definition', 'impact', 'status', 'alternativeIris', 'replacedBy', 'retirementReason']);
+const REQUIRED = ['name', 'iri', 'definition', 'impact', 'status'];
+const PACKAGING = 'invalid relationship master list';
+
+const problem = (file, entry, message) => ({ file, entry, message });
+export const formatProblem = (p) => `${p.file}: ${p.entry}: ${p.message}`;
+const text = (value) => typeof value === 'string' && value.trim() !== '';
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const labelOf = (entry, index) => (text(entry?.name) ? entry.name : `entry ${index + 1}`);
+const squash = (value) => value.toLowerCase().replace(/[-_]/g, '');
+
+export function parseList(raw, file) {
+  let list;
+  try { list = JSON.parse(raw); } catch { return { list: null, problems: [problem(file, 'list', 'is not valid JSON')] }; }
+  if (!isObject(list)) return { list: null, problems: [problem(file, 'list', 'must be a JSON object')] };
+  if (list.schemaVersion !== 1) return { list: null, problems: [problem(file, 'list', 'schemaVersion must be 1')] };
+  if (!Array.isArray(list.relationships)) return { list: null, problems: [problem(file, 'list', 'relationships must be an array')] };
+  return { list, problems: [] };
+}
+
+export function validateList(list, { file, namespace, coreIris = new Set() }) {
+  const problems = [];
+  const names = new Map();
+  const iris = new Map();
+  const alternatives = new Map();
+  list.relationships.forEach((entry, index) => {
+    const at = labelOf(entry, index);
+    const add = (message) => problems.push(problem(file, at, message));
+    if (!isObject(entry)) { add('must be a JSON object'); return; }
+    for (const key of Object.keys(entry)) if (!ENTRY_KEYS.has(key)) add(`has unknown field ${key}`);
+    for (const key of REQUIRED) if (!text(entry[key])) add(`has no ${key}`);
+    if (text(entry.impact) && !IMPACTS.includes(entry.impact)) add(`impact must be one of ${IMPACTS.join(', ')}`);
+    if (text(entry.status) && !STATUSES.includes(entry.status)) add('status must be current or retired');
+    if (text(entry.name)) {
+      if (!NAME.test(entry.name)) add('name must start with a letter, use only letters, digits, hyphen and underscore, and be at most 64 characters');
+      const key = entry.name.toLowerCase();
+      if (names.has(key)) add(`name duplicates ${names.get(key)} ignoring case`);
+      else names.set(key, at);
+    }
+    if (text(entry.iri)) {
+      if (iris.has(entry.iri)) add(`iri duplicates ${iris.get(entry.iri)}`);
+      else iris.set(entry.iri, at);
+      if (!entry.iri.startsWith(namespace)) add(`iri must be under the division namespace ${namespace}`);
+      else if (text(entry.name) && entry.iri !== namespace + entry.name) add(`iri must be ${namespace}${entry.name}`);
+      if (coreIris.has(entry.iri)) add('iri is a core ontology term');
+    }
+    if (entry.alternativeIris !== undefined) {
+      if (!Array.isArray(entry.alternativeIris) || !entry.alternativeIris.every((v) => typeof v === 'string' && HTTP_IRI.test(v))) {
+        add('alternativeIris must be a list of HTTP IRIs');
+      } else {
+        for (const alt of entry.alternativeIris) {
+          if (alt.startsWith(namespace)) add(`alternative IRI ${alt} is under the division namespace`);
+          if (alternatives.has(alt)) add(`alternative IRI ${alt} is also on ${alternatives.get(alt)}`);
+          else alternatives.set(alt, at);
+        }
+      }
+    }
+    if (text(entry.definition) && text(entry.name) && squash(entry.definition) === squash(entry.name)) add('definition must say more than the name');
+    if (entry.status === 'current' && (entry.replacedBy !== undefined || entry.retirementReason !== undefined)) add('only a retired entry has replacedBy or retirementReason');
+    for (const key of ['replacedBy', 'retirementReason']) if (entry[key] !== undefined && !text(entry[key])) add(`${key} must be text`);
+  });
+  for (const [alt, at] of alternatives) if (iris.has(alt)) problems.push(problem(file, at, `alternative IRI ${alt} is the IRI of ${iris.get(alt)}`));
+  const byName = new Map(list.relationships.filter((e) => text(e?.name)).map((e) => [e.name, e]));
+  list.relationships.forEach((entry, index) => {
+    if (!text(entry?.replacedBy)) return;
+    const target = byName.get(entry.replacedBy);
+    if (!target) problems.push(problem(file, labelOf(entry, index), `replacement ${entry.replacedBy} is not in the list`));
+    else if (target.status !== 'current') problems.push(problem(file, labelOf(entry, index), `replacement ${entry.replacedBy} is retired`));
+  });
+  return problems;
+}
+
+// What an impact packager needs to read the list (Q4, ADR 0053). Review-time rules live in validateList.
+export function validateForPackaging(raw) {
+  const { list } = parseList(raw, RELATIONSHIP_LIST_PATH);
+  if (!list) throw new Error(PACKAGING);
+  const seen = new Set();
+  for (const entry of list.relationships) {
+    const usable = isObject(entry)
+      && typeof entry.iri === 'string' && entry.iri !== '' && !seen.has(entry.iri)
+      && IMPACTS.includes(entry.impact)
+      && (entry.name === undefined || (typeof entry.name === 'string' && NAME.test(entry.name)))
+      && (entry.status === undefined || STATUSES.includes(entry.status))
+      && (entry.alternativeIris === undefined || (Array.isArray(entry.alternativeIris) && entry.alternativeIris.every((v) => typeof v === 'string')))
+      && (entry.replacedBy === undefined || typeof entry.replacedBy === 'string');
+    if (!usable) throw new Error(PACKAGING);
+    seen.add(entry.iri);
+  }
+  return list;
+}
