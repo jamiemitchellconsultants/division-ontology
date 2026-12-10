@@ -14,6 +14,16 @@ A repository added to the division's read-only source App with a committed `.div
 
 A link is a reviewed assertion, never an automatic conclusion from a matching name. `exact` asserts class equivalence and therefore requires equal canonical labels; `specializes` asserts that the local class is narrower than the shared class. Incorrect links are corrected by a new pull request. Similarity suggestions may inform review but do not block or create links.
 
+## Relationships
+
+`relationships/master-list.json` is the division's relationship master list: the relationships that source graph claims may use, each with a definition and an impact direction. `docs/relationships.md` describes its format and how consumers read it. Division stewards review every change to `relationships/`, and a change merges only with current steward approval.
+
+A supplier proposes a relationship by fork and pull request. The pull request is the proposal's status: open means pending; merged means accepted, and the entry is listed from the merge commit; closed without merging means rejected. A steward who will not accept a proposal closes it with the reason in a comment, rather than leaving it open.
+
+Each entry has one meaning, stated as what kind of relationship it is and what distinguishes it, without using its name to define itself. Stewards decline a proposal that is the inverse of a current entry, such as `dependency-of` beside `depends-on`, or a synonym of one, and point to the existing entry; the supplier writes the claim with subject and object swapped instead.
+
+Entries are retired, never deleted, and a retired entry's name and IRI are never reused. Only a definition's wording changes in place, and alternative IRIs may be added. A change of meaning or direction retires the entry and adds a new one. Everything in the list and its review is public.
+
 ## Publication
 
 Build and check against clean source checkouts. Authored changes to the core, source list, links or policy need a reviewed PR. A scheduled or manually triggered sync proposes `dist/` in a separate generated-only PR. It merges automatically only after a trusted fresh build matches every output file and existing linked concepts retain their meaning-bearing statements. Changes to linked concepts wait for current division steward approval. If a source fails to build, the last published catalog remains intact and the sync run fails for investigation.
