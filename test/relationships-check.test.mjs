@@ -74,6 +74,20 @@ test('the CLI exits 1 with each problem, or prints ok', () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('B6: registered declarations are checked against the core and other sources', () => {
+  const sources = JSON.stringify({ sources: [
+    { id: 'fixture/a', namespace: 'https://example.test/a#', relationshipNames: [{ division: NS, namespace: 'https://example.test/b#' }] },
+    { id: 'fixture/b', namespace: 'https://example.test/b#' }] });
+  const problems = checkRelationships({ readHead: reader(files({ 'sources.json': sources })) }).map(formatProblem);
+  assert.deepEqual(problems, ["sources.json (fixture/a): relationshipNames 1: namespace must not be another source's namespace"]);
+});
+
+test('B6: granted sources in the catalog count as other sources', () => {
+  const sources = JSON.stringify({ sources: [{ id: 'fixture/a', namespace: 'https://example.test/a#', relationshipNames: [{ division: NS, namespace: 'https://example.test/g#' }] }] });
+  const catalog = JSON.stringify({ sources: [{ id: 'fixture/g', namespace: 'https://example.test/g#', origin: 'granted' }] });
+  assert.equal(checkRelationships({ readHead: reader(files({ 'sources.json': sources, 'dist/catalog.json': catalog })) }).length, 1);
+});
+
 test('Q1: 1,000 entries and a test list are checked within 30 seconds', () => {
   const many = Array.from({ length: 1000 }, (_, i) => entry(`rel-${i}`, { alternativeIris: [`https://kit.test/#r${i}`] }));
   const started = performance.now();

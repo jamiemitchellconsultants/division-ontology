@@ -138,6 +138,42 @@ export function checkOverlap(real, test) {
   return problems;
 }
 
+// B6, ADR 0056: a source's relationshipNames declarations. Any problem means no declarations are used.
+export function validateDeclarations(value, { file, coreNamespace, otherNamespaces = [] }) {
+  if (!Array.isArray(value)) return { declarations: [], problems: [problem(file, 'relationshipNames', 'must be a list')] };
+  const problems = [];
+  const divisions = new Set();
+  value.forEach((item, index) => {
+    const add = (message) => problems.push(problem(file, `relationshipNames ${index + 1}`, message));
+    if (!isObject(item) || Object.keys(item).some((key) => key !== 'division' && key !== 'namespace')) {
+      add('must be an object with division and namespace');
+      return;
+    }
+    if (typeof item.division !== 'string' || !HTTP_IRI.test(item.division)) add('division must be an HTTP IRI');
+    if (typeof item.namespace !== 'string' || !HTTP_IRI.test(item.namespace)) add('namespace must be an HTTP IRI');
+    else {
+      if (item.namespace === coreNamespace) add('namespace must not be the core namespace');
+      if (otherNamespaces.includes(item.namespace)) add("namespace must not be another source's namespace");
+    }
+    if (divisions.has(item.division)) add('names the same division twice');
+    divisions.add(item.division);
+  });
+  return { declarations: problems.length ? [] : value, problems };
+}
+
+export function parseDeclarationFile(raw, options) {
+  let value;
+  try { value = JSON.parse(raw); } catch { value = null; }
+  const keys = isObject(value) ? Object.keys(value).sort() : [];
+  if (!isObject(value) || keys.length !== 2 || keys[0] !== 'relationshipNames' || keys[1] !== 'schemaVersion' || value.schemaVersion !== 1) {
+    return { declarations: [], problems: [problem(DECLARATION_PATH, 'file', 'must be {"schemaVersion": 1, "relationshipNames": [...]}')] };
+  }
+  return validateDeclarations(value.relationshipNames, { ...options, file: DECLARATION_PATH });
+}
+
+export const declaredNamespace = (declarations, divisionNamespace) =>
+  declarations.find((d) => d.division === divisionNamespace)?.namespace ?? null;
+
 // Every rule a division's lists must meet. readHead/readBase map a repository path to its text, or null when absent.
 // Without readBase (a push, `npm run check`, a division's initialisation commit) nothing is compared (ADR 0055).
 export function checkRelationships({ readHead, readBase = null }) {
@@ -159,5 +195,13 @@ export function checkRelationships({ readHead, readBase = null }) {
     if (base) problems.push(...compareLists(base, parsed.list, file));
   }
   if (lists.has(RELATIONSHIP_LIST_PATH) && lists.has(TEST_LIST_PATH)) problems.push(...checkOverlap(lists.get(RELATIONSHIP_LIST_PATH), lists.get(TEST_LIST_PATH)));
+  const registered = JSON.parse(readHead('sources.json') ?? '{"sources":[]}').sources ?? [];
+  const catalogRaw = readHead('dist/catalog.json');
+  const published = catalogRaw === null ? [] : (JSON.parse(catalogRaw).sources ?? []);
+  for (const entry of registered) {
+    if (entry.relationshipNames === undefined) continue;
+    const otherNamespaces = [...registered, ...published].filter((s) => s.id !== entry.id).map((s) => s.namespace).filter(Boolean);
+    problems.push(...validateDeclarations(entry.relationshipNames, { file: `sources.json (${entry.id})`, coreNamespace: namespace, otherNamespaces }).problems);
+  }
   return problems;
 }
