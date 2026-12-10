@@ -56,7 +56,20 @@ function gh(args, { token, input, raw = false } = {}) {
   return raw ? result.stdout : result.stdout.trim();
 }
 const api = (path, opts = {}) => JSON.parse(gh(['api', path], opts) || 'null');
-const send = (method, path, body, opts = {}) => JSON.parse(gh(['api', '-X', method, path, '--input', '-'], { ...opts, input: JSON.stringify(body) }) || 'null');
+// Writes run with --include, so a refusal reports GitHub's HTTP status and body, not only gh's message.
+function send(method, path, body, { token } = {}) {
+  const env = token ? { ...process.env, GH_TOKEN: token } : process.env;
+  const result = spawnSync('gh', ['api', '--include', '-X', method, path, '--input', '-'], { env, input: JSON.stringify(body), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const output = result.stdout.replace(/\r\n/g, '\n');
+  const split = output.indexOf('\n\n');
+  const status = output.split('\n', 1)[0].trim();
+  const text = split < 0 ? '' : output.slice(split + 2).trim();
+  if (result.status !== 0) {
+    const scopes = /^X-Oauth-Scopes: *(.*)$/im.exec(output)?.[1];
+    throw new Error(`${method} ${path}: ${status || 'no response'}; ${text || String(result.stderr).trim() || 'empty body'}${scopes !== undefined ? `; token scopes: ${scopes || 'none'}` : ''}`);
+  }
+  return text ? JSON.parse(text) : null;
+}
 
 function rawAt(repo, path, ref) {
   try { return gh(['api', '-H', 'Accept: application/vnd.github.raw+json', `repos/${repo}/contents/${path}?ref=${ref}`], { raw: true }); }
@@ -220,7 +233,7 @@ async function propose(o) {
 
   let fork, pr, head;
   await step('P1', 'B13, B14: a supplier forks the division and opens a proposal pull request', async () => {
-    fork = send('POST', `repos/${o.repo}/forks`, { default_branch_only: true }, { token });
+    fork = send('POST', `repos/${o.repo}/forks`, { default_branch_only: true }, { token }) ?? { full_name: `${supplier}/${upstream.name}` };
     for (let i = 0; i < 30; i++) { try { api(`repos/${fork.full_name}/commits/${base}`, { token }); break; } catch { await sleep(5000); } }
     send('POST', `repos/${fork.full_name}/git/refs`, { ref: `refs/heads/${branch}`, sha: base }, { token });
     const current = api(`repos/${fork.full_name}/contents/${LIST}?ref=${branch}`, { token });
