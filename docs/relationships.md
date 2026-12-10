@@ -80,6 +80,39 @@ In place, only a definition's wording may change, and alternative IRIs may be ad
 
 An entry's IRI is the division's namespace, from `division.json`, followed by the entry's name. For example, `depends-on` in this repository is `https://github.com/jamiemitchellconsultants/division-ontology#depends-on`. An entry's IRI never changes, and it is never the IRI of a term in `core/ontology.ttl`.
 
+## Resolution
+
+The impact engine resolves a claim's relationship IRI to an entry in this order:
+
+1. the IRI is the entry's IRI;
+2. the IRI is one of the entry's alternative IRIs;
+3. the claim's source has declared a namespace for this division's relationship names (see Declaring relationship names), and the IRI is that namespace followed by the entry's name.
+
+Name matching is exact and case-sensitive: `Contains` does not resolve to `contains`. A matching name alone never resolves; the source must have declared the namespace. A relationship that resolves in none of these ways is unlisted, and the impact engine reports it as `unlisted-relationship`.
+
+## Declaring relationship names
+
+A source whose graph writes relationships as its own namespace followed by this division's names can declare that namespace. A declaration has this shape:
+
+```json
+"relationshipNames": [
+  { "division": "<division namespace>", "namespace": "<the source's relationship namespace>" }
+]
+```
+
+Each item names one division, at most once. The namespace must be an HTTP IRI, and it must not be the division's core namespace or another source's namespace.
+
+- **Registered source:** the field goes on the source's entry in `sources.json`. Division stewards review it like any other source registration.
+- **Granted source:** the owner alone declares it, in `.division-relationships.json` at the root of the source repository:
+
+  ```json
+  { "schemaVersion": 1, "relationshipNames": [ { "division": "<division namespace>", "namespace": "<N>" } ] }
+  ```
+
+  The file is read at the source commit that the catalog records. Divisions on older copies of the template ignore it.
+
+An invalid declaration is ignored: none of that source's names resolve, and the impact engine reports one `invalid-relationship-declaration` gap for the source. Declarations never change the generated catalog.
+
 ## Proposing a relationship
 
 When no current entry fits a claim, propose one:
