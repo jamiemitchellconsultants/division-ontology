@@ -4,7 +4,7 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
 :_meta a owl:Ontology ;
-    owl:versionInfo "0.7.0" .
+    owl:versionInfo "0.7.1" .
 
 # Scope and source evidence for the following traversal paging concepts:
 # docs/features/traversal-cursor-pagination/01-vision.md, outcomes 1, 4 and 6;
@@ -132,7 +132,7 @@
 
 :RelationshipNameDeclaration a owl:Class ;
     rdfs:label "RelationshipNameDeclaration" ;
-    rdfs:comment "A statement in a source's division configuration that names one division and the namespace under which the source writes relationship names, so that a claim relationship made of that namespace and an entry's name resolves to that division's RelationshipEntry. Without it, a matching name never resolves." .
+    rdfs:comment "A statement, in a registered source's sources.json entry or in a granted source's own declaration file, that names one division and the namespace under which the source writes relationship names, so that a claim relationship made of that namespace and an entry's name resolves to that division's RelationshipEntry. Without it, a matching name never resolves." .
 
 :RelationshipProposal a owl:Class ;
     rdfs:label "RelationshipProposal" ;
