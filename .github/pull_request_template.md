@@ -2,6 +2,16 @@
 
 Describe the repository change.
 
+## Relationship proposal
+
+Only for a change to `relationships/`. Delete this section otherwise.
+
+This pull request and its fork are public. Do not paste private evidence such as page text; an invented example is fine.
+
+- **Why no current entry fits:**
+- **Example claim, in general terms:**
+- **Near-match considered, and why it is not enough:**
+
 ## Narrative classification
 
 - Apply `narrative-required` when this PR makes a meaningful product, architecture, governance,

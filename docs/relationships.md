@@ -79,3 +79,21 @@ In place, only a definition's wording may change, and alternative IRIs may be ad
 ## IRIs
 
 An entry's IRI is the division's namespace, from `division.json`, followed by the entry's name. For example, `depends-on` in this repository is `https://github.com/jamiemitchellconsultants/division-ontology#depends-on`. An entry's IRI never changes, and it is never the IRI of a term in `core/ontology.ttl`.
+
+## Proposing a relationship
+
+When no current entry fits a claim, propose one:
+
+1. Fork the division repository.
+2. Add one entry to `relationships/master-list.json`, following Entries and IRIs above, with status `current`.
+3. Open a pull request against the division's default branch, and fill in its "Relationship proposal" section: why no current entry fits, an example claim in general terms, and any near-match you considered.
+
+The pull request and its fork are public. Never paste private evidence such as page text; an invented example is fine.
+
+The list checks run on the pull request and report every problem. A division steward must approve the current head before it can merge. The pull request is the proposal's status:
+
+- open: pending;
+- merged: accepted, and the entry is listed from the merge commit;
+- closed without merging: rejected. The steward gives the reason in a comment.
+
+Stewards decline an inverse or a synonym of a current entry. Write the claim with subject and object swapped instead.
