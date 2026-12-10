@@ -137,6 +137,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [127](#entry-dev-build-i3-relationship-resolution-in-the-impact-engine) | 2026-12-10 | [Dev] Build I3: relationship resolution in the impact engine | product | - `src/relationships.mjs` validates `relationshipNames` declarations: a list of `{division, namespace}` with HTTP IRIs, each division at most once, and no namespace that is the core's or another source's. |
 | [128](#entry-dev-build-i4-template-freedom-and-consumer-neutrality) | 2026-12-10 | [Dev] Build I4: template freedom and consumer neutrality | product | - `init-division` rewrites the template namespace to the new division's namespace in `relationships/master-list.json` and `relationships/test-list.json`, alongside `core/ontology.ttl`. Empty or missing lists are left as they are. |
 | [129](#entry-dev-build-i5-retired-relationships-and-the-consumer-contract) | 2026-12-10 | [Dev] Build I5: retired relationships and the consumer contract | product | - A retired relationship is still followed in its listed direction, and each trace reports it once as a `retired-relationship` gap. |
+| [130](#entry-user-docs-acceptance-relationship-master-list) | 2026-12-10 | [User] Docs & acceptance: relationship master list | product | - Acceptance is automated end to end. At the owner's direction, every step with an expected result is a check that compares actual with expected results and reports only misses. |
 
 ---
 
@@ -3585,3 +3586,26 @@ A relationship in the master list can be retired, but the impact engine treated 
 ## Consequences
 
 People who read traces can now see where a source still uses a retired relationship, and which relationship replaces it, without any change to the impact direction it is followed in. A consumer has one document to read and pin. A test checks that the contract keeps every section and term it promises, so it cannot quietly shrink. With I5 merged, every task of the detailed plan has been built, and the feature moves to the user phase.
+
+---
+
+<a id="entry-user-docs-acceptance-relationship-master-list"></a>
+
+## Entry 130 — 2026-12-10 — [User] Docs & acceptance: relationship master list
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The relationship master list is built and merged (I1–I5). The user phase has to show, from the outside, that it does what the behaviours promised. That proof is needed both in a local build and in the deployed environment. For this feature the deployed environment is the public repository on GitHub: nothing new is deployed, and readers, suppliers and stewards all work through `main`, the contents API and pull request checks. This division registers no sources, so the published division has nothing for the impact engine to resolve.
+
+## Decision
+
+- Acceptance is automated end to end. At the owner's direction, every step with an expected result is a check that compares actual with expected results and reports only misses. The written walkthroughs are kept as the reference for investigating a miss.
+- `test/acceptance/relationships.test.mjs` has one check per behaviour and per quality attribute. It drives the real `relationships check`, `init-division`, merge-policy decision and impact `paths` command (Node packager and .NET engine). It runs through `npm run acceptance:relationships`, not in CI's `npm test`, because it reads git history.
+- `test/acceptance/relationships-deployed.mjs read` checks the published `main` read-only through the contents API and a clean clone. `propose` runs a real fork proposal from a second account, which a steward approves and then closes unmerged.
+- B5, B6, B18, B20 and B25 have no deployed result and rest on the local executable run. The deployed division has no sources and no retired entries, and B25 creates a new division.
+
+## Consequences
+
+Anyone can rerun acceptance with one local command and one read-only deployed command. The fork-proposal run needs two GitHub accounts, so the owner runs it, and its results are added to `05-acceptance.md` before this pull request merges. Planted defects confirmed that the checks fail when they should, including the windowed impact trace that the command actually runs.
