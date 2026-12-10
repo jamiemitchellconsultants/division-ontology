@@ -29,11 +29,18 @@ public static partial class Paths
         await foreach (var row in reader.RowsAsync(new("registry-gap"), token))
             yield return (await reader.BodyAsync(row, token))!.AsObject();
         if (await reader.FindAsync("master", null, null, token) is null)
+        {
             yield return new JsonObject
             {
                 ["code"] = "no-relationship-master-list",
                 ["reason"] = "Impact direction is assumed from subject to object; no relationship master list is defined"
             };
+            yield break;
+        }
+        var invalid = new SortedSet<string>(StringComparer.Ordinal);
+        await foreach (var row in reader.RowsAsync(new("source"), token))
+            if ((string?)(await reader.BodyAsync(row, token))!["relationshipDeclaration"] == "invalid") invalid.Add(row.SourceId);
+        foreach (var sourceId in invalid) yield return InvalidDeclarationGap(sourceId);
     }
 
     private sealed record ReadEdge(NodeKey Target, string TargetOrder, string AssertionIri, string Type,
@@ -54,7 +61,7 @@ public static partial class Paths
         Func<string, bool>? retain, bool includeOrdinaryLines, CancellationToken token)
     {
         private readonly Dictionary<string, JsonObject> _sources = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, string?> _directions = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, RelationshipRule?> _rules = new(StringComparer.Ordinal);
         private readonly Dictionary<NodeKey, JsonObject?> _evidence = [];
         private readonly Dictionary<(NodeKey Key, bool Reverse), ImpactRowWindow> _edgeWindows = [];
         private int _edgeCacheBytes;
@@ -95,6 +102,9 @@ public static partial class Paths
                     ["code"] = "no-relationship-master-list",
                     ["reason"] = "Impact direction is assumed from subject to object; no relationship master list is defined"
                 });
+            else
+                foreach (var (id, source) in _sources.OrderBy(s => s.Key, StringComparer.Ordinal))
+                    if ((string?)source["relationshipDeclaration"] == "invalid") gaps.Add(InvalidDeclarationGap(id));
 
             using var facts = new ImpactDiagnosticReducer(spill);
             foreach (var start in starts.OrderBy(Key, StringComparer.Ordinal))
@@ -242,7 +252,7 @@ public static partial class Paths
                     if (reverse && row.From == current.NodeIri) continue;
                     var assertion = (await reader.BodyAsync(row, token))!.AsObject();
                     var relationship = (string)assertion["relationship"]!;
-                    var direction = await DirectionAsync(relationship);
+                    var direction = await DirectionAsync(current.SourceId, relationship);
                     if (direction is null or "none")
                     {
                         Fact(diagnostics, direction is null ? "unlisted-count" : "not-followed",
@@ -271,7 +281,7 @@ public static partial class Paths
             await foreach (var row in EdgesAsync(current, reverse, cancellation))
             {
                 var assertion = (await reader.BodyAsync(row, cancellation))!.AsObject();
-                var direction = await DirectionAsync((string)assertion["relationship"]!);
+                var direction = await DirectionAsync(current.SourceId, (string)assertion["relationship"]!);
                 if (reverse && direction is not ("object-to-subject" or "both")) continue;
                 if (!reverse && direction is not ("outgoing" or "subject-to-object" or "both")) continue;
                 direction = _master is null ? "outgoing" : reverse ? "object-to-subject" : "subject-to-object";
@@ -312,14 +322,37 @@ public static partial class Paths
             new("edge", current.SourceId, From: reverse ? null : current.NodeIri, To: reverse ? current.NodeIri : null,
                 Order: order, WindowBytes: ImpactReaderLimits.WindowBytes / 2);
 
-        private async Task<string?> DirectionAsync(string relationship)
+        private async Task<string?> DirectionAsync(string sourceId, string relationship) =>
+            _master is null ? "outgoing" : (await ResolveAsync(sourceId, relationship))?.Impact;
+
+        // B5, ADR 0057: the same order as MasterList.Resolve, read from projection rows.
+        private async Task<RelationshipRule?> ResolveAsync(string sourceId, string relationship)
         {
-            if (_master is null) return "outgoing";
-            if (_directions.TryGetValue(relationship, out var known)) return known;
-            var window = await reader.ReadWindowAsync(new("direction", ItemKey: relationship), null, token);
-            var direction = window.Rows.Count == 0 ? null : (string?)await reader.BodyAsync(window.Rows[0], token);
-            if (_directions.Count < 128 && relationship.Length <= 512) _directions[relationship] = direction;
-            return direction;
+            var key = sourceId + "\u0000" + relationship;
+            if (_rules.TryGetValue(key, out var known)) return known;
+            var rule = await RuleAsync(relationship);
+            if (rule is null)
+            {
+                // Stored before the feature: only the IRI-only direction rows exist.
+                var legacy = await reader.ReadWindowAsync(new("direction", ItemKey: relationship), null, token);
+                if (legacy.Rows.Count > 0)
+                    rule = new RelationshipRule(relationship, "", (string)(await reader.BodyAsync(legacy.Rows[0], token))!, false, null);
+            }
+            if (rule is null && _sources.TryGetValue(sourceId, out var source)
+                && source["relationshipNamespace"] is JsonValue value && value.TryGetValue<string>(out var ns)
+                && relationship.StartsWith(ns, StringComparison.Ordinal))
+            {
+                var named = await reader.ReadWindowAsync(new("relationship-name", ItemKey: relationship[ns.Length..]), null, token);
+                if (named.Rows.Count > 0) rule = await RuleAsync((string)(await reader.BodyAsync(named.Rows[0], token))!);
+            }
+            if (_rules.Count < 128 && key.Length <= 512) _rules[key] = rule;
+            return rule;
+        }
+
+        private async Task<RelationshipRule?> RuleAsync(string iri)
+        {
+            var window = await reader.ReadWindowAsync(new("relationship", ItemKey: iri), null, token);
+            return window.Rows.Count == 0 ? null : RelationshipRule.FromJson((await reader.BodyAsync(window.Rows[0], token))!.AsObject());
         }
 
         private async Task<JsonObject> HydrateAssertionAsync(string sourceId, string commit, ReadEdge edge)

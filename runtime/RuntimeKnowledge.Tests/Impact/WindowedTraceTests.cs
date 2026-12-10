@@ -80,4 +80,28 @@ public sealed class WindowedTraceTests
         }
         Assert.Empty(spill.RemainingFiles);
     }
+
+    public static TheoryData<string> ResolutionCases => new() { "alternative", "declared", "undeclared", "invalid", "legacy" };
+
+    [Theory]
+    [MemberData(nameof(ResolutionCases))]
+    public async Task WindowedResolutionMatchesTheInMemoryTrace(string name)
+    {
+        const string K = ResolutionTests.K;
+        var model = name switch
+        {
+            "alternative" => ResolutionTests.Model(ResolutionTests.List(ResolutionTests.Entry("contains", "subject-to-object", alternatives: [K + "contains"]))),
+            "declared" => ResolutionTests.Model(ResolutionTests.List(ResolutionTests.Entry("contains", "both"), ResolutionTests.Entry("communicates-with", "none")), alphaNamespace: K),
+            "undeclared" => ResolutionTests.Model(ResolutionTests.List(ResolutionTests.Entry("contains", "both"))),
+            "invalid" => ResolutionTests.Model(ResolutionTests.List(ResolutionTests.Entry("contains", "both", alternatives: [K + "contains"])), alphaInvalid: true),
+            _ => TestModels.MakeModel(masterList: new JsonObject { ["schemaVersion"] = 1, ["relationships"] = new JsonArray(new JsonObject { ["iri"] = K + "contains", ["impact"] = "both" }) }),
+        };
+        var pinned = Paths.Read(model, Start, 3);
+        await using var reader = model.OpenReader();
+        var current = await Paths.TraceAsync(reader, Start, 3, None);
+        Assert.Equal(EcmaJson.File(pinned), EcmaJson.File(current));
+        var gaps = new List<string>();
+        await foreach (var gap in Paths.ModelGapsAsync(reader, None)) gaps.Add(gap.ToJsonString());
+        Assert.Equal(Paths.ModelGaps(model).Select(g => g.ToJsonString()), gaps);
+    }
 }

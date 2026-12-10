@@ -2,9 +2,11 @@
 // Key order is a contract: do not sort keys here.
 export function buildImpactInput({ snapshot, registry, masterList = null }) {
   const omitUndefined = obj => Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
-  const sources = [...snapshot.sources.values()].map(({ id, commit, config, graphState: g }) => ({
+  const sources = [...snapshot.sources.values()].map(({ id, commit, config, relationshipNames, graphState: g }) => ({
     id, commit,
     ...(config?.sourceGraph?.evidence ? { evidenceSelectors: config.sourceGraph.evidence } : {}),
+    ...(relationshipNames?.namespace ? { relationshipNamespace: relationshipNames.namespace } : {}),
+    ...(relationshipNames?.invalid ? { relationshipDeclaration: 'invalid' } : {}),
     graph: {
       status: g.status,
       ...(g.status !== 'available' ? { reason: g.reason } : { schemaVersion: g.schemaVersion }),
