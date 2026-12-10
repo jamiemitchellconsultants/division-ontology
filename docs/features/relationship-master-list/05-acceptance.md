@@ -146,7 +146,7 @@ Machine `M4Mini.local` (Mac mini), Node v26.7.0, revision `5bd012b`, working tre
 
 Before the run, two defects were planted to prove the checks can fail: a changed starter direction made B12 fail, and suppressing the retired gap in the windowed trace (`Paths.Windowed.cs`, the code the impact command runs) made B20 fail. Both were reverted.
 
-The executable tests are approved by review of the user phase pull request.
+The owner approved the executable tests, `test/acceptance/relationships.test.mjs` and `test/acceptance/relationships-deployed.mjs`, on 10 December 2026.
 
 ### Deployed
 
