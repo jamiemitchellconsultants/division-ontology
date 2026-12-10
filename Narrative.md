@@ -135,6 +135,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [125](#entry-dev-build-for-relationship-master-list) | 2026-12-10 | [Dev] Build for Relationship master list | product | Build the plan in `docs/superpowers/plans/relationship-master-list/plan.md` as written, increment by increment. The validator `src/relationships.mjs` is the single source of the list rules. |
 | [126](#entry-dev-build-i2-steward-review-route-for-the-relationship-master-list) | 2026-12-10 | [Dev] Build I2: steward review route for the relationship master list | product | - The merge policy now steward-governs `relationships/master-list.json` and `relationships/test-list.json`. |
 | [127](#entry-dev-build-i3-relationship-resolution-in-the-impact-engine) | 2026-12-10 | [Dev] Build I3: relationship resolution in the impact engine | product | - `src/relationships.mjs` validates `relationshipNames` declarations: a list of `{division, namespace}` with HTTP IRIs, each division at most once, and no namespace that is the core's or another source's. |
+| [128](#entry-dev-build-i4-template-freedom-and-consumer-neutrality) | 2026-12-10 | [Dev] Build I4: template freedom and consumer neutrality | product | - `init-division` rewrites the template namespace to the new division's namespace in `relationships/master-list.json` and `relationships/test-list.json`, alongside `core/ontology.ttl`. Empty or missing lists are left as they are. |
 
 ---
 
@@ -3537,3 +3538,26 @@ I1 (#404) and I2 (#406) published the relationship lists and their review route,
 ## Consequences
 
 Kit-based and namespace-based claims now trace through the division's list when stewards have reviewed an alternative IRI or a source has declared its namespace. Nothing changes for divisions without a list or declarations. CI runs only the `OpenApi` .NET category, so the impact-engine tests were run locally: 1,177 of 1,177 passed against a disposable Docker Postgres.
+
+---
+
+<a id="entry-dev-build-i4-template-freedom-and-consumer-neutrality"></a>
+
+## Entry 128 — 2026-12-10 — [Dev] Build I4: template freedom and consumer neutrality
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The template ships a starter set of seven relationships and a test list, both with IRIs under the template's own namespace. A division made from the template needs those IRIs in its own namespace, or its lists fail their own checks (ADR 0054). Some divisions would rather start with no relationships at all. Separately, the list must stay usable by any consumer, so nothing in the repository may depend on one particular consuming tool.
+
+## Decision
+
+- `init-division` rewrites the template namespace to the new division's namespace in `relationships/master-list.json` and `relationships/test-list.json`, alongside `core/ontology.ttl`. Empty or missing lists are left as they are.
+- A new optional `--empty-relationship-list` flag gives the division a real list with no entries and keeps the test list.
+- `docs/agents-start-here.md` offers "Start with an empty relationship list" as an optional setup, with keeping the starter set as the declined default. It adds a check that both list files use the recorded namespace and pass `relationships check`, and says the initialisation is committed directly, not opened as a pull request (ADR 0055: that commit is checked head-only).
+- A neutrality guard test fails if any file under `src`, `scripts`, `runtime`, `.github` or `test` names a particular consuming tool (B24).
+
+## Consequences
+
+A new division's lists pass their checks from the first commit, whichever starting point the founder picks. Code that depends on one particular consumer can no longer be added unnoticed. The README's `init-division` example is unchanged, because the flag is optional.
