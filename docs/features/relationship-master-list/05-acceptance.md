@@ -49,7 +49,7 @@ unset FORK_GH_TOKEN
 
 Expected: `PASS — 5 deployed checks (propose)`. The run takes about 10 minutes, most of it waiting for the merge policy after the steward's approval. It leaves the supplier's fork in place.
 
-If the supplier account cannot fork, add `--same-repo`: the supplier, who then needs write access, pushes the proposal branch to the division itself, and the run leaves that branch in place. On 10 December 2026 GitHub refused to fork the division for the supplier account, through the API (HTTP 500) and in the browser, so the deployed run used `--same-repo`. The part of B13 that is specific to forks rests on the local check B13 and the workflow inspection Q2 (R7).
+If the supplier account cannot fork, add `--same-repo`: the supplier, who then needs write access, pushes the proposal branch to the division itself, and the run leaves that branch in place. If the supplier account cannot open pull requests either, a steward opens one from a branch an earlier run pushed, with `--existing-branch acceptance-387-<stamp>` and no supplier token. The approval step P4 is then not run, because GitHub does not let an author approve their own pull request.
 
 ## Walkthroughs
 
@@ -152,12 +152,18 @@ The executable tests are approved by review of the user phase pull request.
 
 `read` ran from `M4Mini.local` against `jamiemitchellconsultants/division-ontology` at `main` = `08e3346` on 10 December 2026, by Claude (automated): `PASS — 11 deployed checks (read)`.
 
-`propose` (P1–P5) has not run yet. It needs a second GitHub account's token, so the owner runs it as [What to run](#deployed-fork-proposal-mac-mini-two-github-accounts) describes and its results are recorded here.
+`propose` ran on 10 December 2026 from `M4Mini.local`. The second account could push a branch but GitHub refused, with HTTP 500, both to fork the division for it (through the API and in the browser) and to open a pull request from its branch. So the supplier account pushed the proposal branch `acceptance-387-20261210171531` to the division, and the steward `jamiemitchellconsultants` opened [#415](https://github.com/jamiemitchellconsultants/division-ontology/pull/415) from it with `--existing-branch`, run by Claude (automated).
 
-| Step | Result |
-| --- | --- |
-| R1–R11 | pass |
-| P1–P5 | pending |
+| Step | Result | Evidence |
+| --- | --- | --- |
+| R1–R11 | pass | `PASS — 11 deployed checks (read)` |
+| P1 | pass | #415 opened from the supplier's branch; no fork (see above) |
+| P2 | pass | `merge-policy` failed on head `74b93bb` and logged `relationships/master-list.json: acceptance-cites-20261210171531: definition must say more than the name`. The run itself reported a failure because `gh` refused to print the job log's colour codes; the script now allows and strips them, and its exact check passes on the same log. |
+| P3 | pass | After the fix, `merge-policy` on head `30f8457` logged `current head needs division steward approval`, and the `relationships` CI job passed. Same script fix as P2. |
+| P4 | not run | The author is the only steward who could approve; B15's approval path rests on the local check. |
+| P5 | pass | #415 closed without merging, with the reason in a comment; the entry is not on `main`. |
+
+Not covered in the deployed environment, at the owner's decision on 10 December 2026: a pull request from a fork (B13 rests on the local check and R7), a run needing no workflow approval from an external contributor (the author has write access; Q2 rests on R7), and a steward's approval making `merge-policy` pass (B15 rests on the local check). The branch `acceptance-387-20261210171531` was left in the division repository.
 
 ### Behaviours
 
@@ -172,13 +178,13 @@ The executable tests are approved by review of the user phase pull request.
 | B7 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5 pass (published lists) |
 | B8 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5 pass (published lists) |
 | B9 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5 pass (published lists) |
-| B10 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5 pass; P2 pending |
+| B10 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5, P2 pass |
 | B11 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5 pass (against the previous commit) |
 | B12 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R2 pass |
-| B13 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R7 pass; P1, P2 pending |
-| B14 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R6 pass; P1 pending |
-| B15 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R7, R8 pass; P3, P4 pending |
-| B16 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R6 pass; P5 pending |
+| B13 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R7, P1, P2 pass; no fork (local only) |
+| B14 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R6, P1 pass |
+| B15 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R7, R8, P3 pass; P4 not run (approval path local only) |
+| B16 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R6, P5 pass |
 | B17 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R6 pass |
 | B18 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | Local only: no entry is retired on main |
 | B19 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5 pass (against the previous commit) |
@@ -196,7 +202,7 @@ The executable tests are approved by review of the user phase pull request.
 | Id | Kind of check | Local | Date | Run by | Deployed |
 | --- | --- | --- | --- | --- | --- |
 | Q1 | Executable, timed | pass | 10 December 2026 | Claude (automated) | Local only (CI runs the same check on each pull request) |
-| Q2 | Executable inspection | pass | 10 December 2026 | Claude (automated) | R7 pass; P2 pending |
+| Q2 | Executable inspection | pass | 10 December 2026 | Claude (automated) | R7, P2 pass; external-contributor approval not exercised |
 | Q3 | Executable | pass | 10 December 2026 | Claude (automated) | R1 pass |
 | Q4 | Executable | pass | 10 December 2026 | Claude (automated) | R4 pass |
 | Q5 | Executable inspection | pass | 10 December 2026 | Claude (automated) | R6 pass |

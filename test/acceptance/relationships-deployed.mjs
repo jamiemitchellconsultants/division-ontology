@@ -8,7 +8,9 @@
 //
 // Usage:
 //   node test/acceptance/relationships-deployed.mjs read [--repo owner/name] [--ref main] [--name "Your Name"]
-//   node test/acceptance/relationships-deployed.mjs propose --supplier-token-env FORK_GH_TOKEN [--repo owner/name] [--name "Your Name"] [--same-repo] [--dry-run]
+//   node test/acceptance/relationships-deployed.mjs propose --supplier-token-env FORK_GH_TOKEN [--repo owner/name] [--name "Your Name"] [--same-repo] [--existing-branch acceptance-387-<stamp>] [--dry-run]
+//            --existing-branch: open the proposal as the signed-in steward from a branch an earlier run pushed; no supplier token is
+//            needed, and the approval step is not run because GitHub does not let an author approve their own pull request.
 //            --same-repo: when the supplier account cannot fork, it pushes the proposal branch to the division itself.
 //
 // Every check runs to the end; the run prints a results table and exits nonzero if any check failed.
@@ -28,7 +30,7 @@ const IMPACTS = ['subject-to-object', 'object-to-subject', 'both', 'none'];
 
 function options(argv) {
   const [mode, ...rest] = argv;
-  const values = { mode, repo: 'jamiemitchellconsultants/division-ontology', ref: 'main', name: process.env.USER ?? 'unknown', dryRun: false, sameRepo: false };
+  const values = { mode, repo: 'jamiemitchellconsultants/division-ontology', ref: 'main', name: process.env.USER ?? 'unknown', dryRun: false, sameRepo: false, existingBranch: null };
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i];
     if (flag === '--dry-run') { values.dryRun = true; continue; }
@@ -39,6 +41,7 @@ function options(argv) {
     else if (flag === '--ref') values.ref = value;
     else if (flag === '--name') values.name = value;
     else if (flag === '--supplier-token-env') values.supplierTokenEnv = value;
+    else if (flag === '--existing-branch') { values.existingBranch = value; values.sameRepo = true; }
     else throw new Error(`unknown flag ${flag}`);
   }
   if (!['read', 'propose'].includes(mode)) throw new Error('usage: relationships-deployed.mjs read|propose [flags]');
@@ -213,7 +216,8 @@ async function waitForCheck(repo, sha, name, accept, { minutes = 15, after = '' 
     await sleep(20_000);
   }
 }
-const jobLog = (repo, run) => gh(['api', `repos/${repo}/actions/jobs/${run.id}/logs`]);
+// Job logs carry terminal colour codes; gh refuses them unless allowed, and they are stripped before searching.
+const jobLog = (repo, run) => gh(['api', '--allow-escape-sequences', `repos/${repo}/actions/jobs/${run.id}/logs`]).replace(/\x1b\[[0-9;]*m/g, '');
 
 // The supplier's existing fork of the division, or a new one. GitHub creates forks asynchronously and has been
 // seen to answer 500 while doing so, so a refused request is followed by two minutes of looking for the fork.
@@ -230,16 +234,16 @@ async function supplierFork(repo, supplier, token) {
 }
 
 async function propose(o) {
-  const token = o.supplierTokenEnv && process.env[o.supplierTokenEnv];
-  if (!token) throw new Error('set the supplier token in the environment variable named by --supplier-token-env');
+  const token = o.supplierTokenEnv ? process.env[o.supplierTokenEnv] : undefined;
+  if (!token && !o.existingBranch) throw new Error('set the supplier token in the environment variable named by --supplier-token-env');
   const supplier = api('user', { token }).login, steward = api('user').login;
   const upstream = api(`repos/${o.repo}`);
   const base = api(`repos/${o.repo}/commits/${upstream.default_branch}`).sha;
   const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
-  const branch = `acceptance-387-${stamp}`, name = `acceptance-cites-${stamp}`;
+  const branch = o.existingBranch ?? `acceptance-387-${stamp}`, name = `acceptance-cites-${branch.replace('acceptance-387-', '')}`;
   const namespace = JSON.parse(rawAt(o.repo, 'division.json', base).toString('utf8')).namespace;
   console.log(`Supplier ${supplier} proposes ${name} on ${o.repo}@${base.slice(0, 7)} from a fork; steward ${steward} reviews.`);
-  if (supplier === steward) throw new Error('the supplier must be a different account from the steward signed in to gh');
+  if (supplier === steward && !o.existingBranch) throw new Error('the supplier must be a different account from the steward signed in to gh');
   if (o.dryRun) {
     console.log([(o.sameRepo ? 'Would: as supplier, in the division itself,' : 'Would: fork as supplier;') + ' create branch ' + branch + '; add entry ' + name + ' with a definition equal to its name; open a pull request;',
       'wait for merge-policy to fail naming the problem; fix the definition; wait for merge-policy to ask for steward approval;',
@@ -250,6 +254,11 @@ async function propose(o) {
   let fork, pr, head;
   await step('P1', o.sameRepo ? 'B14: a supplier pushes a branch and opens a proposal pull request (no fork: same-repo fallback)' : 'B13, B14: a supplier forks the division and opens a proposal pull request', async () => {
     fork = o.sameRepo ? { full_name: o.repo } : await supplierFork(o.repo, supplier, token);
+    if (o.existingBranch) {
+      head = api(`repos/${o.repo}/commits/${branch}`).sha;
+      const proposed = JSON.parse(rawAt(o.repo, LIST, head).toString('utf8')).relationships.find((e) => e.name === name);
+      expect(proposed && proposed.definition === name, `branch ${branch} does not hold the proposal ${name}`);
+    } else {
     for (let i = 0; i < 30; i++) { try { api(`repos/${fork.full_name}/commits/${base}`, { token }); break; } catch { await sleep(5000); } }
     send('POST', `repos/${fork.full_name}/git/refs`, { ref: `refs/heads/${branch}`, sha: base }, { token });
     const current = api(`repos/${fork.full_name}/contents/${LIST}?ref=${branch}`, { token });
@@ -257,6 +266,7 @@ async function propose(o) {
     list.relationships.push({ name, iri: namespace + name, definition: name, impact: 'object-to-subject', status: 'current' });
     head = send('PUT', `repos/${fork.full_name}/contents/${LIST}`, { message: `propose ${name}`, branch, sha: current.sha,
       content: Buffer.from(JSON.stringify(list, null, 2) + '\n').toString('base64') }, { token }).commit.sha;
+    }
     pr = send('POST', `repos/${o.repo}/pulls`, { title: `Acceptance: propose ${name}`, head: o.sameRepo ? branch : `${supplier}:${branch}`, base: upstream.default_branch,
       body: ['Acceptance run for feature #387. This proposal will be closed without merging.', '', '## Relationship proposal', '',
         '- Why no current entry fits: invented for acceptance.', '- Example claim, in general terms: a document cites a standard.', '- Near-match considered: `uses`.'].join('\n') }, { token });
@@ -285,7 +295,8 @@ async function propose(o) {
     return `relationships CI job: ${relationships}`;
   });
 
-  await step('P4', 'B15: a current steward approval lets the merge policy pass', async () => {
+  if (supplier === steward) results.push(['not run', 'P4', 'B15: a current steward approval lets the merge policy pass', 'the author is the only steward available to approve; stands on the local B15 check']);
+  else await step('P4', 'B15: a current steward approval lets the merge policy pass', async () => {
     const approvedAt = new Date().toISOString();
     send('POST', `repos/${o.repo}/pulls/${pr.number}/reviews`, { event: 'APPROVE', commit_id: head, body: 'Acceptance run for #387: approving to check the merge policy.' });
     try { gh(['workflow', 'run', 'review-recheck.yml', '--repo', o.repo]); } catch { /* the five-minute schedule rechecks anyway */ }
