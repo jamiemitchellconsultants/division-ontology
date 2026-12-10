@@ -2,7 +2,7 @@
 
 A starter repository for a division to steward its shared vocabulary and publish a catalog of ontology concepts from its own participating repositories. The template starts with no registered sources or source links. The shared core includes the existing `StaffId` term.
 
-The shared vocabulary lives in [`core/ontology.ttl`](core/ontology.ttl). Each source remains authoritative for its local concepts. [`sources.json`](sources.json) names participating repositories; `links/` holds explicit relationships to shared terms. The generated [`dist/catalog.md`](dist/catalog.md) is the readable view. [`dist/catalog.json`](dist/catalog.json) is a structured catalog; [`dist/combined.nq`](dist/combined.nq) preserves every source triple in named graphs. Both record source provenance.
+The shared vocabulary lives in [`core/ontology.ttl`](core/ontology.ttl). Each source remains authoritative for its local concepts. [`sources.json`](sources.json) names participating repositories; `links/` holds explicit relationships to shared terms. The generated [`dist/catalog.md`](dist/catalog.md) is the readable view. [`dist/catalog.json`](dist/catalog.json) is a structured catalog; [`dist/combined.nq`](dist/combined.nq) preserves every source triple in named graphs. Both record source provenance. `relationships/` holds the division's relationship master list; [`docs/relationships.md`](docs/relationships.md) is the relationship master list contract for the tools that read it.
 
 Register your division’s source repositories in `sources.json` through the review process below.
 

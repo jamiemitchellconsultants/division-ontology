@@ -2,6 +2,18 @@
 
 The division's relationship master list holds the relationships that source graph claims may use. Each one has a name, a stable IRI, a definition and an impact direction. Division stewards review every change to it.
 
+## For consumers
+
+A tool that reads the relationship list needs only this document. It covers:
+
+- where the real list and the test list are, and how to pin each to a commit: [Location](#location);
+- the file format and its versions: [Format and versions](#format-and-versions);
+- how a relationship in a source graph is matched to an entry, and the two ways a source declares its relationship names: [Resolution](#resolution) and [Declaring relationship names](#declaring-relationship-names);
+- what each status (`current` or `retired`) and each impact direction means: [Entries](#entries);
+- how to propose a relationship and follow the proposal: [Proposing a relationship](#proposing-a-relationship).
+
+This document is the contract. A division that moves its lists or changes these rules updates this document in the same pull request.
+
 ## Location
 
 The division publishes two files:
