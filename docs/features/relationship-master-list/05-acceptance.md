@@ -49,6 +49,8 @@ unset FORK_GH_TOKEN
 
 Expected: `PASS — 5 deployed checks (propose)`. The run takes about 10 minutes, most of it waiting for the merge policy after the steward's approval. It leaves the supplier's fork in place.
 
+If the supplier account cannot fork, add `--same-repo`: the supplier, who then needs write access, pushes the proposal branch to the division itself, and the run leaves that branch in place. On 10 December 2026 GitHub refused to fork the division for the supplier account, through the API (HTTP 500) and in the browser, so the deployed run used `--same-repo`. The part of B13 that is specific to forks rests on the local check B13 and the workflow inspection Q2 (R7).
+
 ## Walkthroughs
 
 Set up once in a Terminal tab at the repository root (zsh or bash). Every walkthrough starts from `fresh` and runs the commands named in its steps.

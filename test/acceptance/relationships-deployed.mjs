@@ -8,7 +8,8 @@
 //
 // Usage:
 //   node test/acceptance/relationships-deployed.mjs read [--repo owner/name] [--ref main] [--name "Your Name"]
-//   node test/acceptance/relationships-deployed.mjs propose --supplier-token-env FORK_GH_TOKEN [--repo owner/name] [--name "Your Name"] [--dry-run]
+//   node test/acceptance/relationships-deployed.mjs propose --supplier-token-env FORK_GH_TOKEN [--repo owner/name] [--name "Your Name"] [--same-repo] [--dry-run]
+//            --same-repo: when the supplier account cannot fork, it pushes the proposal branch to the division itself.
 //
 // Every check runs to the end; the run prints a results table and exits nonzero if any check failed.
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -27,10 +28,11 @@ const IMPACTS = ['subject-to-object', 'object-to-subject', 'both', 'none'];
 
 function options(argv) {
   const [mode, ...rest] = argv;
-  const values = { mode, repo: 'jamiemitchellconsultants/division-ontology', ref: 'main', name: process.env.USER ?? 'unknown', dryRun: false };
+  const values = { mode, repo: 'jamiemitchellconsultants/division-ontology', ref: 'main', name: process.env.USER ?? 'unknown', dryRun: false, sameRepo: false };
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i];
     if (flag === '--dry-run') { values.dryRun = true; continue; }
+    if (flag === '--same-repo') { values.sameRepo = true; continue; }
     const value = rest[++i];
     if (!value) throw new Error(`missing value for ${flag}`);
     if (flag === '--repo') values.repo = value;
@@ -239,15 +241,15 @@ async function propose(o) {
   console.log(`Supplier ${supplier} proposes ${name} on ${o.repo}@${base.slice(0, 7)} from a fork; steward ${steward} reviews.`);
   if (supplier === steward) throw new Error('the supplier must be a different account from the steward signed in to gh');
   if (o.dryRun) {
-    console.log(['Would: fork as supplier; create branch ' + branch + '; add entry ' + name + ' with a definition equal to its name; open a pull request;',
+    console.log([(o.sameRepo ? 'Would: as supplier, in the division itself,' : 'Would: fork as supplier;') + ' create branch ' + branch + '; add entry ' + name + ' with a definition equal to its name; open a pull request;',
       'wait for merge-policy to fail naming the problem; fix the definition; wait for merge-policy to ask for steward approval;',
       'approve as steward and run review-recheck; wait for merge-policy to pass; comment a reason and close the pull request unmerged.'].join('\n'));
     return;
   }
 
   let fork, pr, head;
-  await step('P1', 'B13, B14: a supplier forks the division and opens a proposal pull request', async () => {
-    fork = await supplierFork(o.repo, supplier, token);
+  await step('P1', o.sameRepo ? 'B14: a supplier pushes a branch and opens a proposal pull request (no fork: same-repo fallback)' : 'B13, B14: a supplier forks the division and opens a proposal pull request', async () => {
+    fork = o.sameRepo ? { full_name: o.repo } : await supplierFork(o.repo, supplier, token);
     for (let i = 0; i < 30; i++) { try { api(`repos/${fork.full_name}/commits/${base}`, { token }); break; } catch { await sleep(5000); } }
     send('POST', `repos/${fork.full_name}/git/refs`, { ref: `refs/heads/${branch}`, sha: base }, { token });
     const current = api(`repos/${fork.full_name}/contents/${LIST}?ref=${branch}`, { token });
@@ -255,14 +257,14 @@ async function propose(o) {
     list.relationships.push({ name, iri: namespace + name, definition: name, impact: 'object-to-subject', status: 'current' });
     head = send('PUT', `repos/${fork.full_name}/contents/${LIST}`, { message: `propose ${name}`, branch, sha: current.sha,
       content: Buffer.from(JSON.stringify(list, null, 2) + '\n').toString('base64') }, { token }).commit.sha;
-    pr = send('POST', `repos/${o.repo}/pulls`, { title: `Acceptance: propose ${name}`, head: `${supplier}:${branch}`, base: upstream.default_branch,
+    pr = send('POST', `repos/${o.repo}/pulls`, { title: `Acceptance: propose ${name}`, head: o.sameRepo ? branch : `${supplier}:${branch}`, base: upstream.default_branch,
       body: ['Acceptance run for feature #387. This proposal will be closed without merging.', '', '## Relationship proposal', '',
         '- Why no current entry fits: invented for acceptance.', '- Example claim, in general terms: a document cites a standard.', '- Near-match considered: `uses`.'].join('\n') }, { token });
     return `#${pr.number} ${pr.html_url}`;
   });
   if (!pr) return;
 
-  await step('P2', 'B13, B10, Q2: the trusted merge policy reports the problem on the fork pull request, with no run approval', async () => {
+  await step('P2', `B13, B10, Q2: the trusted merge policy reports the problem on the ${o.sameRepo ? 'proposal' : 'fork'} pull request, with no run approval`, async () => {
     const run = await waitForCheck(o.repo, head, 'merge-policy', (r) => r.conclusion !== 'action_required');
     expect(run.conclusion === 'failure', `merge-policy concluded ${run.conclusion}`);
     const log = jobLog(o.repo, run);
@@ -298,7 +300,7 @@ async function propose(o) {
     const listed = JSON.parse(rawAt(o.repo, LIST, upstream.default_branch).toString('utf8')).relationships.some((e) => e.name === name);
     expect(!listed, 'the rejected entry is listed on the default branch');
   });
-  console.log(`\nThe fork ${fork?.full_name} and its branch ${branch} are left in place.`);
+  console.log(o.sameRepo ? `\nThe branch ${branch} is left in ${o.repo}; delete it with: gh api -X DELETE repos/${o.repo}/git/refs/heads/${branch}` : `\nThe fork ${fork?.full_name} and its branch ${branch} are left in place.`);
 }
 
 let o;
