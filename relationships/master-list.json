@@ -55,6 +55,13 @@
       "definition": "Accountability: the subject, a person, team or organisation, is answerable for the object's upkeep and for decisions about it.",
       "impact": "none",
       "status": "current"
+    },
+    {
+      "name": "acceptance-cites-20261210172718",
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#acceptance-cites-20261210172718",
+      "definition": "acceptance-cites-20261210172718",
+      "impact": "object-to-subject",
+      "status": "current"
     }
   ]
 }
