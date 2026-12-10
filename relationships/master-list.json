@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "relationships": [
+    {
+      "name": "contains",
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#contains",
+      "definition": "A whole-to-part relationship: the object is a component, member or section of the subject and exists as part of it.",
+      "impact": "subject-to-object",
+      "status": "current",
+      "alternativeIris": [
+        "https://ontology-kit.dev/schema#contains"
+      ]
+    },
+    {
+      "name": "communicates-with",
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#communicates-with",
+      "definition": "A runtime interaction: while both are operating, the subject sends data, messages or calls to the object, or receives them from it.",
+      "impact": "both",
+      "status": "current",
+      "alternativeIris": [
+        "https://ontology-kit.dev/schema#communicates-with"
+      ]
+    },
+    {
+      "name": "depends-on",
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#depends-on",
+      "definition": "A hard requirement: the subject cannot work as intended unless the object is present and behaves as expected. If the object is missing or changes, the subject fails or must change too.",
+      "impact": "object-to-subject",
+      "status": "current"
+    },
+    {
+      "name": "uses",
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#uses",
+      "definition": "An optional aid: the subject draws on the object in its own work but can still work as intended without it, for example by using another tool or source instead. Use depends-on when the subject cannot work without the object.",
+      "impact": "object-to-subject",
+      "status": "current"
+    },
+    {
+      "name": "implements",
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#implements",
+      "definition": "A realisation: the subject puts into effect the requirement, policy, standard or design that the object describes.",
+      "impact": "object-to-subject",
+      "status": "current"
+    },
+    {
+      "name": "governs",
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#governs",
+      "definition": "An authority: the subject sets rules, policy or decisions that the object must follow.",
+      "impact": "subject-to-object",
+      "status": "current"
+    },
+    {
+      "name": "owns",
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#owns",
+      "definition": "Accountability: the subject, a person, team or organisation, is answerable for the object's upkeep and for decisions about it.",
+      "impact": "none",
+      "status": "current"
+    }
+  ]
+}

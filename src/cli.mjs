@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildCatalog, loadLinks } from './catalog.mjs';
@@ -10,6 +11,29 @@ import { checkOutputs, renderOutputs, writeOutputs } from './output.mjs';
 import { classifyGrantedSources, readPublishedState } from './import-status.mjs';
 import { discoverGrants, githubGrantProvider } from './grants.mjs';
 import { importGrantedSources } from './granted-sources.mjs';
+import { checkRelationships, formatProblem } from './relationships.mjs';
+import { readAtCommit } from './c4/git.mjs';
+
+const relationshipsUsage = 'usage: node src/cli.mjs relationships check [--base <ref>]';
+
+// Feature #387: checks the relationship lists in the working tree, compared with a base ref when one is given (ADR 0055).
+export function runRelationshipsCheck({ root, base = null }) {
+  const readHead = (path) => (existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : null);
+  let readBase = null;
+  if (base !== null) {
+    let sha;
+    try { sha = execFileSync('git', ['rev-parse', '--verify', '--quiet', `${base}^{commit}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { sha = ''; }
+    if (!sha) throw new Error(`unknown base ref ${base}`);
+    readBase = (path) => readAtCommit(root, sha, path);
+  }
+  return checkRelationships({ readHead, readBase });
+}
+
+export function runRelationshipsCli(argv, { root }) {
+  const [command, flag, ref, ...rest] = argv;
+  if (command !== 'check' || rest.length || (flag !== undefined && (flag !== '--base' || !ref))) throw new Error(relationshipsUsage);
+  return { problems: runRelationshipsCheck({ root: resolve(root), base: flag ? ref : null }) };
+}
 
 function defaultProvider(env) {
   if (env.DIVISION_SOURCE_APP !== 'enabled') return null;
@@ -67,12 +91,26 @@ export async function runCli(argv, options = {}) {
   const granted = classifyGrantedSources({ discovery, outcomes, published, registeredIds, reservedNamespaces });
   const { catalog, quads } = buildCatalog({ coreQuads, sources: [...sources, ...granted.sources], links, coreNamespace: namespace, importStatus: granted.rows });
   const outputs = await renderOutputs(catalog, quads);
-  if (command === 'check') checkOutputs(root, outputs);
-  else writeOutputs(root, outputs);
+  if (command === 'check') {
+    checkOutputs(root, outputs);
+    const problems = runRelationshipsCheck({ root });
+    if (problems.length) throw new Error(['relationship lists have problems:', ...problems.map(formatProblem)].join('\n'));
+  } else writeOutputs(root, outputs);
   return { concepts: catalog.concepts.length, sources: catalog.sources.length, rules: catalog.rules.length, links: catalog.links.length, granted: granted.sources.length };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv[2] === 'relationships') {
+  try {
+    const { problems } = runRelationshipsCli(process.argv.slice(3), { root: process.cwd() });
+    if (problems.length) {
+      for (const p of problems) console.error(formatProblem(p));
+      process.exitCode = 1;
+    } else console.log('relationships: ok');
+  } catch (error) {
+    console.error(`relationships: ${error.message}`);
+    process.exitCode = 1;
+  }
+} else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const result = await runCli(process.argv.slice(2));
     console.log(`division ontology: ${result.concepts} concepts, ${result.rules} rules, ${result.links} links from ${result.sources} source(s)`);
