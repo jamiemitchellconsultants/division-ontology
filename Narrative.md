@@ -131,6 +131,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [121](#entry-po-vision-for-relationship-master-list) | 2026-12-10 | [PO] Vision for Relationship master list | product | The vision sets five outcomes: a list that consumers find, pin and read at a commit through a documented, versioned contract; complete entries (simple-identifier name, stable IRI, definition, and a required impact direction where "none"… |
 | [122](#entry-analyst-behaviours-for-relationship-master-list) | 2026-12-10 | [Analyst] Behaviours for Relationship master list | product | A claim's relationship resolves to an entry by the entry's IRI, by a steward-reviewed alternative IRI (such as `kit:contains`), or by name under a namespace that the source itself declares in its division configuration. |
 | [123](#entry-architect-structure-for-relationship-master-list) | 2026-12-10 | [Architect] Structure for Relationship master list | product | - [ADR 0053](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/relationship-master-list/architect/docs/adr/0053-publish-the-relationship-master-list-as-versioned-json-in-relationships.md): the list stays as… |
+| [124](#entry-dev-plan-for-relationship-master-list) | 2026-12-10 | [Dev] Plan for Relationship master list | product | - **Increments.** Five increments, with a walking skeleton first: 1. the list contract and checks; 2. the steward review route; 3. resolution in the impact engine; 4. template freedom and neutrality; 5. |
 
 ---
 
@@ -3426,5 +3427,43 @@ Nothing new is deployed, and `dist/catalog.json` is unchanged for every input. C
 ---
 
 AI-Fingerprint: sha256:9da6e7d80d6a
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-dev-plan-for-relationship-master-list"></a>
+
+## Entry 124 — 2026-12-10 — [Dev] Plan for Relationship master list
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The architecture (#398) set the components and ADRs 0053–0057. The build will be run by opencode with a local model, so the plan must settle every name, message, order and test in advance, leaving nothing for the executor to decide.
+
+## Decision
+
+- **Increments.** Five increments, with a walking skeleton first:
+  1. the list contract and checks;
+  2. the steward review route;
+  3. resolution in the impact engine;
+  4. template freedom and neutrality;
+  5. the retired-relationship gap and the consumer contract.
+
+  Every behaviour B1–B27 belongs to exactly one increment. B17 and B23 are P2 but are delivered early, because they share a task with P1 work.
+- **Packaging.** It validates only what a reader needs (`validateForPackaging`), so every existing impact corpus file and expected output stays byte-identical.
+- **Stored models.** No migration is needed: no list has ever been published, so no stored model holds one. The windowed resolver still falls back to legacy `direction` rows.
+- **Starter set.** Its definitions are drafted for steward approval in the build pull request, with `uses` defined against `depends-on`.
+
+## Consequences
+
+- The build stops at each increment boundary with a handoff.
+- The merge policy judges list changes with the default branch's validator on fetched data, never the candidate's code.
+- Parked items #399 (resolution can match two entries) and #400 (a fixed schema) are not addressed. The plan pins the ADR 0057 resolution order with a test, so #399 can change it deliberately later.
+
+---
+
+AI-Fingerprint: sha256:6aaf12c82edb
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
