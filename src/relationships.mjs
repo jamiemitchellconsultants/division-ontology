@@ -98,3 +98,41 @@ export function validateForPackaging(raw) {
   }
   return list;
 }
+
+// B11, B18, B19: what may change between a list and its base version.
+export function compareLists(base, head, file) {
+  const problems = [];
+  const byIri = new Map(head.relationships.filter((e) => text(e?.iri)).map((e) => [e.iri, e]));
+  const byName = new Map(head.relationships.filter((e) => text(e?.name)).map((e) => [e.name, e]));
+  for (const before of base.relationships) {
+    if (!text(before?.iri)) continue;
+    const at = text(before.name) ? before.name : before.iri;
+    const add = (message) => problems.push(problem(file, at, message));
+    const after = byIri.get(before.iri);
+    if (!after) {
+      add(byName.has(before.name) ? 'iri cannot change; retire the entry and add a new one' : 'was deleted; retire it instead');
+      continue;
+    }
+    for (const key of ['name', 'impact']) if (after[key] !== before[key]) add(`${key} cannot change; retire the entry and add a new one`);
+    for (const alt of before.alternativeIris ?? []) if (!(after.alternativeIris ?? []).includes(alt)) add(`alternative IRI ${alt} cannot be removed`);
+    if (before.status === 'retired' && after.status !== 'retired') add('a retired entry cannot become current again');
+    if (before.status === 'current' && after.status === 'retired' && after.definition !== before.definition) add('definition cannot change while the entry is retired');
+  }
+  return problems;
+}
+
+// B21: the test list never shares a name or IRI with the real list.
+export function checkOverlap(real, test) {
+  const problems = [];
+  const names = new Set(real.relationships.filter((e) => text(e?.name)).map((e) => e.name.toLowerCase()));
+  const iris = new Set(real.relationships.flatMap((e) => [e?.iri, ...(Array.isArray(e?.alternativeIris) ? e.alternativeIris : [])]).filter(text));
+  test.relationships.forEach((entry, index) => {
+    if (!isObject(entry)) return;
+    const at = labelOf(entry, index);
+    if (text(entry.name) && names.has(entry.name.toLowerCase())) problems.push(problem(TEST_LIST_PATH, at, 'name is also in the real list'));
+    for (const iri of [entry.iri, ...(Array.isArray(entry.alternativeIris) ? entry.alternativeIris : [])]) {
+      if (text(iri) && iris.has(iri)) problems.push(problem(TEST_LIST_PATH, at, `IRI ${iri} is also in the real list`));
+    }
+  });
+  return problems;
+}
