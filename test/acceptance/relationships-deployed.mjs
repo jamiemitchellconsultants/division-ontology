@@ -213,6 +213,20 @@ async function waitForCheck(repo, sha, name, accept, { minutes = 15, after = '' 
 }
 const jobLog = (repo, run) => gh(['api', `repos/${repo}/actions/jobs/${run.id}/logs`]);
 
+// The supplier's existing fork of the division, or a new one. GitHub creates forks asynchronously and has been
+// seen to answer 500 while doing so, so a refused request is followed by two minutes of looking for the fork.
+async function supplierFork(repo, supplier, token) {
+  const find = () => api(`users/${supplier}/repos?type=owner&per_page=100`, { token })
+    .filter((r) => r.fork).map((r) => api(`repos/${r.full_name}`, { token })).find((r) => r.parent?.full_name === repo);
+  const existing = find();
+  if (existing) return existing;
+  let refused;
+  try { const created = send('POST', `repos/${repo}/forks`, {}, { token }); if (created) return created; }
+  catch (error) { refused = error; }
+  for (let i = 0; i < 24; i++) { await sleep(5000); const fork = find(); if (fork) return fork; }
+  throw refused ?? new Error(`no fork of ${repo} appeared for ${supplier}`);
+}
+
 async function propose(o) {
   const token = o.supplierTokenEnv && process.env[o.supplierTokenEnv];
   if (!token) throw new Error('set the supplier token in the environment variable named by --supplier-token-env');
@@ -233,7 +247,7 @@ async function propose(o) {
 
   let fork, pr, head;
   await step('P1', 'B13, B14: a supplier forks the division and opens a proposal pull request', async () => {
-    fork = send('POST', `repos/${o.repo}/forks`, { default_branch_only: true }, { token }) ?? { full_name: `${supplier}/${upstream.name}` };
+    fork = await supplierFork(o.repo, supplier, token);
     for (let i = 0; i < 30; i++) { try { api(`repos/${fork.full_name}/commits/${base}`, { token }); break; } catch { await sleep(5000); } }
     send('POST', `repos/${fork.full_name}/git/refs`, { ref: `refs/heads/${branch}`, sha: base }, { token });
     const current = api(`repos/${fork.full_name}/contents/${LIST}?ref=${branch}`, { token });
