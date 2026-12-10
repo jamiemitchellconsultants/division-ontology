@@ -116,7 +116,8 @@ internal sealed class OfflineImpactSnapshotReader(ImpactModel model) : IImpactSn
             var id = source.Id;
             yield return new("source", id, id, () => JsonSerializer.Serialize(new
             {
-                source.Commit, source.Status, source.Reason, source.SchemaVersion, source.EvidenceSelectors
+                source.Commit, source.Status, source.Reason, source.SchemaVersion, source.EvidenceSelectors,
+                source.RelationshipNamespace, source.RelationshipDeclaration
             }, Json));
             long nodeSequence = 0;
             foreach (var node in source.Nodes)
@@ -176,6 +177,10 @@ internal sealed class OfflineImpactSnapshotReader(ImpactModel model) : IImpactSn
             yield return Row("master", "", "", master.Identity);
             foreach (var (iri, direction) in master.Directions)
                 yield return new("direction", "", iri, () => JsonSerializer.Serialize(direction, Json));
+            foreach (var (key, rule) in master.Rules)
+                yield return new("relationship", "", key, () => rule.ToJson().ToJsonString());
+            foreach (var (name, iri) in master.Names)
+                yield return new("relationship-name", "", name, () => JsonSerializer.Serialize(iri, Json));
         }
         foreach (var file in model.Bundle.Files)
         {

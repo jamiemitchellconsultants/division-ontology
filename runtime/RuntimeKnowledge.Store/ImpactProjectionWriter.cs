@@ -167,6 +167,10 @@ internal sealed class ImpactProjectionWriter(IBundleObjects objects)
             Append(new("master", "", "", master.GetRawText()));
             foreach (var (iri, direction) in rules.Directions)
                 Append(new("direction", "", iri, Json(direction)));
+            foreach (var (key, rule) in rules.Rules)
+                Append(new("relationship", "", key, rule.ToJson().ToJsonString()));
+            foreach (var (name, iri) in rules.Names)
+                Append(new("relationship-name", "", name, Json(iri)));
         }
 
         foreach (var file in manifest.Files.Where(file => file.Role is "graphEvidence" or "inspectedSource"))
@@ -199,6 +203,7 @@ internal sealed class ImpactProjectionWriter(IBundleObjects objects)
                         case "id": id = reader.Value().GetString(); break;
                         case "commit": commit = reader.Value().GetString(); break;
                         case "evidenceSelectors": metadata[member] = reader.Value(); break;
+                        case "relationshipNamespace" or "relationshipDeclaration": metadata[member] = reader.Value(); break;
                         case "graph":
                             reader.Object(name =>
                             {
