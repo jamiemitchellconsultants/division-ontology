@@ -138,4 +138,64 @@ check() { node "$REPO/src/cli.mjs" relationships check "$@"; }
 
 ## Results
 
-RESULTS_PLACEHOLDER
+### Local build
+
+Machine `M4Mini.local` (Mac mini), Node v26.7.0, revision `5bd012b`, working tree clean, 10 December 2026. `npm run --silent acceptance:relationships` ran the whole repository suite and all 33 acceptance checks, and ended with `PASS — repository tests and relationship master list B1–B27, Q1–Q6`. The impact checks used the .NET engine built from the same revision.
+
+Before the run, two defects were planted to prove the checks can fail: a changed starter direction made B12 fail, and suppressing the retired gap in the windowed trace (`Paths.Windowed.cs`, the code the impact command runs) made B20 fail. Both were reverted.
+
+The executable tests are approved by review of the user phase pull request.
+
+### Deployed
+
+`read` ran from `M4Mini.local` against `jamiemitchellconsultants/division-ontology` at `main` = `08e3346` on 10 December 2026, by Claude (automated): `PASS — 11 deployed checks (read)`.
+
+`propose` (P1–P5) has not run yet. It needs a second GitHub account's token, so the owner runs it as [What to run](#deployed-fork-proposal-mac-mini-two-github-accounts) describes and its results are recorded here.
+
+| Step | Result |
+| --- | --- |
+| R1–R11 | pass |
+| P1–P5 | pending |
+
+### Behaviours
+
+| Id | Local walkthrough | Local executable | Date | Walkthrough by | Deployed |
+| --- | --- | --- | --- | --- | --- |
+| B1 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R1 pass |
+| B2 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R6 pass |
+| B3 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R9 pass |
+| B4 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R10 pass |
+| B5 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | Local only: the deployed division has no registered sources to resolve |
+| B6 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | Local only: no registered or granted sources |
+| B7 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5 pass (published lists) |
+| B8 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5 pass (published lists) |
+| B9 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5 pass (published lists) |
+| B10 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5 pass; P2 pending |
+| B11 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5 pass (against the previous commit) |
+| B12 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R2 pass |
+| B13 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R7 pass; P1, P2 pending |
+| B14 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R6 pass; P1 pending |
+| B15 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R7, R8 pass; P3, P4 pending |
+| B16 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R6 pass; P5 pending |
+| B17 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R6 pass |
+| B18 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | Local only: no entry is retired on main |
+| B19 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5 pass (against the previous commit) |
+| B20 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | Local only: no sources and no retired entries on main |
+| B21 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R3 pass |
+| B22 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R9 pass |
+| B23 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5 pass |
+| B24 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R11 pass |
+| B25 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | Local only: initialisation makes a new division |
+| B26 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R8 pass |
+| B27 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R6 pass |
+
+### Quality attributes
+
+| Id | Kind of check | Local | Date | Run by | Deployed |
+| --- | --- | --- | --- | --- | --- |
+| Q1 | Executable, timed | pass | 10 December 2026 | Claude (automated) | Local only (CI runs the same check on each pull request) |
+| Q2 | Executable inspection | pass | 10 December 2026 | Claude (automated) | R7 pass; P2 pending |
+| Q3 | Executable | pass | 10 December 2026 | Claude (automated) | R1 pass |
+| Q4 | Executable | pass | 10 December 2026 | Claude (automated) | R4 pass |
+| Q5 | Executable inspection | pass | 10 December 2026 | Claude (automated) | R6 pass |
+| Q6 | Executable inspection | pass | 10 December 2026 | Claude (automated) | R6 pass |
