@@ -81,7 +81,7 @@ public sealed class WindowedTraceTests
         Assert.Empty(spill.RemainingFiles);
     }
 
-    public static TheoryData<string> ResolutionCases => new() { "alternative", "declared", "undeclared", "invalid", "legacy" };
+    public static TheoryData<string> ResolutionCases => new() { "alternative", "declared", "undeclared", "invalid", "legacy", "retired" };
 
     [Theory]
     [MemberData(nameof(ResolutionCases))]
@@ -94,6 +94,10 @@ public sealed class WindowedTraceTests
             "declared" => ResolutionTests.Model(ResolutionTests.List(ResolutionTests.Entry("contains", "both"), ResolutionTests.Entry("communicates-with", "none")), alphaNamespace: K),
             "undeclared" => ResolutionTests.Model(ResolutionTests.List(ResolutionTests.Entry("contains", "both"))),
             "invalid" => ResolutionTests.Model(ResolutionTests.List(ResolutionTests.Entry("contains", "both", alternatives: [K + "contains"])), alphaInvalid: true),
+            "retired" => ResolutionTests.Model(ResolutionTests.List(
+                ResolutionTests.Entry("contains", "subject-to-object", "retired", [K + "contains"], replacedBy: "has-part"),
+                ResolutionTests.Entry("has-part", "subject-to-object"),
+                ResolutionTests.Entry("communicates-with", "none", alternatives: [K + "communicates-with"]))),
             _ => TestModels.MakeModel(masterList: new JsonObject { ["schemaVersion"] = 1, ["relationships"] = new JsonArray(new JsonObject { ["iri"] = K + "contains", ["impact"] = "both" }) }),
         };
         var pinned = Paths.Read(model, Start, 3);
