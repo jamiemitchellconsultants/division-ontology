@@ -129,6 +129,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [119](#entry-fix-restore-only-the-traversal-paths-a-page-expands-143) | 2026-12-05 | fix: restore only the traversal paths a page expands (#143) | product | Restore a path only when the page dequeues it for expansion. Share lookups by reference within a request. Count each restoration lookup against the examined budget, and stop the page before a restoration whose worst case would go over it. |
 | [120](#entry-add-a-github-pages-introduction-page) | 2026-12-09 | Add a GitHub Pages introduction page | product | Publish one hand-written static page from a dedicated `site/` folder through an Actions-based Pages deployment. |
 | [121](#entry-po-vision-for-relationship-master-list) | 2026-12-10 | [PO] Vision for Relationship master list | product | The vision sets five outcomes: a list that consumers find, pin and read at a commit through a documented, versioned contract; complete entries (simple-identifier name, stable IRI, definition, and a required impact direction where "none"… |
+| [122](#entry-analyst-behaviours-for-relationship-master-list) | 2026-12-10 | [Analyst] Behaviours for Relationship master list | product | A claim's relationship resolves to an entry by the entry's IRI, by a steward-reviewed alternative IRI (such as `kit:contains`), or by name under a namespace that the source itself declares in its division configuration. |
 
 ---
 
@@ -3366,5 +3367,31 @@ The analyst must decide how a claim's relationship is tied to exactly one list e
 ---
 
 AI-Fingerprint: sha256:aedc5604f133
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-analyst-behaviours-for-relationship-master-list"></a>
+
+## Entry 122 — 2026-12-10 — [Analyst] Behaviours for Relationship master list
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The accepted vision (#394) asks for a governed relationship list that any consumer reads at a commit, with steward-reviewed proposals by fork, retirement without deletion, a test list, and no dependency on a particular consumer. The research showed that the #198 impact engine matches relationships by full IRI, while suppliers using the kit's source graph can only write local names under their own namespace. Governance forbids treating a matching name as proof of the same meaning.
+
+## Decision
+
+A claim's relationship resolves to an entry by the entry's IRI, by a steward-reviewed alternative IRI (such as `kit:contains`), or by name under a namespace that the source itself declares in its division configuration. A granted source's owner makes that declaration alone. A matching name with no declaration stays unlisted. Only a definition's wording changes in place, and alternative IRIs can be added. A change of meaning or direction retires the entry and adds a new one, and retired entries keep resolving, with a `retired-relationship` gap. The starter set is `contains`, `communicates-with`, `depends-on`, `uses`, `implements`, `governs` and `owns`. Inverse pairs are not listed. A new division chooses at creation between the starter set and an empty list. The division does not enforce the list when it syncs the catalog, and `dist/catalog.json` is unchanged. Rejected: matching names in every source, entry-IRI-only matching, deleting unused entries, and changing a direction in place.
+
+## Consequences
+
+The architect chooses the list's location, file format and IRI pattern, keeps or supersedes ADR 0032, and decides whether list changes may share a pull request with other authored changes. Two questions are deliberately left open, untested, for live feedback: what a supplier does when no entry fits (U17), and what happens to a proposal no steward reviews (U20). The impact engine gains a resolution rule and a new gap code.
+
+---
+
+AI-Fingerprint: sha256:45c98bda78d2
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
