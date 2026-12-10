@@ -133,6 +133,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [123](#entry-architect-structure-for-relationship-master-list) | 2026-12-10 | [Architect] Structure for Relationship master list | product | - [ADR 0053](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/relationship-master-list/architect/docs/adr/0053-publish-the-relationship-master-list-as-versioned-json-in-relationships.md): the list stays as… |
 | [124](#entry-dev-plan-for-relationship-master-list) | 2026-12-10 | [Dev] Plan for Relationship master list | product | - **Increments.** Five increments, with a walking skeleton first: 1. the list contract and checks; 2. the steward review route; 3. resolution in the impact engine; 4. template freedom and neutrality; 5. |
 | [125](#entry-dev-build-for-relationship-master-list) | 2026-12-10 | [Dev] Build for Relationship master list | product | Build the plan in `docs/superpowers/plans/relationship-master-list/plan.md` as written, increment by increment. The validator `src/relationships.mjs` is the single source of the list rules. |
+| [126](#entry-dev-build-i2-steward-review-route-for-the-relationship-master-list) | 2026-12-10 | [Dev] Build I2: steward review route for the relationship master list | product | - The merge policy now steward-governs `relationships/master-list.json` and `relationships/test-list.json`. |
 
 ---
 
@@ -3488,3 +3489,27 @@ Build the plan in `docs/superpowers/plans/relationship-master-list/plan.md` as w
 ## Consequences
 
 Pull requests gain a `relationships` CI job, and `npm run check` also checks the lists. Later increments add steward-governed merging of list changes, claim resolution in the impact engine, template initialisation and the consumer contract.
+
+---
+
+<a id="entry-dev-build-i2-steward-review-route-for-the-relationship-master-list"></a>
+
+## Entry 126 — 2026-12-10 — [Dev] Build I2: steward review route for the relationship master list
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+I1 (#404) published the relationship lists and their validator. Suppliers propose relationships from forks, and a pull request's own code must never judge itself. The list also needs steward review before the automation setup is done.
+
+## Decision
+
+- The merge policy now steward-governs `relationships/master-list.json` and `relationships/test-list.json`.
+- For any change to those lists or to `sources.json`, the trusted `pull_request_target` job fetches the head and base files as data through the contents API and runs the default branch's validator on them. Any problem blocks the merge, whatever the reviews say, and is listed in the step summary.
+- CODEOWNERS gives `/relationships/` to the stewards.
+- The pull request template gains a public-safe "Relationship proposal" section.
+- `GOVERNANCE.md` and `docs/relationships.md` state the review rules and the proposal statuses: open is pending, merged is accepted, closed is rejected.
+
+## Consequences
+
+A fork cannot loosen the rules that judge it. List proposals need current steward approval both before and after the automation setup. Unreviewed proposals stay open with no reminder, as decided (U20).
