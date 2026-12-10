@@ -1,4 +1,5 @@
 // Relationship master list rules (feature #387, ADRs 0053–0056). Pure functions: no file or network access, never writes.
+import { parseTurtle } from './rdf.mjs';
 
 export const RELATIONSHIP_LIST_PATH = 'relationships/master-list.json';
 export const TEST_LIST_PATH = 'relationships/test-list.json';
@@ -134,5 +135,29 @@ export function checkOverlap(real, test) {
       if (text(iri) && iris.has(iri)) problems.push(problem(TEST_LIST_PATH, at, `IRI ${iri} is also in the real list`));
     }
   });
+  return problems;
+}
+
+// Every rule a division's lists must meet. readHead/readBase map a repository path to its text, or null when absent.
+// Without readBase (a push, `npm run check`, a division's initialisation commit) nothing is compared (ADR 0055).
+export function checkRelationships({ readHead, readBase = null }) {
+  const problems = [];
+  const { namespace } = JSON.parse(readHead('division.json'));
+  const coreText = readHead('core/ontology.ttl');
+  const coreIris = new Set(coreText ? parseTurtle(coreText, namespace).map((q) => q.subject.value) : []);
+  const lists = new Map();
+  for (const file of [RELATIONSHIP_LIST_PATH, TEST_LIST_PATH]) {
+    const raw = readHead(file);
+    if (raw === null) continue;
+    const parsed = parseList(raw, file);
+    problems.push(...parsed.problems);
+    if (!parsed.list) continue;
+    lists.set(file, parsed.list);
+    problems.push(...validateList(parsed.list, { file, namespace, coreIris }));
+    const baseRaw = readBase ? readBase(file) : null;
+    const base = baseRaw === null ? null : parseList(baseRaw, file).list;
+    if (base) problems.push(...compareLists(base, parsed.list, file));
+  }
+  if (lists.has(RELATIONSHIP_LIST_PATH) && lists.has(TEST_LIST_PATH)) problems.push(...checkOverlap(lists.get(RELATIONSHIP_LIST_PATH), lists.get(TEST_LIST_PATH)));
   return problems;
 }
