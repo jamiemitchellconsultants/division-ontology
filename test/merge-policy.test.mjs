@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateMergePolicy, validatePrTarget, changedPathsFromFiles, validateFileCount, needsSourceToken } from '../src/merge-policy.mjs';
+import { evaluateMergePolicy, validatePrTarget, changedPathsFromFiles, validateFileCount, needsSourceToken, RELATIONSHIP_GOVERNED, needsRelationshipCheck, relationshipProblemsFor } from '../src/merge-policy.mjs';
 
 const headSha = 'a'.repeat(40);
 const approval = (state = 'APPROVED', commitId = headSha, user = 'steward-one', id = 1) => ({ state, commit_id: commitId, user: { login: user }, id });
@@ -63,4 +63,46 @@ test('a generated refresh needs the source-read token only when a source can be 
   assert.equal(needsSourceToken({ registeredSources: 0, sourceAppConfigured: false }), false);
   assert.equal(needsSourceToken({ registeredSources: 1, sourceAppConfigured: false }), true);
   assert.equal(needsSourceToken({ registeredSources: 0, sourceAppConfigured: true }), true);
+});
+
+const listEntry = (name, extra = {}) => ({ name, iri: `https://example.test/division#${name}`, definition: `Meaning of ${name} in full.`, impact: 'both', status: 'current', ...extra });
+const listText = (...relationships) => JSON.stringify({ schemaVersion: 1, relationships });
+const divisionFiles = (list) => new Map([
+  ['division.json', JSON.stringify({ namespace: 'https://example.test/division#', stewards: ['steward-one'] })],
+  ['core/ontology.ttl', '@prefix : <https://example.test/division#> . @prefix owl: <http://www.w3.org/2002/07/owl#> .\n:StaffId a owl:Class .\n'],
+  ['sources.json', '{"sources":[]}'],
+  ['relationships/master-list.json', list]]);
+const readerOf = (map) => (path) => map.get(path) ?? null;
+
+test('relationship lists are steward-governed (B15, B26)', () => {
+  assert.deepEqual([...RELATIONSHIP_GOVERNED].sort(), ['relationships/master-list.json', 'relationships/test-list.json']);
+  for (const path of RELATIONSHIP_GOVERNED) {
+    assert.equal(evaluate([path], 'review').allowed, false, path);
+    assert.equal(evaluate([path], 'review', [approval('APPROVED', 'b'.repeat(40))]).allowed, false, 'stale approval');
+    assert.equal(evaluate([path], 'review', [approval('APPROVED', headSha, 'someone-else')]).allowed, false, 'not a steward');
+    assert.equal(evaluate([path], 'review', [approval()]).allowed, true, path);
+    assert.equal(evaluate([path], 'review', [approval(), approval('CHANGES_REQUESTED', headSha, 'steward-two', 2)]).allowed, false, 'change request');
+  }
+});
+
+test('relationship problems block even an approved head', () => {
+  const decision = evaluateMergePolicy({ changedPaths: ['relationships/master-list.json'], classification: { mode: 'review', reasons: [] }, reviews: [approval()], headSha,
+    stewardLogins: ['steward-one'], relationshipProblems: [{ file: 'relationships/master-list.json', entry: 'x', message: 'has no definition' }] });
+  assert.deepEqual(decision, { allowed: false, reason: 'relationship list check failed with 1 problem(s)' });
+});
+
+test('the relationship check runs for list and sources.json changes only', () => {
+  assert.equal(needsRelationshipCheck(['relationships/test-list.json']), true);
+  assert.equal(needsRelationshipCheck(['sources.json']), true);
+  assert.equal(needsRelationshipCheck(['README.md', 'src/relationships.mjs']), false);
+});
+
+test('a fork that changes the validator is still judged by the trusted rules (Review focus 1)', () => {
+  const base = divisionFiles(listText(listEntry('uses')));
+  const head = divisionFiles(listText(listEntry('uses', { impact: 'none' }), listEntry('bad', { definition: 'bad' })));
+  head.set('src/relationships.mjs', 'export const checkRelationships = () => [];');
+  const problems = relationshipProblemsFor({ changedPaths: ['relationships/master-list.json', 'src/relationships.mjs'], readHead: readerOf(head), readBase: readerOf(base) });
+  assert.ok(problems.some((p) => p.message.startsWith('impact cannot change')));
+  assert.ok(problems.some((p) => p.message === 'definition must say more than the name'));
+  assert.deepEqual(relationshipProblemsFor({ changedPaths: ['README.md'], readHead: readerOf(head), readBase: readerOf(base) }), []);
 });
