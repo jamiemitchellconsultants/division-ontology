@@ -49,7 +49,7 @@ unset FORK_GH_TOKEN
 
 Expected: `PASS — 5 deployed checks (propose)`. The run takes about 10 minutes, most of it waiting for the merge policy after the steward's approval. It leaves the supplier's fork in place.
 
-If the supplier account cannot fork, add `--same-repo`: the supplier, who then needs write access, pushes the proposal branch to the division itself, and the run leaves that branch in place. If the supplier account cannot open pull requests either, a steward opens one from a branch an earlier run pushed, with `--existing-branch acceptance-387-<stamp>` and no supplier token. The approval step P4 is then not run, because GitHub does not let an author approve their own pull request.
+Fallbacks, used only if GitHub refuses the supplier account: if it cannot fork, add `--same-repo`: the supplier, who then needs write access, pushes the proposal branch to the division itself, and the run leaves that branch in place. If the supplier account cannot open pull requests either, a steward opens one from a branch an earlier run pushed, with `--existing-branch acceptance-387-<stamp>` and no supplier token. The approval step P4 is then not run, because GitHub does not let an author approve their own pull request.
 
 ## Walkthroughs
 
@@ -152,18 +152,20 @@ The executable tests are approved by review of the user phase pull request.
 
 `read` ran from `M4Mini.local` against `jamiemitchellconsultants/division-ontology` at `main` = `08e3346` on 10 December 2026, by Claude (automated): `PASS — 11 deployed checks (read)`.
 
-`propose` ran on 10 December 2026 from `M4Mini.local`. The second account could push a branch but GitHub refused, with HTTP 500, both to fork the division for it (through the API and in the browser) and to open a pull request from its branch. So the supplier account pushed the proposal branch `acceptance-387-20261210171531` to the division, and the steward `jamiemitchellconsultants` opened [#415](https://github.com/jamiemitchellconsultants/division-ontology/pull/415) from it with `--existing-branch`, run by Claude (automated).
+`propose` ran on 10 December 2026 from `M4Mini.local`, with `james-mitchell-ba` as the supplier and `jamiemitchellconsultants` as the reviewing steward, run by the owner. The supplier forked the division (`james-mitchell-ba/division-ontologyrt`) and opened [#416](https://github.com/jamiemitchellconsultants/division-ontology/pull/416) from the fork.
 
 | Step | Result | Evidence |
 | --- | --- | --- |
 | R1–R11 | pass | `PASS — 11 deployed checks (read)` |
-| P1 | pass | #415 opened from the supplier's branch; no fork (see above) |
-| P2 | pass | `merge-policy` failed on head `74b93bb` and logged `relationships/master-list.json: acceptance-cites-20261210171531: definition must say more than the name`. The run itself reported a failure because `gh` refused to print the job log's colour codes; the script now allows and strips them, and its exact check passes on the same log. |
-| P3 | pass | After the fix, `merge-policy` on head `30f8457` logged `current head needs division steward approval`, and the `relationships` CI job passed. Same script fix as P2. |
-| P4 | not run | The author is the only steward who could approve; B15's approval path rests on the local check. |
-| P5 | pass | #415 closed without merging, with the reason in a comment; the entry is not on `main`. |
+| P1 | pass | #416 opened from the supplier's fork |
+| P2 | pass | `merge-policy` failed on the fork's first head and named `definition must say more than the name`; the run started with no workflow approval |
+| P3 | pass | After the fix, `merge-policy` asked for steward approval on head `6687b09`, and the `relationships` CI job passed |
+| P4 | pass | The steward approved `6687b09`. The automation setup is not done in this repository, so `review-recheck` is disabled and could not apply the approval; the script reported a failure after 15 minutes. Rerunning the `merge-policy` run, as the runbook now says to do before setup, gave `current head approved by division steward` (attempt 2 of run 48604525789). The script now reruns the check itself when the poller cannot be started. |
+| P5 | pass | #416 closed without merging, with the reason in a comment; the entry is not on `main` |
 
-Not covered in the deployed environment, at the owner's decision on 10 December 2026: a pull request from a fork (B13 rests on the local check and R7), a run needing no workflow approval from an external contributor (the author has write access; Q2 rests on R7), and a steward's approval making `merge-policy` pass (B15 rests on the local check). The branch `acceptance-387-20261210171531` was left in the division repository.
+An earlier attempt, before the supplier account could fork or open pull requests (GitHub returned HTTP 500 for both until it was fixed on GitHub's side), ran as [#415](https://github.com/jamiemitchellconsultants/division-ontology/pull/415) from a branch in the division, opened by the steward. It passed P1, P2, P3 and P5, with P4 not run, and is superseded by #416.
+
+The run does not show an external contributor's pull request needing no workflow approval: the supplier has write access, so `merge-policy` and the CI job ran without approval anyway. For an external contributor, `merge-policy` runs on `pull_request_target` without approval and the CI job may wait for it (Q2, R7). The fork, and the branches `acceptance-387-20261210171531` in the division and `acceptance-387-20261210172718` in the fork, were left in place.
 
 ### Behaviours
 
@@ -181,9 +183,9 @@ Not covered in the deployed environment, at the owner's decision on 10 December 
 | B10 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5, P2 pass |
 | B11 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R5 pass (against the previous commit) |
 | B12 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R2 pass |
-| B13 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R7, P1, P2 pass; no fork (local only) |
+| B13 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R7, P1, P2 pass (from a fork) |
 | B14 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R6, P1 pass |
-| B15 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R7, R8, P3 pass; P4 not run (approval path local only) |
+| B15 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R7, R8, P3, P4 pass |
 | B16 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R6, P5 pass |
 | B17 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | R6 pass |
 | B18 | Automated: pass | pass | 10 December 2026 | Claude (automated), at the owner's direction | Local only: no entry is retired on main |

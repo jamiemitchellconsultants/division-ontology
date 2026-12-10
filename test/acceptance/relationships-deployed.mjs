@@ -299,7 +299,14 @@ async function propose(o) {
   else await step('P4', 'B15: a current steward approval lets the merge policy pass', async () => {
     const approvedAt = new Date().toISOString();
     send('POST', `repos/${o.repo}/pulls/${pr.number}/reviews`, { event: 'APPROVE', commit_id: head, body: 'Acceptance run for #387: approving to check the merge policy.' });
-    try { gh(['workflow', 'run', 'review-recheck.yml', '--repo', o.repo]); } catch { /* the five-minute schedule rechecks anyway */ }
+    // After the automation setup the review-recheck poller applies the approval; before it, or with the poller disabled,
+    // the steward reruns the merge-policy check, as the runbook says.
+    try { gh(['workflow', 'run', 'review-recheck.yml', '--repo', o.repo]); }
+    catch {
+      const latest = api(`repos/${o.repo}/commits/${head}/check-runs?check_name=merge-policy&per_page=100`).check_runs
+        .sort((a, b) => (a.completed_at ?? '').localeCompare(b.completed_at ?? '')).at(-1);
+      gh(['run', 'rerun', String(api(`repos/${o.repo}/actions/jobs/${latest.id}`).run_id), '--repo', o.repo]);
+    }
     const run = await waitForCheck(o.repo, head, 'merge-policy', (r) => r.conclusion === 'success', { after: approvedAt });
     return run.html_url;
   });

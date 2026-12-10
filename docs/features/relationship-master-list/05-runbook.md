@@ -28,11 +28,13 @@ Publishing is merging. A change to `relationships/master-list.json` or `relation
 
    Expected: `test`, `ai-fingerprint` and `merge-policy`.
 2. Confirm that the stewards in `division.json` own `/relationships/` in `.github/CODEOWNERS`. Before the [automation setup](../../automation-setup.md), code-owner review is what requires a steward.
-3. Confirm that `.github/workflows/review-recheck.yml` is enabled, so a steward's approval is picked up within five minutes:
+3. Know how an approval reaches `merge-policy`. The check runs when a pull request is opened, pushed or edited. After the [automation setup](../../automation-setup.md), the `review-recheck` workflow reruns it every five minutes, so an approval takes effect on its own. Before that setup, or while `review-recheck` is disabled, the steward reruns the check after approving:
 
    ```bash
-   gh workflow view review-recheck.yml --repo jamiemitchellconsultants/division-ontology
+   gh run rerun "$(gh api "repos/jamiemitchellconsultants/division-ontology/commits/<head sha>/check-runs?check_name=merge-policy" --jq '.check_runs[0].details_url' | sed 's#.*/runs/\([0-9]*\)/.*#\1#')" --repo jamiemitchellconsultants/division-ontology
    ```
+
+   On 10 December 2026 the setup was not done: there were no Actions variables or secrets, and `review-recheck` and `sync-catalog` were disabled.
 
 **A new division from the template.** Run `node scripts/init-division.mjs --namespace <namespace> --steward <login> [--steward <login>] [--empty-relationship-list]` as [Agents start here](../../agents-start-here.md) describes. It rewrites both lists into the new namespace, or with `--empty-relationship-list` writes a real list with no entries. Run `node src/cli.mjs relationships check`; expected: `relationships: ok`. Commit the result directly as the initialisation commit, not as a pull request.
 
@@ -56,7 +58,7 @@ Publishing is merging. A change to `relationships/master-list.json` or `relation
 
 | Symptom | Action |
 | --- | --- |
-| `merge-policy` still fails after a steward approved | Run `gh workflow run review-recheck.yml --repo jamiemitchellconsultants/division-ontology`, or wait five minutes. The approval must be on the current head commit. |
+| `merge-policy` still fails after a steward approved | The approval must be on the current head commit. After the automation setup, wait five minutes or run `gh workflow run review-recheck.yml --repo jamiemitchellconsultants/division-ontology`. Before it, rerun the failed `merge-policy` run from the pull request's Checks tab, or with `gh run rerun <run id>` (Deploy, step 3). |
 | A fork's `relationships` job waits for approval | Expected for first-time external contributors. `merge-policy` still checks the lists without approval. A steward may approve the run for earlier feedback. |
 | An entry merged with a wrong definition | Open a pull request that rewords the definition. A steward approves it. |
 | An entry merged with a wrong name, IRI or direction | Retire it with `replacedBy` naming a new, correct entry in the same pull request. Entries are never deleted, so reverting the merge is refused by the check. |
