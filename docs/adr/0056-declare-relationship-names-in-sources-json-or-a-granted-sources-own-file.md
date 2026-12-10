@@ -20,14 +20,14 @@ The declaration has one shape wherever it appears:
 "relationshipNames": [ { "division": "<division namespace>", "namespace": "<N>" } ]
 ```
 
-- **Registered source:** an optional `relationshipNames` field on its `sources.json` entry. `loadSources` validates it, so an invalid declaration fails `npm run check` and the merge policy at review time.
+- **Registered source:** an optional `relationshipNames` field on its `sources.json` entry. `loadSources` ignores the field and never throws because of it, so the catalog build and the sync are unaffected by any declaration. The relationships check validates it with the list validator (ADR 0055). An invalid declaration fails the CI job and the merge policy at review time, before it can merge.
 - **Granted source:** an optional file at the source repository's root, `.division-relationships.json`, containing `{ "schemaVersion": 1, "relationshipNames": [ … ] }`. It is never read by the catalog sync, and `parseImportConfiguration` is unchanged.
 - **Reading.** The impact packager reads the declaration while it builds a snapshot. For a registered source it uses `sources.json` at the catalog commit. For a granted source it reads `.division-relationships.json` from the verified checkout at the source commit the catalog records. It keeps the entry whose `division` equals this division's namespace and passes its `namespace` into the impact input for that source (ADR 0057).
-- **Validity.** `namespace` must be an HTTP IRI, and must not be the core namespace or another source's namespace (B6). A granted file that is invalid, or names this division twice, is ignored for resolution, and the engine reports an `invalid-relationship-declaration` gap for that source. A missing file is not a gap.
+- **Validity.** `namespace` must be an HTTP IRI, and must not be the core namespace or another source's namespace (B6). An invalid declaration, whether a granted file or a registered entry that reached `main` some other way, is ignored for resolution, and the engine reports an `invalid-relationship-declaration` gap for that source. The source itself stays valid (B6). A missing file is not a gap.
 
 ## Consequences
 
-- `dist/catalog.json`, the sync and granted-source import status are unchanged for every input (B4).
+- `dist/catalog.json`, the sync and import status are unchanged for every input, including an invalid declaration (B4, B6).
 - A division on an older template ignores `.division-relationships.json` entirely (U21).
 - A granted source's declaration takes effect at the source commit the catalog has already published, so it reaches the engine with the next catalog refresh that moves that source's commit.
 
@@ -36,3 +36,4 @@ The declaration has one shape wherever it appears:
 - **A key in `.division-ontology.json`.** It would mark the source invalid in older divisions. Rejected by the user (U21).
 - **A declaration inside the kit's source graph.** The kit's graph cannot name the division, and changing the kit is out of scope. Rejected (U7).
 - **Record the declaration in the catalog.** That would change `dist/catalog.json`. Rejected (B4).
+- **Validate registered declarations in `loadSources`.** The catalog build and the sync share `loadSources`, so an invalid declaration would fail every build, not just the review. Rejected (B6).
