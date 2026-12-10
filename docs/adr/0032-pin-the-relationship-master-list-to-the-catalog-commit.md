@@ -1,7 +1,8 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-26
 feature: 198
+superseded-by: 0053
 ---
 
 # 0032 — Pin the relationship master list to the catalog commit

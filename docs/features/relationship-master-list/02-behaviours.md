@@ -77,11 +77,12 @@ Matching names is exact and case-sensitive for resolution. Uniqueness checks (B9
 
 #### B6 — A source declares that it uses the division's relationship names (P1)
 
-**Given** a source's configuration in the division (its `sources.json` entry for a registered source, or its `.division-ontology.json` for a granted source), **when** it carries a RelationshipNameDeclaration, **then** the declaration names the division by its namespace and gives the namespace N under which the source writes relationship names. N must be an HTTP IRI. It may not be the core namespace or another source's namespace.
+**Given** a source's RelationshipNameDeclaration (in its `sources.json` entry for a registered source, or in its own declaration file at the root of a granted source's repository, kept apart from `.division-ontology.json`), **when** the declaration is read, **then** the declaration names the division by its namespace and gives the namespace N under which the source writes relationship names. N must be an HTTP IRI. It may not be the core namespace or another source's namespace.
 
 - A registered source's declaration is reviewed with its registration, under steward approval. A granted source's owner declares it without steward approval, as for the rest of the grant.
 - An invalid declaration is reported, and that source's relationships are resolved as if it had no declaration. For the same inputs, `dist/catalog.json` is unchanged (B4).
 - A source configuration without a declaration stays valid.
+- A granted source's `.division-ontology.json` is unchanged by this feature. A division running an older copy of the template ignores the declaration file, so adding one never makes the source invalid there.
 
 ### Outcome 2 — Every relationship is complete and unambiguous
 
@@ -242,7 +243,7 @@ It is written for consumers in general. A division that changes its list's locat
 | U4 | What is in the starter set? | **User:** the two kit relationships with their kit IRIs as alternatives, plus `depends-on`, `uses`, `implements`, `governs` and `owns`, covering every impact direction (B12). In review, the user confirmed that the seven are enough for day one, keeping `uses` and `depends-on` as separate entries. |
 | U5 | Are inverse pairs allowed? | **Analyst's call:** no. Each meaning is listed once, and a claim reverses subject and object instead. Stewards decline inverses and synonyms in review (B17). Not checked mechanically, because meaning cannot be compared by a check. |
 | U6 | Does a retirement record a reason and a partial ("consider") replacement? | **Analyst's call:** an optional reason and an optional exact replacement only (B18). A partial replacement is deferred: it can be added later as an optional field without changing the format version (B2). |
-| U7 | Does the declaration live in the kit's source graph, or in the source's division configuration? | **Analyst's call:** in the division configuration (B6). The kit's graph cannot name the division, and changing the kit is out of scope. The declaration names the division, because a granted source's `.division-ontology.json` is read by every division it is granted to. |
+| U7 | Does the declaration live in the kit's source graph, or in the source's division configuration? | **Analyst's call:** outside the kit's graph (B6). The kit's graph cannot name the division, and changing the kit is out of scope. The declaration names the division, because a granted source's files are read by every division it is granted to. Where a granted source keeps it was changed by U21. |
 | U8 | Do name matches for resolution ignore case? | **Analyst's call:** no, resolution is exact. Uniqueness ignores case, so no two entries can differ only by case (B5, B9). |
 | U9 | Does the division enforce the list on its sources when it syncs the catalog? | **Analyst's call:** no. Enforcing it would change what the catalog publishes, which the vision rules out. The list is enforced by its consumers, such as the impact engine (B8 gap) and any supplier's own gate. Deferred as out of scope. |
 | U10 | What must a proposal contain, given that suppliers' evidence may be private? | **Analyst's call:** the entry, why nothing fits, one example claim in general terms and any near-match considered. No private evidence, and the example may be invented (B14, Q5). |
@@ -256,6 +257,7 @@ It is written for consumers in general. A division that changes its list's locat
 | U18 | Does a granted source's owner add a RelationshipNameDeclaration alone, or must stewards see or approve it? | **User:** the owner declares alone, as for the rest of the grant. No steward review or notification is needed (B6). |
 | U19 | Can a live division remove an entry that no claim has ever used? | **User:** no. Retiring is enough. Unused entries are retired like any other, stay visible as retired, and their names and IRIs are not reused (B18, B19). |
 | U20 | What happens to a proposal that no steward reviews for a long time: an expected review time, reminders, or a stale state? | **User: deferred, deliberately left open.** No behaviour prescribes it and no test covers it. It will be revisited from live feedback. An open pull request stays pending (B16). |
+| U21 | Does a granted source keep its declaration in `.division-ontology.json`, which today rejects unknown keys in every division the source is granted to, including divisions on an older copy of the template? | **User,** during the architect phase on 10 December 2026: in its own file, so `.division-ontology.json` and older divisions are unaffected. B6 was edited in place, without pushback, at the user's instruction. |
 
 ## Terms
 
