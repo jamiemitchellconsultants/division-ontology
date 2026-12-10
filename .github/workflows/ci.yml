@@ -20,6 +20,26 @@ jobs:
       - run: dotnet restore runtime/RuntimeKnowledge.Impact.Cli --locked-mode
       - run: npm ci --ignore-scripts
       - run: npm test
+  relationships:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Check relationship lists
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE_SHA" ]; then
+            node src/cli.mjs relationships check --base "$BASE_SHA"
+          else
+            node src/cli.mjs relationships check
+          fi
   api-contract:
     runs-on: ubuntu-latest
     steps:

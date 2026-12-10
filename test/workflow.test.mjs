@@ -92,3 +92,15 @@ test('the source-read token never authenticates git against the division reposit
   // The build step reads source repositories, which is what the source token is for.
   assert.match(steps.find((step) => step.id === 'build').env.GH_SOURCE_TOKEN, /steps\.source-token\.outputs\.token/);
 });
+
+test('CI checks relationship lists against the pull request base, read-only and without secrets', () => {
+  const text = readFileSync(join(import.meta.dirname, '../.github/workflows/ci.yml'), 'utf8');
+  const ci = YAML.parse(text);
+  assert.deepEqual(ci.permissions, { contents: 'read' });
+  const job = ci.jobs.relationships;
+  assert.equal(job.steps[0].with['fetch-depth'], 0);
+  const run = job.steps.find((s) => s.name === 'Check relationship lists');
+  assert.equal(run.env.BASE_SHA, '${{ github.event.pull_request.base.sha }}');
+  assert.match(run.run, /relationships check --base "\$BASE_SHA"/);
+  assert.ok(!JSON.stringify(job).includes('secrets.'));
+});
