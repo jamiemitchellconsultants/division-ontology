@@ -4,7 +4,7 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
 :_meta a owl:Ontology ;
-    owl:versionInfo "0.6.0" .
+    owl:versionInfo "0.7.0" .
 
 # Scope and source evidence for the following traversal paging concepts:
 # docs/features/traversal-cursor-pagination/01-vision.md, outcomes 1, 4 and 6;
@@ -112,3 +112,32 @@
 :GraphArrangement a owl:Class ;
     rdfs:label "GraphArrangement" ;
     rdfs:comment "A named, saved picture of the knowledge graph around a focus entity: its traversal direction, viewport, and the position of every entity drawn when it was saved, referenced by published identity rather than copied. It is personal to the reader who saved it, or shared by a workspace manager; one shared arrangement may be marked as the default for its focus entity. Reopening it restores saved positions, places newer entities around them and leaves out entities no longer available." .
+
+# Scope and source evidence for the following relationship master list concepts:
+# docs/features/relationship-master-list/01-vision.md, outcomes 1–5;
+# docs/features/relationship-master-list/02-behaviours.md, Terms and B1–B27.
+# These definitions add no equivalence links and change no existing term meaning.
+
+:RelationshipMasterList a owl:Class ;
+    rdfs:label "RelationshipMasterList" ;
+    rdfs:comment "The division's governed, versioned list of the relationships that source graph claims may use, published at a documented location and read at a commit. It holds every RelationshipEntry, current and retired, and states the version of its format." .
+
+:RelationshipEntry a owl:Class ;
+    rdfs:label "RelationshipEntry" ;
+    rdfs:comment "One relationship in a RelationshipMasterList: a simple-identifier name, a stable IRI under the division's namespace, a definition, an ImpactDirection, a status of current or retired, and optionally steward-reviewed alternative IRIs that mean exactly the same relationship. Its name, IRI and direction never change; a retired entry is kept, may name a current replacement, and its name and IRI are never reused." .
+
+:ImpactDirection a owl:Class ;
+    rdfs:label "ImpactDirection" ;
+    rdfs:comment "Which way a change travels along a relationship: subject-to-object (a change to the subject may affect the object), object-to-subject (a change to the object may affect the subject), both, or none. None is a reviewed decision that no impact travels, not a gap." .
+
+:RelationshipNameDeclaration a owl:Class ;
+    rdfs:label "RelationshipNameDeclaration" ;
+    rdfs:comment "A statement in a source's division configuration that names one division and the namespace under which the source writes relationship names, so that a claim relationship made of that namespace and an entry's name resolves to that division's RelationshipEntry. Without it, a matching name never resolves." .
+
+:RelationshipProposal a owl:Class ;
+    rdfs:label "RelationshipProposal" ;
+    rdfs:comment "A pull request to the division repository, usually from a supplier's fork, that adds a RelationshipEntry or changes one only in the ways allowed in place. Division stewards decide it: merged means accepted, closed without merging means rejected, open means pending." .
+
+:TestRelationshipList a owl:Class ;
+    rdfs:label "TestRelationshipList" ;
+    rdfs:comment "A small published list in the same format as the RelationshipMasterList, at its own documented location, for consumers' acceptance runs. None of its names or IRIs appears in the real list, and it is never read as the division's list." .
