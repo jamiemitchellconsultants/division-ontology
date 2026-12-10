@@ -46,6 +46,13 @@ public static partial class Paths
                 ["code"] = "no-relationship-master-list",
                 ["reason"] = "Impact direction is assumed from subject to object; no relationship master list is defined"
             };
+        else
+            foreach (var sourceId in model.MasterList.InvalidDeclarationSources)
+                yield return new JsonObject
+                {
+                    ["code"] = "invalid-relationship-declaration", ["sourceId"] = sourceId,
+                    ["reason"] = "The source's relationship name declaration is invalid, so its relationship names are not resolved"
+                };
     }
 
     // Validating and freezing one record re-trace the same traces (ADR 0035). Within a scope that one request or
@@ -271,7 +278,8 @@ public static partial class Paths
             var relationship = assertion["relationship"]!.GetValue<string>();
             // Assertion IRIs are unique only within a source.
             var iri = source.Id + "\u0000" + assertion["iri"]!.GetValue<string>();
-            switch (model.MasterList.Impact(relationship))
+            var rule = model.MasterList.Resolve(source.Id, relationship);
+            switch (rule?.Impact)
             {
                 case null:
                     if (!walk.Unlisted.TryGetValue(relationship, out var unlisted))

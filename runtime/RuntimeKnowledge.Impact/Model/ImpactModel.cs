@@ -110,6 +110,8 @@ public sealed class ImpactModel
             var schemaVer = graph["schemaVersion"] as JsonValue;
             var schemaVersionVal = schemaVer?.GetValue<int?>();
             var evidenceSelectors = src["evidenceSelectors"] as JsonObject;
+            var relationshipNamespace = (string?)src["relationshipNamespace"];
+            var relationshipDeclaration = (string?)src["relationshipDeclaration"];
 
             var nodes = new List<JsonObject>();
             foreach (var n in graph["nodes"]!.AsArray()) nodes.Add(n!.DeepClone()!.AsObject());
@@ -128,7 +130,7 @@ public sealed class ImpactModel
             foreach (var c in graph["coverage"]!.AsArray()) coverage.Add(c!.DeepClone()!.AsObject());
 
             sources.Add(new SourceModel(id, commit, evidenceSelectors, status, reason, schemaVersionVal,
-                nodes, assertions, evidence, coverage, nodeMap, evidenceMap));
+                relationshipNamespace, relationshipDeclaration, nodes, assertions, evidence, coverage, nodeMap, evidenceMap));
         }
 
         var concepts = new List<JsonObject>();
@@ -176,6 +178,10 @@ public sealed class SourceModel
     public string Status { get; }
     public string? Reason { get; }
     public int? SchemaVersion { get; }
+    /// <summary>The namespace this source declared for the division's relationship names (B6), or null.</summary>
+    public string? RelationshipNamespace { get; }
+    /// <summary>"invalid" when the source's relationship name declaration is invalid (B6), or null.</summary>
+    public string? RelationshipDeclaration { get; }
     public IReadOnlyList<JsonObject> Nodes { get; }
     public IReadOnlyList<JsonObject> Assertions { get; }
     public IReadOnlyList<JsonObject> Evidence { get; }
@@ -185,12 +191,14 @@ public sealed class SourceModel
 
     public SourceModel(string id, string commit, JsonObject? evidenceSelectors,
         string status, string? reason, int? schemaVersion,
+        string? relationshipNamespace, string? relationshipDeclaration,
         IReadOnlyList<JsonObject> nodes, IReadOnlyList<JsonObject> assertions,
         IReadOnlyList<JsonObject> evidence, IReadOnlyList<JsonObject> coverage,
         Dictionary<string, JsonObject> nodeMap, Dictionary<string, JsonObject> evidenceMap)
     {
         Id = id; Commit = commit; EvidenceSelectors = evidenceSelectors;
         Status = status; Reason = reason; SchemaVersion = schemaVersion;
+        RelationshipNamespace = relationshipNamespace; RelationshipDeclaration = relationshipDeclaration;
         Nodes = nodes; Assertions = assertions; Evidence = evidence; Coverage = coverage;
         _nodes = nodeMap; _evidence = evidenceMap;
     }
