@@ -29,10 +29,25 @@ for (const [name, bad] of [
   ['wrong schema', { schemaVersion: 2, relationships: [] }],
   ['unknown impact', { schemaVersion: 1, relationships: [{ iri: 'x', impact: 'sometimes' }] }],
   ['duplicate iri', { schemaVersion: 1, relationships: [{ iri: 'x', impact: 'none' }, { iri: 'x', impact: 'both' }] }],
-  ['missing iri', { schemaVersion: 1, relationships: [{ impact: 'none' }] }]]) {
+  ['missing iri', { schemaVersion: 1, relationships: [{ impact: 'none' }] }],
+  ['bad name', { schemaVersion: 1, relationships: [{ iri: 'x', impact: 'none', name: '1bad' }] }]]) {
   test(`an invalid list fails packaging: ${name}`, () => withPilotFixture(f => {
     f.writeDivision('relationships/master-list.json', JSON.stringify(bad));
     const catalogCommit = f.commitDivision('bad list');
     assert.throws(() => loadMasterList({ divisionRoot: f.divisionRoot, catalogCommit }), /invalid relationship master list/);
   }));
 }
+
+test('the test list is never packaged as the division list (B22)', () => withPilotFixture(f => {
+  f.writeDivision('relationships/test-list.json', JSON.stringify(list));
+  const catalogCommit = f.commitDivision('test list only');
+  assert.equal(loadMasterList({ divisionRoot: f.divisionRoot, catalogCommit }), null);
+}));
+
+test('a full-format list with names and alternatives packages', () => withPilotFixture(f => {
+  f.writeDivision('relationships/master-list.json', JSON.stringify({ schemaVersion: 1, relationships: [
+    { name: 'contains', iri: 'https://example.test/division#contains', definition: 'Whole to part.', impact: 'subject-to-object', status: 'current', alternativeIris: ['https://ontology-kit.dev/schema#contains'] },
+    { name: 'old', iri: 'https://example.test/division#old', definition: 'Retired example.', impact: 'none', status: 'retired', replacedBy: 'contains' }] }));
+  const catalogCommit = f.commitDivision('full list');
+  assert.equal(loadMasterList({ divisionRoot: f.divisionRoot, catalogCommit }).identity.status, 'listed');
+}));
