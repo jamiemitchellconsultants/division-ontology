@@ -59,7 +59,7 @@
     {
       "name": "acceptance-cites-20261210172718",
       "iri": "https://github.com/jamiemitchellconsultants/division-ontology#acceptance-cites-20261210172718",
-      "definition": "acceptance-cites-20261210172718",
+      "definition": "The subject refers to the object as a source of authority or evidence.",
       "impact": "object-to-subject",
       "status": "current"
     }
