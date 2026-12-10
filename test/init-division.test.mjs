@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initDivision } from '../scripts/init-division.mjs';
 import { loadDivision } from '../src/division.mjs';
+import { runRelationshipsCheck } from '../src/cli.mjs';
 
 const templateOnlyTests = ['test/template.test.mjs', 'test/init-division.test.mjs'];
-const copied = ['core', 'links', 'sources.json', 'division.json', '.github/CODEOWNERS', 'narrative', 'Narrative.md', 'docs', 'dist', 'runtime/openapi', ...templateOnlyTests];
+const copied = ['core', 'links', 'relationships', 'sources.json', 'division.json', '.github/CODEOWNERS', 'narrative', 'Narrative.md', 'docs', 'dist', 'runtime/openapi', ...templateOnlyTests];
 const namespace = 'https://example.test/sales-division#';
 const args = ['--namespace', namespace, '--steward', 'sales-steward', '--steward', 'sales-deputy'];
 
@@ -63,4 +64,50 @@ test('initialisation requires a namespace and at least one steward', async () =>
   await assert.rejects(initDivision(['--steward', 'sales-steward'], { root: tmpdir() }), /usage/);
   await assert.rejects(initDivision(['--namespace', namespace], { root: tmpdir() }), /usage/);
   await assert.rejects(initDivision(['--namespace', 'http://insecure.test#', '--steward', 'a'], { root: tmpdir() }), /namespace/);
+});
+
+const lists = ['relationships/master-list.json', 'relationships/test-list.json'];
+const entries = (root, path) => JSON.parse(readFileSync(join(root, path), 'utf8')).relationships;
+
+test('B25: initialisation moves both lists to the new namespace and they pass their checks', async () => {
+  const root = templateCopy();
+  const template = loadDivision('.');
+  try {
+    await initDivision(args, { root });
+    for (const path of lists) {
+      const text = readFileSync(join(root, path), 'utf8');
+      assert.ok(!text.includes(template.namespace), path);
+      assert.ok(entries(root, path).every((e) => e.iri === namespace + e.name), path);
+    }
+    assert.equal(entries(root, 'relationships/master-list.json').length, 7);
+    assert.deepEqual(runRelationshipsCheck({ root }), []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('B25: the empty-list setup leaves a real list with no entries and keeps the test list', async () => {
+  const root = templateCopy();
+  try {
+    await initDivision([...args, '--empty-relationship-list'], { root });
+    assert.equal(readFileSync(join(root, 'relationships/master-list.json'), 'utf8'), '{\n  "schemaVersion": 1,\n  "relationships": []\n}\n');
+    assert.equal(entries(root, 'relationships/test-list.json').length, 6);
+    assert.deepEqual(runRelationshipsCheck({ root }), []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('initialisation tolerates already-empty or missing lists (Review focus 5)', async () => {
+  const root = templateCopy();
+  try {
+    writeFileSync(join(root, 'relationships/master-list.json'), '{"schemaVersion":1,"relationships":[]}\n');
+    rmSync(join(root, 'relationships/test-list.json'));
+    await initDivision(args, { root });
+    assert.deepEqual(entries(root, 'relationships/master-list.json'), []);
+    assert.ok(!existsSync(join(root, 'relationships/test-list.json')));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('the setup guide offers the empty list and says to commit initialisation directly', () => {
+  const guide = readFileSync('docs/agents-start-here.md', 'utf8');
+  assert.ok(guide.includes('Start with an empty relationship list'));
+  assert.ok(guide.includes('--empty-relationship-list'));
+  assert.ok(guide.includes('Commit the initialisation directly; do not open it as a pull request.'));
 });

@@ -28,6 +28,7 @@ If any required answer is missing, stop and ask. Never invent a target owner/nam
 | Set up the C4 impact pilot | Not set up: the C4 registries stay empty. |
 | Granted-source onboarding via the dedicated source-read App | Steward-registered sources only: every source joins through a reviewed `sources.json` entry. |
 | Enable auto-merge for verified catalogue pull requests | Catalogue pull requests wait for steward review. |
+| Start with an empty relationship list | The reviewed starter set of seven relationships is kept. |
 
 Record each answer as **accepted**, **declined**, or **defaulted — not answered**. If the founder will not answer an optional prompt, apply its declined default, record it as defaulted — not answered (never as accepted or declined), and continue. An enabling step for an optional setup runs only when its recorded answer is accepted.
 
@@ -49,16 +50,19 @@ In the new clone, exactly once, before any source is registered:
 
 ```bash
 npm ci
-npm run init-division -- --namespace <recorded division namespace> --steward <recorded steward login> [--steward <each further steward login>]
+npm run init-division -- --namespace <recorded division namespace> --steward <recorded steward login> [--steward <each further steward login>] [--empty-relationship-list]
 ```
+
+Add `--empty-relationship-list` only when that optional setup is accepted.
 
 Then verify, and report any mismatch instead of passing over it:
 
 - `division.json` holds the recorded namespace and steward logins.
 - The shared core in `core/ontology.ttl` and every line of `.github/CODEOWNERS` use them — including this document’s line, so the new stewards own it.
 - The Narrative is empty, `sources.json` registers no sources, and the catalog in `dist/` is rebuilt in the new namespace.
+- Both files in `relationships/` use the recorded namespace, and `node src/cli.mjs relationships check` prints `relationships: ok`.
 
-Review the resulting diff before any commit, and commit only when the founder asks.
+Review the resulting diff before any commit. Commit only when the founder asks. Commit the initialisation directly; do not open it as a pull request.
 
 ## 4 — Automation and chosen setups
 
