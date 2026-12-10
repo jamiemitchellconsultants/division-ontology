@@ -13,6 +13,7 @@
     "pretest": "npm run impact:build",
     "acceptance:c4": "node test/acceptance/rerun.mjs",
     "acceptance:onboarding": "node test/acceptance/rerun.mjs onboarding",
+    "acceptance:relationships": "node test/acceptance/rerun.mjs relationships",
     "build": "node src/cli.mjs build",
     "init-division": "node scripts/init-division.mjs",
     "check": "node src/cli.mjs check",
