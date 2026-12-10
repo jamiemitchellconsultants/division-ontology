@@ -92,5 +92,37 @@ public sealed class ResolutionTests
         Assert.Equal("The source's relationship name declaration is invalid, so its relationship names are not resolved", (string)gap["reason"]!);
     }
 
+    [Fact]
+    public void A_retired_relationship_is_followed_and_reported_once()                                 // B20
+    {
+        var r = Paths.Read(Model(List(
+                Entry("contains", "subject-to-object", "retired", [K + "contains"], replacedBy: "has-part"),
+                Entry("has-part", "subject-to-object"),
+                Entry("communicates-with", "none", alternatives: [K + "communicates-with"]))),
+            [("fixture/Alpha", A + "system")]);
+        Assert.NotEmpty(Steps(r));
+        var gap = Assert.Single(Gaps(r, "retired-relationship"));
+        Assert.Equal(D + "contains", (string)gap["relationship"]!);
+        Assert.Equal("has-part", (string)gap["replacedBy"]!);
+        Assert.True((int)gap["assertions"]! >= 1);
+        Assert.NotEmpty(gap["nodes"]!.AsArray());
+        Assert.Equal("This relationship is retired in the relationship master list; its impact direction is still followed", (string)gap["reason"]!);
+    }
+
+    [Fact]
+    public void A_retired_relationship_without_replacement_has_no_replacedBy()                         // B20
+    {
+        var r = Paths.Read(Model(List(Entry("contains", "subject-to-object", "retired", [K + "contains"]))), [("fixture/Alpha", A + "system")]);
+        Assert.False(Assert.Single(Gaps(r, "retired-relationship")).ContainsKey("replacedBy"));
+    }
+
+    [Fact]
+    public void Retired_gaps_sit_after_unlisted_gaps()                                                 // B20 ordering
+    {
+        var r = Paths.Read(Model(List(Entry("contains", "subject-to-object", "retired", [K + "contains"]))), [("fixture/Alpha", A + "system")]);
+        var codes = r["gaps"]!.AsArray().Select(g => (string)g!["code"]!).ToList();
+        Assert.True(codes.LastIndexOf("unlisted-relationship") < codes.IndexOf("retired-relationship"));
+    }
+
     private static byte[] Bytes(JsonObject list) => System.Text.Encoding.UTF8.GetBytes(list.ToJsonString());
 }

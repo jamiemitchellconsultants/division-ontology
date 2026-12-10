@@ -23,6 +23,9 @@ public static partial class Paths
         // B8: per unlisted relationship, its distinct assertion IRIs and the nodes they were met at.
         public SortedDictionary<string, (HashSet<string> Assertions, SortedDictionary<string, (string SourceId, string NodeIri)> Nodes)> Unlisted { get; } =
             new(StringComparer.Ordinal);
+        // B20: per retired relationship, its distinct assertion IRIs, the nodes they were met at, and its replacement.
+        public SortedDictionary<string, (HashSet<string> Assertions, SortedDictionary<string, (string SourceId, string NodeIri)> Nodes, string? ReplacedBy)> Retired { get; } =
+            new(StringComparer.Ordinal);
         // B13, U19: per (source, term) without a reviewed link, the nodes visited that denote it.
         public Dictionary<(string SourceId, string Term), SortedDictionary<string, (string SourceId, string NodeIri)>> Unlinked { get; } = new();
         // B12: one gap per (source, term, shared term) that is not climbed.
@@ -118,7 +121,7 @@ public static partial class Paths
             Step(walk, start, [], [Key(start)]);
         }
 
-        gaps.InsertRange(evidenceGapsAt, walk.EvidenceGaps.Values.Concat(UnlistedGaps(walk)).Concat(TermGaps(walk)));
+        gaps.InsertRange(evidenceGapsAt, walk.EvidenceGaps.Values.Concat(UnlistedGaps(walk)).Concat(RetiredGaps(walk)).Concat(TermGaps(walk)));
 
         if (walk.Truncated)
             gaps.Add(new JsonObject
@@ -166,6 +169,21 @@ public static partial class Paths
         }).ToArray()),
         ["assertions"] = u.Value.Assertions.Count,
         ["reason"] = "The impact of this relationship is unknown: it is not in the relationship master list"
+    });
+
+    // B20: a retired relationship is still followed, and reported once per relationship.
+    private static IEnumerable<JsonObject> RetiredGaps(Walk walk) => walk.Retired.Select(r =>
+    {
+        var gap = new JsonObject { ["code"] = "retired-relationship", ["relationship"] = r.Key };
+        if (r.Value.ReplacedBy != null) gap["replacedBy"] = r.Value.ReplacedBy;
+        gap["nodes"] = new JsonArray(r.Value.Nodes.Values.Select(n => (JsonNode)new JsonObject
+        {
+            ["sourceId"] = n.SourceId,
+            ["nodeIri"] = n.NodeIri
+        }).ToArray());
+        gap["assertions"] = r.Value.Assertions.Count;
+        gap["reason"] = "This relationship is retired in the relationship master list; its impact direction is still followed";
+        return gap;
     });
 
     private static IEnumerable<JsonObject> TermGaps(Walk walk)
@@ -282,6 +300,13 @@ public static partial class Paths
             // Assertion IRIs are unique only within a source.
             var iri = source.Id + "\u0000" + assertion["iri"]!.GetValue<string>();
             var rule = model.MasterList.Resolve(source.Id, relationship);
+            if (rule is { Retired: true })
+            {
+                if (!walk.Retired.TryGetValue(rule.Iri, out var retired))
+                    walk.Retired[rule.Iri] = retired = ([], new SortedDictionary<string, (string, string)>(StringComparer.Ordinal), rule.ReplacedBy);
+                retired.Assertions.Add(iri);
+                retired.Nodes.TryAdd(Key(current), current);
+            }
             switch (rule?.Impact)
             {
                 case null:

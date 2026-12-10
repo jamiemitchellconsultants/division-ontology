@@ -62,6 +62,8 @@ public static partial class Paths
     {
         private readonly Dictionary<string, JsonObject> _sources = new(StringComparer.Ordinal);
         private readonly Dictionary<string, RelationshipRule?> _rules = new(StringComparer.Ordinal);
+        // B20: the replacement named by each retired relationship met in the walk.
+        private readonly Dictionary<string, string?> _replacedBy = new(StringComparer.Ordinal);
         private readonly Dictionary<NodeKey, JsonObject?> _evidence = [];
         private readonly Dictionary<(NodeKey Key, bool Reverse), ImpactRowWindow> _edgeWindows = [];
         private int _edgeCacheBytes;
@@ -253,6 +255,12 @@ public static partial class Paths
                     var assertion = (await reader.BodyAsync(row, token))!.AsObject();
                     var relationship = (string)assertion["relationship"]!;
                     var direction = await DirectionAsync(current.SourceId, relationship);
+                    if (_master is not null && await ResolveAsync(current.SourceId, relationship) is { Retired: true } rule)
+                    {
+                        Fact(diagnostics, "retired-count", rule.Iri, current.SourceId, row.ItemKey);
+                        Fact(diagnostics, "retired-node", rule.Iri, current.SourceId, current.NodeIri);
+                        _replacedBy[rule.Iri] = rule.ReplacedBy;
+                    }
                     if (direction is null or "none")
                     {
                         Fact(diagnostics, direction is null ? "unlisted-count" : "not-followed",
@@ -467,6 +475,8 @@ public static partial class Paths
             var ignored = new SortedDictionary<string, int>(StringComparer.Ordinal);
             var counts = new SortedDictionary<string, int>(StringComparer.Ordinal);
             var reached = new Dictionary<string, List<NodeKey>>(StringComparer.Ordinal);
+            var retiredCounts = new SortedDictionary<string, int>(StringComparer.Ordinal);
+            var retiredReached = new Dictionary<string, List<NodeKey>>(StringComparer.Ordinal);
             var unlinked = new Dictionary<(string Source, string Term), List<NodeKey>>();
             var boundaries = new List<JsonObject>();
 
@@ -488,6 +498,8 @@ public static partial class Paths
                     case "not-followed": ignored[first] = ignored.GetValueOrDefault(first) + 1; break;
                     case "unlisted-count": counts[first] = counts.GetValueOrDefault(first) + 1; break;
                     case "unlisted-node": Add(reached, first, (second, third)); break;
+                    case "retired-count": retiredCounts[first] = retiredCounts.GetValueOrDefault(first) + 1; break;
+                    case "retired-node": Add(retiredReached, first, (second, third)); break;
                     case "unlinked": Add(unlinked, (first, second), (first, third)); break;
                     case "boundary":
                         boundaries.Add(new JsonObject
@@ -505,6 +517,15 @@ public static partial class Paths
                     ["nodes"] = Nodes(reached[relationship]), ["assertions"] = count,
                     ["reason"] = "The impact of this relationship is unknown: it is not in the relationship master list"
                 });
+            foreach (var (relationship, count) in retiredCounts)
+            {
+                var gap = new JsonObject { ["code"] = "retired-relationship", ["relationship"] = relationship };
+                if (_replacedBy.GetValueOrDefault(relationship) is { } replacedBy) gap["replacedBy"] = replacedBy;
+                gap["nodes"] = Nodes(retiredReached[relationship]);
+                gap["assertions"] = count;
+                gap["reason"] = "This relationship is retired in the relationship master list; its impact direction is still followed";
+                gaps.Add(gap);
+            }
             var termGaps = unlinked.Select(item => new JsonObject
             {
                 ["code"] = "unlinked-term", ["sourceId"] = item.Key.Source, ["term"] = item.Key.Term,
