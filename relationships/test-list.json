@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "relationships": [
+    {
+      "name": "example-forward",
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#example-forward",
+      "definition": "Test relationship for consumers' acceptance runs: a change to the subject may affect the object.",
+      "impact": "subject-to-object",
+      "status": "current"
+    },
+    {
+      "name": "example-backward",
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#example-backward",
+      "definition": "Test relationship for consumers' acceptance runs: a change to the object may affect the subject.",
+      "impact": "object-to-subject",
+      "status": "current"
+    },
+    {
+      "name": "example-both",
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#example-both",
+      "definition": "Test relationship for consumers' acceptance runs: a change on either side may affect the other.",
+      "impact": "both",
+      "status": "current",
+      "alternativeIris": [
+        "https://example.test/relationships#both"
+      ]
+    },
+    {
+      "name": "example-none",
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#example-none",
+      "definition": "Test relationship for consumers' acceptance runs: a change on either side does not travel along it.",
+      "impact": "none",
+      "status": "current"
+    },
+    {
+      "name": "example-old",
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#example-old",
+      "definition": "Test relationship for consumers' acceptance runs: retired, with a replacement.",
+      "impact": "both",
+      "status": "retired",
+      "replacedBy": "example-forward",
+      "retirementReason": "Replaced in the test list to exercise retirement."
+    },
+    {
+      "name": "example-gone",
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#example-gone",
+      "definition": "Test relationship for consumers' acceptance runs: retired, with no replacement.",
+      "impact": "none",
+      "status": "retired"
+    }
+  ]
+}

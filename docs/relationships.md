@@ -1,0 +1,81 @@
+# Relationship master list
+
+The division's relationship master list holds the relationships that source graph claims may use. Each one has a name, a stable IRI, a definition and an impact direction. Division stewards review every change to it.
+
+## Location
+
+The division publishes two files:
+
+- `relationships/master-list.json`, the real list;
+- `relationships/test-list.json`, a small test list for consumers' acceptance runs. None of its names or IRIs appears in the real list.
+
+Read either file at a commit through the GitHub contents API:
+
+```text
+GET /repos/<owner>/<repo>/contents/relationships/master-list.json?ref=<commit>
+```
+
+Pin the commit you read. The same path and commit always return the same bytes. A 404 means the division had no list at that commit, which is not the same as an empty list.
+
+The files are authored and reviewed. They are not generated, and they never appear in `dist/catalog.json`.
+
+## Format and versions
+
+Each file is a JSON object:
+
+```json
+{
+  "schemaVersion": 1,
+  "relationships": [
+    {
+      "name": "contains",
+      "iri": "<division namespace>contains",
+      "definition": "…",
+      "impact": "subject-to-object",
+      "status": "current",
+      "alternativeIris": ["https://ontology-kit.dev/schema#contains"]
+    }
+  ]
+}
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `schemaVersion` | yes | The version of this format. |
+| `relationships` | yes | Every entry, current and retired, in the order it was added. |
+| `name` | yes | The relationship's name (see Entries). |
+| `iri` | yes | The relationship's stable IRI (see IRIs). |
+| `definition` | yes | One meaning: what kind of relationship it is and what distinguishes it. |
+| `impact` | yes | Its impact direction (see Entries). |
+| `status` | yes | `current` or `retired`. |
+| `alternativeIris` | no | Other IRIs that stewards have reviewed as meaning exactly this relationship, such as the ontology kit's `kit:contains`. |
+| `replacedBy` | no | Only on a retired entry: the name of the current entry that replaces it. |
+| `retirementReason` | no | Only on a retired entry: why it was retired. |
+
+The format version changes only when the format's shape does:
+
+- adding an optional field that readers may ignore keeps the version;
+- removing or renaming a field, or changing what a value means, raises the version, and this table records what changed.
+
+| `schemaVersion` | Change |
+| --- | --- |
+| 1 | The first published format. A reader that relies only on `schemaVersion`, `iri` and `impact` reads every version 1 list. |
+
+## Entries
+
+A **name** starts with a letter, uses only letters, digits, hyphen and underscore, and is at most 64 characters. No two entries, current or retired, share a name ignoring case.
+
+The **impact direction** is one of these four:
+
+- `subject-to-object`: a change to the subject may affect the object;
+- `object-to-subject`: a change to the object may affect the subject;
+- `both`;
+- `none`: a change on either side does not travel along this relationship. This is a reviewed decision, not a gap.
+
+The **status** is `current` or `retired`. A retired entry stays in the list with its name, IRI, definition, direction and alternative IRIs unchanged. It may name a replacement and give a reason. New claims must not use a retired entry. Entries are never deleted, and a retired entry's name and IRI are never reused.
+
+In place, only a definition's wording may change, and alternative IRIs may be added. A change of meaning or direction retires the entry and adds a new one with a new name and IRI.
+
+## IRIs
+
+An entry's IRI is the division's namespace, from `division.json`, followed by the entry's name. For example, `depends-on` in this repository is `https://github.com/jamiemitchellconsultants/division-ontology#depends-on`. An entry's IRI never changes, and it is never the IRI of a term in `core/ontology.ttl`.
