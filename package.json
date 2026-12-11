@@ -20,9 +20,10 @@
     "c4": "node src/c4/cli.mjs",
     "demo:setup": "node test/fixtures/representative/setup.mjs setup \"${DEMO_DIR:-${TMPDIR:-/tmp}/division-demo}\" --profile demo",
     "demo:teardown": "node test/fixtures/representative/setup.mjs teardown \"${DEMO_DIR:-${TMPDIR:-/tmp}/division-demo}\"",
-    "demo:up": "bash deploy/workspace/local/demo.sh up",
-    "demo:status": "bash deploy/workspace/local/demo.sh status",
-    "demo:down": "bash deploy/workspace/local/demo.sh down"
+    "demo:up": "node deploy/workspace/local/demo.mjs up",
+    "demo:status": "node deploy/workspace/local/demo.mjs status",
+    "demo:down": "node deploy/workspace/local/demo.mjs down",
+    "workspace:publish": "node src/workspace/publish.mjs"
   },
   "dependencies": {
     "n3": "2.7.12"

@@ -43,7 +43,7 @@ npm run demo:teardown   # deletes that directory, including anything saved in it
 
 Set `DEMO_DIR` to an absolute path to use another location. See [the fixture guide](test/fixtures/representative/README.md) for commands to run against it.
 
-Workspace UI (Docker and jq as well):
+Workspace UI (Docker as well; no bash needed, so it runs on Windows too):
 
 ```bash
 npm run demo:up       # starts the workspace and publishes the sample snapshot
@@ -52,6 +52,8 @@ npm run demo:down     # removes the containers, data volumes and generated passw
 ```
 
 `demo:up` prints the address (default `http://workspace.localhost:8087`; set `WORKSPACE_PORT` to change it) and the file holding the generated passwords for `workspace-manager` and `workspace-reader`. It stays running until `demo:down`.
+
+To publish to a running local workspace yourself, use `npm run workspace:publish --` with no arguments for the sample data, `--bundle <dir> --manifest <digest>` for a built bundle, or `--division-root <dir> --checkout owner/repo=<absolute path> ...` to build one from a division and its source checkouts (`--catalog-commit` defaults to the division's `HEAD`). Add `--stage-only` to stage without switching, then `npm run workspace:publish -- activate <digest>` to switch. `--compose-file` (repeatable) or `COMPOSE_FILE` adds overlays to the same project, and `COMPOSE_PROJECT_NAME` selects it. Tooling can import `publish` and `activate` from `src/workspace/publish.mjs`; both return the manifest digest.
 
 The demo builds its own division repository, so it skips the real registration step: a reviewed `sources.json` entry followed by the scheduled sync and catalog pull request. See [Contribute](#contribute) for that path.
 
