@@ -1,0 +1,106 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { setup, teardown } from './fixtures/representative/setup.mjs';
+import { activate, baseComposeFile, composeArgs, composeFiles, parseArgs, publish } from '../src/workspace/publish.mjs';
+
+const digest = 'a'.repeat(64);
+const pending = { status: 1, stdout: '', stderr: 'snapshotIndexPending: The staged snapshot is waiting.\n' };
+
+function fakeDocker(results = () => ({ status: 0, stdout: '', stderr: '' })) {
+  const calls = [];
+  const runner = async args => {
+    calls.push(args);
+    return results(args, calls.length);
+  };
+  return { calls, runner, steps: () => calls.map(args => args.slice(args.indexOf('publisher') + 1)) };
+}
+
+const quiet = { env: {}, sleep: async () => {}, interval: 0 };
+
+test('activation retries while the search index is pending, then succeeds', async () => {
+  const docker = fakeDocker((args, n) => (n < 3 ? pending : { status: 0, stdout: '', stderr: '' }));
+  const slept = [];
+  assert.equal(await activate(digest, { ...quiet, runner: docker.runner, sleep: async ms => slept.push(ms), interval: 7 }),
+    digest);
+  assert.equal(docker.calls.length, 3);
+  assert.deepEqual(slept, [7, 7]);
+  assert.deepEqual(docker.steps(), Array(3).fill(['activate', digest]));
+});
+
+test('activation gives up after the configured attempts', async () => {
+  const docker = fakeDocker(() => pending);
+  await assert.rejects(activate(digest, { ...quiet, runner: docker.runner, env: { WORKSPACE_ACTIVATE_ATTEMPTS: '4' } }),
+    /after 4 attempts/);
+  assert.equal(docker.calls.length, 4);
+});
+
+test('activation does not retry any other failure', async () => {
+  const docker = fakeDocker(() => ({ status: 1, stdout: '', stderr: 'snapshotNotFound: no such snapshot\n' }));
+  await assert.rejects(activate(digest, { ...quiet, runner: docker.runner }), /exit code 1/);
+  assert.equal(docker.calls.length, 1);
+});
+
+test('activation refuses a malformed digest before calling docker', async () => {
+  const docker = fakeDocker();
+  await assert.rejects(activate('not-a-digest', { ...quiet, runner: docker.runner }), /64-character/);
+  assert.equal(docker.calls.length, 0);
+});
+
+test('compose arguments honour the project name, extra files and COMPOSE_FILE', () => {
+  const files = composeFiles({ extra: ['overlay.yml'], env: { COMPOSE_FILE: [baseComposeFile, 'env.yml'].join(process.platform === 'win32' ? ';' : ':') } });
+  assert.deepEqual(files, [baseComposeFile, resolve('overlay.yml'), resolve('env.yml')]);
+  assert.deepEqual(composeArgs({ files: [baseComposeFile], projectName: 'p' }),
+    ['compose', '-f', baseComposeFile, '--project-name', 'p']);
+  assert.deepEqual(composeArgs({ files: [baseComposeFile], projectName: undefined }), ['compose', '-f', baseComposeFile]);
+});
+
+test('argument parsing accepts each publish form and rejects mixtures', () => {
+  assert.equal(parseArgs(['activate', digest]).command, 'activate');
+  assert.equal(parseArgs(['--bundle', 'b', '--manifest', digest, '--stage-only']).stageOnly, true);
+  const division = parseArgs(['--division-root', 'd', '--checkout', 'o/r=/abs', '--compose-file', 'x.yml']);
+  assert.deepEqual([...division.checkouts], [['o/r', '/abs']]);
+  assert.deepEqual(division.composeFiles, ['x.yml']);
+  assert.throws(() => parseArgs(['--bundle', 'b']), /go together/);
+  assert.throws(() => parseArgs(['--checkout', 'o/r=/abs']), /need --division-root/);
+  assert.throws(() => parseArgs(['activate', digest, '--stage-only']), /unknown/);
+  assert.throws(() => parseArgs(['--checkout']), /missing value/);
+});
+
+test('publishing a division stages it, and stage-only leaves the active snapshot alone', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'workspace-publish-'));
+  const root = join(parent, 'fixture');
+  try {
+    const fixture = await setup(root);
+    const staged = fakeDocker();
+    const id = await publish({ ...quiet, runner: staged.runner, projectName: 'demo-project', stageOnly: true,
+      divisionRoot: fixture.divisionRoot, checkouts: fixture.checkouts, registryCommit: fixture.commit });
+    assert.match(id, /^[a-f0-9]{64}$/);
+    assert.deepEqual(staged.steps(), [['bucket-init'], ['upload', '/bundle'], ['stage', id]]);
+    const upload = staged.calls[1];
+    assert.match(upload[upload.indexOf('-v') + 1], /:\/bundle:ro$/);
+    assert.ok(staged.calls.every(args => args.includes('--project-name') && args.includes('demo-project')));
+
+    const full = fakeDocker();
+    assert.equal(await publish({ ...quiet, runner: full.runner, divisionRoot: fixture.divisionRoot,
+      checkouts: fixture.checkouts, registryCommit: fixture.commit }), id);
+    assert.deepEqual(full.steps().at(-1), ['activate', id]);
+  } finally {
+    try { teardown(root); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
+test('a built bundle must contain its manifest', async () => {
+  const docker = fakeDocker();
+  await assert.rejects(publish({ ...quiet, runner: docker.runner, bundle: tmpdir(), manifest: digest }), /Supply a bundle/);
+  assert.equal(docker.calls.length, 0);
+});
+
+test('the built-in sample publishes without a division root', async () => {
+  const docker = fakeDocker();
+  const id = await publish({ ...quiet, runner: docker.runner });
+  assert.deepEqual(docker.steps(), [['bucket-init'], ['upload', '/bundle'], ['stage', id], ['activate', id]]);
+});
