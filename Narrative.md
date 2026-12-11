@@ -138,6 +138,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [128](#entry-dev-build-i4-template-freedom-and-consumer-neutrality) | 2026-12-10 | [Dev] Build I4: template freedom and consumer neutrality | product | - `init-division` rewrites the template namespace to the new division's namespace in `relationships/master-list.json` and `relationships/test-list.json`, alongside `core/ontology.ttl`. Empty or missing lists are left as they are. |
 | [129](#entry-dev-build-i5-retired-relationships-and-the-consumer-contract) | 2026-12-10 | [Dev] Build I5: retired relationships and the consumer contract | product | - A retired relationship is still followed in its listed direction, and each trace reports it once as a `retired-relationship` gap. |
 | [130](#entry-user-docs-acceptance-relationship-master-list) | 2026-12-10 | [User] Docs & acceptance: relationship master list | product | - Acceptance is automated end to end. At the owner's direction, every step with an expected result is a check that compares actual with expected results and reports only misses. |
+| [131](#entry-feat-cross-platform-node-js-workspace-publish-command-418) | 2026-12-11 | feat: cross-platform Node.js workspace publish command (#418) | product | Make a Node.js publish command the supported interface for local workspace publishing, with stage-only and activate steps, retry ownership, and an importable API. |
 
 ---
 
@@ -3609,3 +3610,27 @@ The relationship master list is built and merged (I1–I5). The user phase has t
 ## Consequences
 
 Anyone can rerun acceptance with one local command and one read-only deployed command. The fork-proposal run needs two GitHub accounts, so the owner runs it, and its results are added to `05-acceptance.md` before this pull request merges. Planted defects confirmed that the checks fail when they should, including the windowed impact trace that the command actually runs.
+
+---
+
+<a id="entry-feat-cross-platform-node-js-workspace-publish-command-418"></a>
+
+## Entry 131 — 2026-12-11 — feat: cross-platform Node.js workspace publish command (#418)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Publishing to the local workspace went through `bootstrap.sh` and `demo.sh`, so it needed bash, could publish only sample data or a prebuilt bundle, always activated, and made every non-bash consumer copy the activation retry. architecture-governance-demo kept a Node.js port in step by hand.
+
+## Decision
+
+Make a Node.js publish command the supported interface for local workspace publishing, with stage-only and activate steps, retry ownership, and an importable API. Replace `demo.sh` with a Node.js script and reduce `bootstrap.sh` to a wrapper.
+
+## Consequences
+
+The local workspace and demo work without bash, including on Windows. Consumers can publish a real division and stage before switching without importing internal bundle modules, and architecture-governance-demo can drop its port (its #74). Callers that parsed `bootstrap.sh` stdout now get only the digest there.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+AI-Fingerprint: sha256:5af4126c1a0f
