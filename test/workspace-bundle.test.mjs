@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setup, teardown } from './fixtures/representative/setup.mjs';
@@ -107,6 +107,14 @@ test('writes a complete content-addressed directory and refuses tampered bytes',
   assert.throws(() => writeBundle(corrupt, refused), /digest|length/i);
   await assert.rejects(readFile(join(refused, 'manifests', `${bundle.id}.json`)), { code: 'ENOENT' });
 }));
+
+// Linux has no Docker Desktop ownership mapping: the publisher container's user reads /bundle as "other".
+test('writes the bundle folder readable by other users (0755)', { skip: process.platform === 'win32' },
+  () => withFixture(async (args, parent) => {
+    const output = join(parent, 'output');
+    writeBundle(buildBundle(args), output);
+    assert.equal((await stat(output)).mode & 0o777, 0o755);
+  }));
 
 test('bundles mixed graph versions under the existing envelope', () => withFixture(async args => {
   const checkout = args.checkouts.get('fixture/ecommerce');

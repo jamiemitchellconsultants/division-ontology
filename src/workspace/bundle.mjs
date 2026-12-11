@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { listAtCommit, readAtCommit } from '../c4/git.mjs';
 import { coverageGaps } from '../c4/graph.mjs';
@@ -216,6 +216,8 @@ export function writeBundle(bundle, outputDir) {
     for (const [sha256, bytes] of verified) writeFileSync(join(staging, 'blobs', sha256), bytes);
     writeFileSync(join(staging, 'manifests', `${id}.json`), manifestBytes);
     renameSync(staging, target);
+    // mkdtemp makes the folder 0700; the publisher container reads it as another user on Linux.
+    chmodSync(target, 0o755);
   } finally {
     rmSync(staging, { force: true, recursive: true });
   }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setup, teardown } from './fixtures/representative/setup.mjs';
@@ -98,6 +99,25 @@ test('a built bundle must contain its manifest', async () => {
   await assert.rejects(publish({ ...quiet, runner: docker.runner, bundle: tmpdir(), manifest: digest }), /Supply a bundle/);
   assert.equal(docker.calls.length, 0);
 });
+
+test('staging makes a supplied bundle folder readable by the publisher before mounting it',
+  { skip: process.platform === 'win32' }, async () => {
+    const bundle = await mkdtemp(join(tmpdir(), 'workspace-bundle-'));
+    try {
+      await mkdir(join(bundle, 'manifests'));
+      await writeFile(join(bundle, 'manifests', `${digest}.json`), '{}\n');
+      await chmod(bundle, 0o700);
+      let mounted;
+      const docker = fakeDocker(args => {
+        if (args.includes('upload')) mounted = statSync(bundle).mode & 0o777;
+        return { status: 0, stdout: '', stderr: '' };
+      });
+      await publish({ ...quiet, runner: docker.runner, bundle, manifest: digest, stageOnly: true });
+      assert.equal(mounted, 0o755);
+    } finally {
+      await rm(bundle, { recursive: true, force: true });
+    }
+  });
 
 test('the built-in sample publishes without a division root', async () => {
   const docker = fakeDocker();

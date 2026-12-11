@@ -1,5 +1,5 @@
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -83,6 +83,9 @@ export async function stage({ bundle, manifest, ...options }) {
   if (!existsSync(join(directory, 'manifests', `${manifest}.json`))) {
     throw new Error('Supply a bundle and its manifest digest.');
   }
+  // The publisher container runs as its own user, so on Linux it needs read and search on the mounted folder.
+  const mode = statSync(directory).mode & 0o7777;
+  if ((mode & 0o055) !== 0o055) chmodSync(directory, mode | 0o055);
   const { publisher } = context(options);
   await required(publisher(['bucket-init']), 'bucket-init');
   await required(publisher(['upload', '/bundle'], ['-v', `${directory}:/bundle:ro`]), 'upload');
