@@ -1,5 +1,5 @@
 import { spawn, execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -77,6 +77,28 @@ export async function activate(digest, options = {}) {
   }
 }
 
+// Throws on the first folder inside the bundle that other users cannot read and search, or file they
+// cannot read. It never changes a supplied bundle's contents: they may belong to someone else, sit on a
+// read-only mount, or be reached through symlinks, so it uses lstat and does not follow symlinks.
+function checkReadable(directory, relative = '') {
+  for (const name of readdirSync(join(directory, relative)).sort()) {
+    const path = relative ? `${relative}/${name}` : name;
+    const stats = lstatSync(join(directory, path));
+    const mode = stats.mode & 0o7777;
+    const octal = mode.toString(8).padStart(4, '0');
+    if (stats.isDirectory()) {
+      if ((mode & 0o005) !== 0o005) {
+        throw new Error(`Bundle folder ${path} (mode ${octal}) must be readable and searchable by other users, ` +
+          'for example mode 0755, so the publisher container can read it on Linux.');
+      }
+      checkReadable(directory, path);
+    } else if (stats.isFile() && (mode & 0o004) !== 0o004) {
+      throw new Error(`Bundle file ${path} (mode ${octal}) must be readable by other users, ` +
+        'for example mode 0644, so the publisher container can read it on Linux.');
+    }
+  }
+}
+
 export async function stage({ bundle, manifest, ...options }) {
   checkDigest(manifest);
   const directory = resolve(bundle);
@@ -86,6 +108,8 @@ export async function stage({ bundle, manifest, ...options }) {
   // The publisher container runs as its own user, so on Linux it needs read and search on the mounted folder.
   const mode = statSync(directory).mode & 0o7777;
   if ((mode & 0o055) !== 0o055) chmodSync(directory, mode | 0o055);
+  // Windows has no POSIX modes; Docker Desktop shares the folder without them.
+  if (process.platform !== 'win32') checkReadable(directory);
   const { publisher } = context(options);
   await required(publisher(['bucket-init']), 'bucket-init');
   await required(publisher(['upload', '/bundle'], ['-v', `${directory}:/bundle:ro`]), 'upload');

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setup, teardown } from './fixtures/representative/setup.mjs';
@@ -114,6 +114,27 @@ test('writes the bundle folder readable by other users (0755)', { skip: process.
     const output = join(parent, 'output');
     writeBundle(buildBundle(args), output);
     assert.equal((await stat(output)).mode & 0o777, 0o755);
+  }));
+
+// Some CI runners use umask 077, which masks the modes of everything created inside the bundle.
+test('writes every folder 0755 and every file 0644 under a strict umask', { skip: process.platform === 'win32' },
+  () => withFixture(async (args, parent) => {
+    const output = join(parent, 'output');
+    const bundle = buildBundle(args);
+    const previous = process.umask(0o077);
+    try {
+      writeBundle(bundle, output);
+    } finally {
+      process.umask(previous);
+    }
+    const mode = async path => (await stat(path)).mode & 0o777;
+    for (const folder of [output, join(output, 'blobs'), join(output, 'manifests')]) {
+      assert.equal(await mode(folder), 0o755, folder);
+    }
+    const blobs = await readdir(join(output, 'blobs'));
+    assert.equal(blobs.length, bundle.blobs.size);
+    for (const name of blobs) assert.equal(await mode(join(output, 'blobs', name)), 0o644, name);
+    assert.equal(await mode(join(output, 'manifests', `${bundle.id}.json`)), 0o644);
   }));
 
 test('bundles mixed graph versions under the existing envelope', () => withFixture(async args => {

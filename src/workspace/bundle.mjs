@@ -213,10 +213,14 @@ export function writeBundle(bundle, outputDir) {
   try {
     mkdirSync(join(staging, 'blobs'));
     mkdirSync(join(staging, 'manifests'));
-    for (const [sha256, bytes] of verified) writeFileSync(join(staging, 'blobs', sha256), bytes);
-    writeFileSync(join(staging, 'manifests', `${id}.json`), manifestBytes);
+    const files = [...verified].map(([sha256, bytes]) => [join(staging, 'blobs', sha256), bytes]);
+    files.push([join(staging, 'manifests', `${id}.json`), manifestBytes]);
+    for (const [path, bytes] of files) writeFileSync(path, bytes);
+    // The publisher container reads the bundle as another user on Linux. Modes given at creation are
+    // masked by the umask (and mkdtemp makes 0700), so set every mode explicitly after writing.
+    for (const [path] of files) chmodSync(path, 0o644);
+    for (const folder of ['blobs', 'manifests']) chmodSync(join(staging, folder), 0o755);
     renameSync(staging, target);
-    // mkdtemp makes the folder 0700; the publisher container reads it as another user on Linux.
     chmodSync(target, 0o755);
   } finally {
     rmSync(staging, { force: true, recursive: true });

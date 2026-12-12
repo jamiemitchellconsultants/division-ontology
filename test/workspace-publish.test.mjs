@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -106,6 +106,8 @@ test('staging makes a supplied bundle folder readable by the publisher before mo
     try {
       await mkdir(join(bundle, 'manifests'));
       await writeFile(join(bundle, 'manifests', `${digest}.json`), '{}\n');
+      await chmod(join(bundle, 'manifests', `${digest}.json`), 0o644);
+      await chmod(join(bundle, 'manifests'), 0o755);
       await chmod(bundle, 0o700);
       let mounted;
       const docker = fakeDocker(args => {
@@ -118,6 +120,57 @@ test('staging makes a supplied bundle folder readable by the publisher before mo
       await rm(bundle, { recursive: true, force: true });
     }
   });
+
+async function suppliedBundle(run) {
+  const parent = await mkdtemp(join(tmpdir(), 'workspace-bundle-'));
+  const bundle = join(parent, 'bundle');
+  try {
+    for (const folder of ['blobs', 'manifests']) {
+      await mkdir(join(bundle, folder), { recursive: true });
+      await chmod(join(bundle, folder), 0o755);
+    }
+    for (const file of [join('blobs', 'b'.repeat(64)), join('manifests', `${digest}.json`)]) {
+      await writeFile(join(bundle, file), '{}\n');
+      await chmod(join(bundle, file), 0o644);
+    }
+    await chmod(bundle, 0o755);
+    await run(bundle, parent);
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+}
+
+test('staging refuses a supplied bundle with a file other users cannot read, before calling docker',
+  { skip: process.platform === 'win32' }, () => suppliedBundle(async bundle => {
+    await chmod(join(bundle, 'manifests', `${digest}.json`), 0o600);
+    const docker = fakeDocker();
+    await assert.rejects(publish({ ...quiet, runner: docker.runner, bundle, manifest: digest, stageOnly: true }),
+      error => error.message.includes(`manifests/${digest}.json`) && /0644/.test(error.message));
+    assert.equal(docker.calls.length, 0);
+  }));
+
+test('staging refuses a supplied bundle with a folder other users cannot search, before calling docker',
+  { skip: process.platform === 'win32' }, () => suppliedBundle(async bundle => {
+    await chmod(join(bundle, 'blobs'), 0o750);
+    const docker = fakeDocker();
+    await assert.rejects(publish({ ...quiet, runner: docker.runner, bundle, manifest: digest, stageOnly: true }),
+      error => /\bblobs\b/.test(error.message) && /0755/.test(error.message));
+    assert.equal(docker.calls.length, 0);
+  }));
+
+test('staging accepts a readable supplied bundle without following its symlinks',
+  { skip: process.platform === 'win32' }, () => suppliedBundle(async (bundle, parent) => {
+    const outside = join(parent, 'outside');
+    await mkdir(outside);
+    await writeFile(join(outside, 'secret'), 'secret\n');
+    await chmod(join(outside, 'secret'), 0o600);
+    await chmod(outside, 0o700);
+    await symlink(outside, join(bundle, 'blobs', 'elsewhere'));
+    const docker = fakeDocker();
+    assert.equal(await publish({ ...quiet, runner: docker.runner, bundle, manifest: digest, stageOnly: true }), digest);
+    assert.deepEqual(docker.steps(), [['bucket-init'], ['upload', '/bundle'], ['stage', digest]]);
+    assert.equal(statSync(outside).mode & 0o777, 0o700);
+  }));
 
 test('the built-in sample publishes without a division root', async () => {
   const docker = fakeDocker();
