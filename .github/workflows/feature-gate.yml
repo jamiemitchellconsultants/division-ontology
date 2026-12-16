@@ -25,7 +25,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
       - run: |
           if [ ! -f scripts/feature.mjs ]; then
             echo "feature-gate: kit not installed on the base branch yet; passing"

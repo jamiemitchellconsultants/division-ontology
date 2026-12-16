@@ -12,6 +12,22 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: runtime/global.json
+      - run: dotnet restore runtime/RuntimeKnowledge.Impact.Cli --locked-mode
+      - run: npm ci --ignore-scripts
+      - run: npm test
+  # Temporary: proves the builder still passes on Node 20 while CI moves to 24.
+  # The required "test" check runs on 24. Remove this job once Node 24 has run cleanly for a while.
+  test-node20:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
           node-version: 20
           cache: npm
       - uses: actions/setup-dotnet@v4
@@ -28,7 +44,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Check relationship lists
