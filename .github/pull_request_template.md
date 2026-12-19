@@ -32,7 +32,7 @@ What was chosen? Include material rejected alternatives where they aid future un
 
 What changes, what trade-offs result, and what remains deliberately open?
 
----
+## PR Metadata
 
 AI-Fingerprint: sha256:<computed per AGENTS.md's AI fingerprint protocol — required on every PR>
 

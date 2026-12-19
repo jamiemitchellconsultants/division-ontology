@@ -104,10 +104,15 @@ it manually.
   MERGE_BASE=$(git merge-base origin/main HEAD)
   git diff "$MERGE_BASE" HEAD | sha256sum | cut -c1-12
   ```
-  and add this exact footer line to the PR body:
+  and end the PR body with this heading and footer line, after the three `## Narrative ...`
+  sections:
   ```
+  ## PR Metadata
+
   AI-Fingerprint: sha256:<the 12 hex characters from above>
   ```
+  The Narrative action reads each section until the next level-two heading, so a footer after only
+  a `---` divider ends up in the recorded Narrative Consequences.
 - The hash is stable while `origin/main` advances (the merge-base doesn't move unless this branch
   is itself rebased), but changes with every commit pushed to the branch — recompute and update the
   PR body's footer line after any push that changes `HEAD`, or the `ai-fingerprint` check will fail
