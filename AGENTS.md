@@ -18,7 +18,7 @@ feature with the `feature` skill. Each role has its own `feature-<role>` skill.
 - **The order of the phases is enforced.** Each persona skill checks the gate before doing any
   work, and the `feature-gate` check fails a phase pull request whose earlier phases are not done.
 - **Artefacts carry frontmatter.** Every artefact in `docs/features/<slug>/` and every ADR starts with a frontmatter block naming its feature, as the persona skills describe. Feature artefacts hold only facts that never change; their progress stays on the issues. `feature-gate` fails a phase pull request whose frontmatter is missing or wrong, and `node scripts/feature.mjs check-frontmatter --feature <n>` runs the same check locally.
-- **An ADR belongs to its feature.** A phase pull request may change only its own features' ADRs, except to retire another feature's ADR: its `status` moves to superseded (with `superseded-by` naming an ADR whose `supersedes` lists it) or deprecated, and nothing else in the file changes. A new `supersedes` entry needs that retirement in the same pull request.
+- **An ADR belongs to its feature.** A phase pull request may change only its own features' ADRs, except to mark another feature's ADR superseded: its `status` moves to superseded and its `superseded-by` names an ADR that the same pull request adds or changes for its own feature and whose `supersedes` lists it. Nothing else in the file changes.
 - **The only bypass is the `gate-override` label** on the pull request, with the reason given in its
   Narrative sections. An admin override for merging is separate and does not open a gate.
 - **Every handoff is a checkpoint.** Stop and suggest a break before starting the next phase.
