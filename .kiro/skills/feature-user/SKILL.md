@@ -41,7 +41,7 @@ Run `node scripts/feature.mjs gate --feature <n> --phase user` and act on the re
    - a scripted walkthrough in `05-acceptance.md`: numbered steps, each with its expected result;
    - an executable acceptance test that automates the same scenario, in the repo's test suite and following its conventions.
 5. For each quality attribute id, write an acceptance check: an executable check in the repo's test suite where the attribute can be measured (a load test, an accessibility scan, a security check), otherwise a scripted inspection with its expected result in `05-acceptance.md`.
-6. Run both layers, and the quality attribute checks, in each environment: first in a local build, then in the deployed environment from the runbook. In each environment:
+6. Run both layers, and the quality attribute checks, in each environment: first in a local build, then in the deployed environment from the runbook. For a project feature, both are built from its project branch, deployed by the repo's own means, and `05-acceptance.md` names the project branch and the commit that was accepted (`git rev-parse origin/<base>`). In each environment:
    1. The person acting as user follows each walkthrough and says pass or fail for every step. Record the results.
    2. Once their walkthrough has passed, show them the executable test and ask them to approve it. Then run it and record the result.
    3. Follow each scripted inspection and say pass or fail, then run each executable quality attribute check. Record the results.
@@ -52,7 +52,11 @@ In lite mode, the build pull request carries the code. So run the deployed-envir
 
 ## Checkpoint
 
-Open the phase pull request, or in lite mode the build pull request, as persona-common describes. Post a handoff that summarises the acceptance results. Then stop and suggest a break. Once the pull request has merged and `node scripts/feature.mjs status --feature <n>` reports that all phases are done, post a completion comment and close the parent issue. Replace `<n>` with its issue number.
+Open the phase pull request, or in lite mode the build pull request, as persona-common describes. Post a handoff that summarises the acceptance results. Then stop and suggest a break.
+
+For a project feature, leave the parent issue open when all phases are done: its landing pull request closes it when it merges into the default branch, and the landing check needs the feature open. Say that the next step is landing, through the feature skill.
+
+For a trunk feature, once the pull request has merged and `node scripts/feature.mjs status --feature <n>` reports that all phases are done, post a completion comment and close the parent issue. Replace `<n>` with its issue number.
 
 ```sh
 gh api -X POST 'repos/{owner}/{repo}/issues/<n>/comments' -f 'body=All phases done.'

@@ -6,6 +6,8 @@ Each persona skill names its phase id and its artefact. This page says how the s
 
 If the user has not said which feature, run `node scripts/feature.mjs status` and ask which one. Then run `node scripts/feature.mjs status --feature <n>` to see its mode (full or lite) and its current phase.
 
+Status also gives the feature's base, the branch its work merges into. When it prints `branch strategy: project, on project/<slug>`, the base is that project branch. With no such line the feature runs on trunk, and its base is the repository's default branch. `<base>` below means that branch. Read earlier artefacts, the ADRs, the ontology and the repo's AGENTS.md as they are on `origin/<base>`: run `git fetch origin`, then work on a branch made from `origin/<base>`, or read a file with `git show origin/<base>:<path>`.
+
 ## Gate check
 
 Run `node scripts/feature.mjs gate --feature <n> --phase <phase>` before any work.
@@ -37,7 +39,7 @@ sources: [<the earlier artefacts this one was generated from>]
 - `sources` lists the file names of the earlier artefacts this one was generated from, such as `[01-vision.md, 02-behaviours.md]`. The vision has none, so it has no `sources` key.
 - The lite `feature.md` holds only `feature` and `slug`, because it covers every phase.
 
-ADRs follow `../feature/templates/adr.md`. Run `node scripts/feature.mjs check-frontmatter --feature <n>` before every commit. It exits 2 and lists each problem when the frontmatter is missing or wrong. It checks this feature's artefacts, the ADRs that name this feature, and every ADR the branch adds or changes since it left `origin/main` (pass `--base <ref>` for another base), uncommitted work included. ADRs the artefacts only link to are not checked, so linking an earlier feature's ADR is always fine. The required feature-gate check runs the same rules on the pull request.
+ADRs follow `../feature/templates/adr.md`. Run `node scripts/feature.mjs check-frontmatter --feature <n>` before every commit. It exits 2 and lists each problem when the frontmatter is missing or wrong. The required feature-gate check runs the same rules on the pull request.
 
 ## Staying on track
 
@@ -46,10 +48,11 @@ When something outside this phase's job comes up, park it with the feature-park 
 ## Opening the phase pull request
 
 **Full mode.**
-1. Work on a branch named `feature/<slug>/<phase>`.
+1. Work on a branch named `feature/<slug>/<phase>`, made from `origin/<base>`.
 2. Run `node scripts/feature.mjs check-frontmatter --feature <n>` and fix what it reports by regenerating. Then commit the artefact, following the repo's AGENTS.md (its ontology checks run before every commit).
 3. Push, then open the pull request with the GitHub REST API. Use the pushed branch for `head`
-   and the repository's default branch for `base` so GitHub honors the closing reference.
+   and `<base>` for `base`. On the default branch GitHub honors the closing reference; on a
+   project branch the feature-project workflow closes the sub-issue when the pull request merges.
    Put the pull request body in a scratch file.
 
    ```sh
@@ -60,7 +63,7 @@ When something outside this phase's job comes up, park it with the feature-park 
    The body follows these rules.
    - starts with `Closes #<sub-issue>`;
    - carries the three Narrative sections, and the pull request gets the narrative-required label, whenever the phase made a decision (the vision, behaviours, architecture and plan phases always do);
-   - ends with the AI-Fingerprint footer, computed as AGENTS.md describes, and recomputed after every push.
+   - ends with the AI-Fingerprint footer under a `## PR Metadata` heading, computed as AGENTS.md describes against `origin/<base>`, and recomputed after every push.
 
    When the narrative-required label applies, use the new pull request's `number` in
    `gh api -X POST 'repos/{owner}/{repo}/issues/<pr>/labels' -f 'labels[]=narrative-required'`.
@@ -109,7 +112,7 @@ That reopens the earlier phase. Recording pushback is a checkpoint, so stop and 
 **Answering it (amendment mode).** When this phase has been reopened by pushback:
 1. Read the pushback comment, which is on the sub-issue in full mode or on the parent issue in lite mode.
 2. Regenerate only the affected parts of the artefact.
-3. In full mode, open an amendment pull request from `feature/<slug>/<phase>-amend` that closes the reopened sub-issue. In lite mode, regenerate the section and tick its boxes again.
+3. In full mode, open an amendment pull request from `feature/<slug>/<phase>-amend`, made from `origin/<base>`, into `<base>`, that closes the reopened sub-issue. In lite mode, regenerate the section and tick its boxes again.
 4. In the handoff, list the later artefacts' items that trace to what changed.
 5. Once the amendment has merged, run `node scripts/feature.mjs clear-pushback --feature <n> --phase <phase>`.
 6. Run `node scripts/feature.mjs status --feature <n>`, and tell the user which later items need regenerating.
