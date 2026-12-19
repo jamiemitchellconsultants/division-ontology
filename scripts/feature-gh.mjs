@@ -4,7 +4,7 @@
 // which Claude Code cloud sessions block.
 
 import { execFileSync } from "node:child_process";
-import { parseParent, parseSubIssue } from "./feature-lib.mjs";
+import { PROJECT_REF_PATTERN, PROJECT_RULESET, parseParent, parseSubIssue } from "./feature-lib.mjs";
 
 export const AUTH_HINT = "Check that gh is installed and authenticated: run gh auth status.";
 
@@ -25,9 +25,13 @@ export function runGh(args, exec = execFileSync) {
 }
 
 const REPO = "repos/{owner}/{repo}";
+const RERUN_PAUSE_MS = 10_000;
+const RERUN_LIMIT_MS = 300_000;
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const labelNames = (labels) => (labels ?? []).map((l) => (typeof l === "string" ? l : l.name));
 const lower = (value) => String(value).toLowerCase();
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const refPath = (branch) => branch.split("/").map(encodeURIComponent).join("/");
 
 /**
  * Tells whether a pull request body closes an issue in its own repository with a closing keyword.
@@ -47,7 +51,7 @@ export function closesIssue(body, issueNumber, issueHtmlUrl) {
  * @param {Function} [runner] - Runs gh with an argument list and returns stdout; defaults to {@link runGh}.
  * @returns {object} The adapter's operations on issues, sub-issues and pull requests.
  */
-export function makeGh(runner = runGh) {
+export function makeGh(runner = runGh, { pause = sleep } = {}) {
   const json = (args) => JSON.parse(runner(["api", ...args]));
   const list = (path) => json([path, "--paginate", "--slurp"]).flat();
   const fields = (name, values) => values.flatMap((v) => ["-f", `${name}=${v}`]);
@@ -117,10 +121,72 @@ export function makeGh(runner = runGh) {
         body: pr.body ?? "",
         files: files.map((f) => f.filename),
         deleted: files.filter((f) => f.status === "removed").map((f) => f.filename),
+        added: files.filter((f) => f.status === "added").map((f) => f.filename),
+        // GitHub leaves patch out for a binary or very large diff.
+        patches: Object.fromEntries(files.filter((f) => typeof f.patch === "string").map((f) => [f.filename, f.patch])),
         labels: labelNames(pr.labels),
         head: pr.head?.ref ?? "",
         headSha: pr.head?.sha ?? "",
+        base: pr.base?.ref ?? "",
+        defaultBranch: pr.base?.repo?.default_branch ?? "",
+        merged: Boolean(pr.merged_at),
+        mergedAt: pr.merged_at ?? null,
       };
+    },
+
+    mergedPullsInto(base) {
+      return list(`${REPO}/pulls?state=closed&base=${encodeURIComponent(base)}&per_page=100`)
+        .filter((pr) => pr.merged_at)
+        .map((pr) => ({ number: pr.number, head: pr.head?.ref ?? "", body: pr.body ?? "", mergedAt: pr.merged_at }));
+    },
+
+    // Only a same-repository head counts, so a fork's branch of the same name is never taken for it.
+    openPullFrom(head, base) {
+      const pr = list(`${REPO}/pulls?state=open&base=${encodeURIComponent(base)}&per_page=100`).find(
+        (p) => p.head?.ref === head && p.head?.repo?.full_name === p.base?.repo?.full_name,
+      );
+      return pr ? { number: pr.number, headSha: pr.head.sha } : null;
+    },
+
+    // A branch with no docs/adr folder answers 404, which means it has no ADRs.
+    adrNames(ref) {
+      try {
+        return json([`${REPO}/contents/docs/adr?ref=${encodeURIComponent(ref)}`]).filter((f) => f.type === "file").map((f) => f.name);
+      } catch (error) {
+        if (/\b404\b|Not Found/.test(error.message)) return [];
+        throw error;
+      }
+    },
+
+    compare(base, head) {
+      const result = json([`${REPO}/compare/${refPath(base)}...${refPath(head)}`]);
+      return { ahead: result.ahead_by, behind: result.behind_by };
+    },
+
+    // Re-runs the newest feature-gate run for a commit, and returns its id, or null when there is none.
+    // GitHub refuses to re-run a run that is still going, and a run that started before the event
+    // may have read the old state, so it waits for that run to finish and then re-runs it.
+    rerunGate(headSha) {
+      let run;
+      for (let waited = 0; ; waited += RERUN_PAUSE_MS) {
+        [run] = json([`${REPO}/actions/workflows/feature-gate.yml/runs?head_sha=${headSha}&per_page=1`]).workflow_runs ?? [];
+        if (!run) return null;
+        if (run.status === "completed") {
+          try {
+            runner(["api", "-X", "POST", `${REPO}/actions/runs/${run.id}/rerun`]);
+            return run.id;
+          } catch (error) {
+            if (!/already running/i.test(error.message)) throw error;
+          }
+        }
+        if (waited >= RERUN_LIMIT_MS) break;
+        pause(RERUN_PAUSE_MS);
+      }
+      throw new Error(`feature-gate run ${run.id} is still ${run.status} after ${RERUN_LIMIT_MS / 60_000} minutes; re-run it from the Actions tab once it finishes`);
+    },
+
+    commentBodies(number) {
+      return list(`${REPO}/issues/${number}/comments?per_page=100`).map((c) => c.body ?? "");
     },
 
     // The gate runs on the base commit, so a PR's own files are read from GitHub at its head.
@@ -141,7 +207,45 @@ export function makeGh(runner = runGh) {
           : [];
       });
       if (subIssues.length === 0) throw new Error(`feature #${number} has no readable sub-issues, so its gates cannot be evaluated`);
-      return { number, slug: marker.slug, mode: "full", subIssues };
+      return {
+        number,
+        slug: marker.slug,
+        mode: "full",
+        subIssues,
+        ...(marker.base ? { base: marker.base, closed: parent.state === "closed" } : {}),
+      };
+    },
+
+    defaultBranch() {
+      return runner(["api", REPO, "--jq", ".default_branch"]).trim();
+    },
+
+    // matching-refs is a prefix match, so the exact ref is looked for in what it returns.
+    branchExists(branch) {
+      return json([`${REPO}/git/matching-refs/heads/${refPath(branch)}`]).some((r) => r.ref === `refs/heads/${branch}`);
+    },
+
+    createBranch(branch, from) {
+      const sha = runner(["api", `${REPO}/git/ref/heads/${refPath(from)}`, "--jq", ".object.sha"]).trim();
+      runner(["api", "-X", "POST", `${REPO}/git/refs`, "-f", `ref=refs/heads/${branch}`, "-f", `sha=${sha}`]);
+    },
+
+    // Where GitHub offers no rulesets the API refuses, and that refusal is the reason given (B34).
+    projectRuleset() {
+      let rulesets;
+      try {
+        rulesets = list(`${REPO}/rulesets?per_page=100`);
+      } catch (error) {
+        return { protected: false, reason: `GitHub refused to list rulesets: ${error.message}` };
+      }
+      const summary = rulesets.find((r) => r.name === PROJECT_RULESET);
+      if (!summary) return { protected: false, reason: `there is no "${PROJECT_RULESET}" ruleset; run init-repo's settings step` };
+      const ruleset = json([`${REPO}/rulesets/${summary.id}`]);
+      if (ruleset.enforcement !== "active") return { protected: false, reason: `the "${PROJECT_RULESET}" ruleset is ${ruleset.enforcement}, not active` };
+      if (!(ruleset.conditions?.ref_name?.include ?? []).includes(PROJECT_REF_PATTERN)) {
+        return { protected: false, reason: `the "${PROJECT_RULESET}" ruleset does not cover ${PROJECT_REF_PATTERN}` };
+      }
+      return { protected: true };
     },
 
     comment(number, body) {

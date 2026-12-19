@@ -1,8 +1,17 @@
-# Feature lifecycle gate. Installed by init-repo with the lifecycle kit; a required check.
-# A pull request that closes a phase sub-issue, or touches docs/features/<slug>/, fails while an
-# earlier phase of that feature is open, unticked or in pushback, or while a feature artefact or
-# ADR it touches has missing or wrong frontmatter. Any other pull request passes.
-# The only bypass is the gate-override label, with the reason in the Narrative sections.
+# Pull-request checks. Installed by init-repo with the lifecycle kit; the one required check.
+# One job runs three checks, so each pull-request event costs one runner minute rather than three:
+#   - AI fingerprint: where AGENTS.md on the base branch states the AI fingerprint protocol, the
+#     body's AI-Fingerprint footer must match the hash of the diff from the merge base. Narrative
+#     proposal pull requests opened by github-actions[bot] are exempt.
+#   - Feature gate: a pull request that closes a phase sub-issue, or touches docs/features/<slug>/,
+#     fails while an earlier phase of that feature is open, unticked or in pushback, or while a
+#     feature artefact or ADR it touches has missing or wrong frontmatter. Any other pull request
+#     passes. The only bypass is the gate-override label, with the reason in the Narrative sections.
+#   - Ontology terms: where the ontology kit is installed, docs/ontology.md matches what
+#     docs/ontology.ttl generates, and no Markdown file uses a term the ontology does not define.
+# Each check runs even when one before it fails, so one run reports every failure. The first two
+# read the base commit, so a pull request cannot rewrite its own gate or switch a check off. The
+# ontology check runs the pull request's own scripts, so it runs last.
 
 name: feature-gate
 
@@ -19,18 +28,89 @@ jobs:
   feature-gate:
     runs-on: ubuntu-latest
     steps:
-      # The base commit, so a pull request cannot rewrite its own gate.
-      - uses: actions/checkout@v4
+      # Full history, for the fingerprint's merge base and the base commit. No credentials are
+      # left behind for the pull request's own scripts to find.
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
-      - uses: actions/setup-node@v4
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - run: |
+          package-manager-cache: false
+
+      - name: Base commit
+        id: base
+        env:
+          BASE_DIR: ${{ runner.temp }}/base
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git worktree add --detach "$BASE_DIR" "$BASE_SHA"
+
+      # PR_BODY is untrusted text, so it reaches the script through env: interpolating it with
+      # ${{ }} into a run block would be a script-injection vector.
+      - name: AI fingerprint
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        env:
+          BASE_DIR: ${{ runner.temp }}/base
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if ! grep -qF 'AI-Fingerprint:' "$BASE_DIR/AGENTS.md" 2>/dev/null; then
+            echo "AI fingerprint: AGENTS.md on the base branch has no AI fingerprint protocol; skipping"
+            exit 0
+          fi
+
+          # Both conditions: anyone can name a branch automation/narrative-pr-*, but only the
+          # workflow token authors as github-actions[bot].
+          case "$HEAD_REF" in
+            automation/narrative-pr-*)
+              if [ "$AUTHOR" = "github-actions[bot]" ]; then
+                echo "AI fingerprint: narrative proposal opened by github-actions[bot]; not required"
+                exit 0
+              fi
+              ;;
+          esac
+
+          FINGERPRINT=$(printf '%s' "$PR_BODY" | tr -d '\r' | grep -oE '^AI-Fingerprint: sha256:[0-9a-f]{12}$' | head -1 | sed -E 's/^AI-Fingerprint: sha256://' || true)
+          if [ -z "$FINGERPRINT" ]; then
+            echo "::error::PR body is missing a valid 'AI-Fingerprint: sha256:<12 hex chars>' footer line. See AGENTS.md's AI fingerprint protocol."
+            exit 1
+          fi
+
+          MERGE_BASE=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          EXPECTED=$(git diff "$MERGE_BASE" "$HEAD_SHA" | sha256sum | cut -c1-12)
+          if [ "$FINGERPRINT" != "$EXPECTED" ]; then
+            echo "::error::AI-Fingerprint mismatch: PR body has sha256:$FINGERPRINT, expected sha256:$EXPECTED. Recompute after the last push (see AGENTS.md)."
+            exit 1
+          fi
+          echo "AI fingerprint: sha256:$EXPECTED matches"
+
+      - name: Feature gate
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        working-directory: ${{ runner.temp }}/base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
           if [ ! -f scripts/feature.mjs ]; then
             echo "feature-gate: kit not installed on the base branch yet; passing"
             exit 0
           fi
-          node scripts/feature.mjs gate-pr --pr ${{ github.event.pull_request.number }}
+          node scripts/feature.mjs gate-pr --pr "$PR_NUMBER"
+
+      # Where the base commit has the kit, a pull request that deletes its scripts fails here.
+      - name: Ontology terms
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          BASE_DIR: ${{ runner.temp }}/base
+        run: |
+          if [ ! -f scripts/build-ontology.mjs ] && [ ! -f "$BASE_DIR/scripts/build-ontology.mjs" ]; then
+            echo "Ontology terms: the ontology kit is not installed; skipping"
+            exit 0
+          fi
+          node scripts/build-ontology.mjs --check
+          node scripts/check-ontology-terms.mjs
