@@ -30,7 +30,8 @@ export function loadSourceGraph({checkout,commit,config}) {
   const files=entries.filter(f=>f.endsWith('.ttl') && !f.endsWith('/graph-schema.ttl'));
   if(!files.length) throw new Error('present source graph has no Turtle data');
   const store=new Store();
-  for(const file of files) {try {store.addQuads(new Parser().parse(readAtCommit(checkout,commit,file)));} catch(e) {throw new Error(`invalid Turtle in ${file}: ${e.message}`);} }
+  // Read outside the parse guard, so a git failure is never reported as invalid Turtle (feature #441, ADR 0062).
+  for(const file of files) {const text=readAtCommit(checkout,commit,file); try {store.addQuads(new Parser().parse(text));} catch(e) {throw new Error(`invalid Turtle in ${file}: ${e.message}`);} }
   const objects=(subject,predicate)=>store.getObjects(n(subject),n(predicate),null);
   const one=(subject,predicate,type,optional=false)=>{const values=objects(subject,predicate); if(optional && !values.length) return undefined; if(values.length!==1 || values[0].termType!==type) throw new Error(`invalid ${predicate} on ${subject}`); return values[0].value;};
   const resources=type=>store.getSubjects(n(RDF+'type'),n(K+type),null).map(x=>{if(x.termType!=='NamedNode') throw new Error('graph resource must have named IRI'); return x.value;});
@@ -57,7 +58,9 @@ export function loadSourceGraph({checkout,commit,config}) {
     if(!['covered','unknown','excluded'].includes(status) || !Number.isSafeInteger(priority) || (status!=='covered'&&!reason)) throw new Error('invalid graph coverage');
     matches(selector,''); coverage.push({iri,selector,status,priority,reason});
   }
-  const graph={status:'available',schemaVersion,nodes,assertions,evidence,coverage};
+  // Line counts are kept by path, beside the evidence, so the impact engine's evidence input is unchanged (feature #441).
+  const lineCounts=new Map();
+  const graph={status:'available',schemaVersion,nodes,assertions,evidence,coverage,lineCounts};
   // Many evidence records cite the same file; read each path once per load of this pinned commit.
   const reads=new Map();
   const readOnce=path=>{if(!reads.has(path)) reads.set(path,readAtCommit(checkout,commit,path)); return reads.get(path);};
@@ -70,11 +73,13 @@ export function loadSourceGraph({checkout,commit,config}) {
     if(content===null) throw new Error('evidence path missing');
     const bytes=Buffer.from(content), actual=createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
     if(actual!==blobId) throw new Error('evidence blob mismatch');
-    const lineCount=content.endsWith('\n')?content.split('\n').length-1:content.split('\n').length;
+    // The Ontology Kit's line count: LF bytes, plus one when a non-empty file does not end in LF (ADR 0060).
+    const lineCount=content.split('\n').length-1+(content.length>0&&!content.endsWith('\n')?1:0);
     if(!Number.isSafeInteger(startLine)||!Number.isSafeInteger(endLine)||startLine<1||endLine<startLine||endLine>lineCount) throw new Error('invalid evidence line range');
     if(!Array.isArray(cfg.evidence?.[role]) || !cfg.evidence[role].some(selector=>matches(selector,path))) throw new Error(`evidence role selector mismatch on ${iri}: ${roleIri}`);
     if(coverageFor(graph,path).status!=='covered') throw new Error('evidence path is not covered');
     evidence.set(iri,{iri,path,startLine,endLine,blobId,role});
+    lineCounts.set(path,lineCount);
   }
   for (const iri of resources('GraphNode')) {
     const kind = one(iri, K + 'kind', 'NamedNode');

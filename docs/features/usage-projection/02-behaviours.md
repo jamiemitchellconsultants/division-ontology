@@ -22,7 +22,7 @@ A **UsageRecord** is one of two things, read from the source's knowledge graph a
 
 Every record carries one or more **evidence entries**. An evidence entry has the file's path, its first and last line, the file's git blob id at the pinned commit, the file's line count at that commit, and the evidence role the graph gives it (implementation, test, selected-document, ontology or deployment). A node is carried as its IRI, its label, its kind, the ontology concept it denotes where the graph says so, and, for a decision, its design status.
 
-The **usage kinds** are the graph kinds `system`, `component`, `dependency`, `deployment-resource` and `decision` (U1).
+The **usage kinds** are, by default, the graph kinds `system`, `component`, `dependency`, `deployment-resource` and `decision`. A division can choose its own (B27, U1).
 
 ## Behaviours
 
@@ -54,6 +54,12 @@ The **usage kinds** are the graph kinds `system`, `component`, `dependency`, `de
 
 **Given** an opted-in source whose graph has a decision node with its own selected-document evidence and design status `accepted`, and no assertion names that node, **when** the build runs, **then** the projection includes a decision record for it with its label, its design status and its evidence. Decisions with any other design status are carried the same way, with their status, so the reader can tell accepted from proposed, superseded or deprecated.
 
+#### B27 — A division can choose what counts as usage (P2)
+
+**Given** a division whose stewards have listed the graph kinds that count as usage, **when** the build runs, **then** an assertion is included when its subject or object has one of those kinds, in place of the default usage kinds. A division that lists none uses the defaults (B3).
+
+- The choice is the division's, made in a steward-reviewed change, so every source in the division is projected by the same rule. A wider list makes the projection larger; the left-out counts (B9) follow the same list.
+
 ### Outcome 2 — Every published usage claim can be checked against its source
 
 #### B6 — Every evidence entry identifies exact file content (P1)
@@ -65,6 +71,8 @@ The **usage kinds** are the graph kinds `system`, `component`, `dependency`, `de
 #### B7 — Only evidence in covered areas is published (P1)
 
 **Given** an opted-in source whose graph marks some paths `covered` and others `unknown` or `excluded`, and an assertion with evidence in both, **when** the build runs, **then** the record keeps only the evidence entries whose paths the graph marks `covered`. An assertion with no covered evidence left is not included.
+
+- Evidence outside covered areas is a reason to leave that evidence out, never a reason to treat the whole graph as invalid. The build log says how many evidence entries each source had left out this way (U3).
 
 #### B8 — Inferred assertions are never included (P1)
 
@@ -81,6 +89,7 @@ The **usage kinds** are the graph kinds `system`, `component`, `dependency`, `de
 **Given** a registered or granted source whose configuration does not give UsageConsent, **when** the build runs, **then** the projection lists the source with SourceUsageStatus `not-published` and no records, and its graph is not read for the projection.
 
 - A source configuration written before this feature, with no consent setting, stays valid and means `not-published`.
+- A consent setting that is present but malformed also means `not-published`, with a reason that tells it apart from no consent at all (B25).
 
 #### B12 — A registered source opts in through its registration (P1)
 
@@ -90,7 +99,7 @@ The **usage kinds** are the graph kinds `system`, `component`, `dependency`, `de
 
 **Given** a granted source, **when** its owner gives UsageConsent in the source's own repository, **then** the next build publishes its usage without steward approval, as for the rest of the grant.
 
-- The consent applies to every division the repository is granted to. The source owner documentation says so.
+- The consent applies to every division the repository is granted to, unless the owner names the divisions it applies to (B26). The source owner documentation says so.
 - Giving consent never makes the source invalid in a division running an older copy of the template. A division that does not know about UsageConsent ignores it (U5).
 
 #### B14 — Withdrawing consent removes records from the next projection (P1)
@@ -98,6 +107,19 @@ The **usage kinds** are the graph kinds `system`, `component`, `dependency`, `de
 **Given** a source whose usage is published, **when** its consent is withdrawn and the build runs, **then** the projection lists it as `not-published` with no records.
 
 - The source owner documentation says that earlier projections stay in the division's git history, and that withdrawing consent does not remove them.
+
+#### B25 — A consent problem is reported, never silent (P2)
+
+**Given** a source whose consent setting is present but not one the build can read as a clear yes or no, such as `"publishUsage": "yes"` on a registered source or a granted consent file that is not valid, **when** the build runs, **then** the source is listed `not-published` with a reason that says its consent is invalid, and the build log names the source and what is wrong. The build still succeeds.
+
+- A granted consent file that gives a clear yes or no, and also has fields this division does not know, still gives that answer. The build log names the unknown fields, so an owner can annotate the file or use a field from a later version without losing consent.
+- Consent is never inferred: only an explicit yes publishes usage.
+
+#### B26 — A granted source's owner can limit consent to named divisions (P2)
+
+**Given** a granted source whose consent names one or more divisions by namespace, **when** a division's build runs, **then** the source's usage is published in the named divisions only. In any other division it is listed `not-published` as having no consent, and its graph is not read.
+
+- Without a list, consent covers every division the repository is granted to, as before (B13).
 
 #### B15 — The projection carries no definitions or file contents (P1)
 
@@ -137,7 +159,8 @@ The **usage kinds** are the graph kinds `system`, `component`, `dependency`, `de
 
 **Given** an opted-in source, **when** the build runs and its graph is not enabled, is absent at the pinned commit, or fails validation, **then** the projection lists the source with SourceUsageStatus `unavailable` (not enabled or absent) or `invalid` (fails validation), a reason, and no records.
 
-- An unavailable or invalid graph never fails the build, so the catalog and the other sources' usage are still published. This differs deliberately from an unreadable source ontology, which fails the build as today (U4).
+- An unavailable or invalid graph never fails the build, so the catalog and the other sources' usage are still published.
+- Evidence outside covered areas does not make a graph invalid for the projection (B7). This differs deliberately from an unreadable source ontology, which fails the build as today (U4).
 
 #### B22 — A carried granted source is flagged stale (P1)
 
@@ -166,12 +189,12 @@ Every entry below is the analyst's call or a deferral, made from the vision and 
 
 | Id | Question | Decision or deferral |
 | --- | --- | --- |
-| U1 | Which assertions are usage? Every direct assertion, or only some? | **Analyst's call:** an assertion whose subject or object is of a usage kind: system, component, dependency, deployment-resource or decision (B3). Code-level edges between files, symbols, tests, concepts and behaviours are left out, because they are not evidence of practice and would multiply the projection's size. |
+| U1 | Which assertions are usage? Every direct assertion, or only some? | **Analyst's call:** by default, an assertion whose subject or object is of a usage kind: system, component, dependency, deployment-resource or decision (B3). Code-level edges between files, symbols, tests, concepts and behaviours are left out by default, because they are rarely evidence of practice and would multiply the projection's size. **Amended 20 Dec (U17):** a division can choose its own kinds (B27). |
 | U2 | Are decisions carried only through assertions, or also on their own? | **Analyst's call:** also on their own, as decision records, with every design status (B10, P2). An accepted ADR is the strongest evidence a catalog entry can have, and a decision node often has no assertion naming it. |
-| U3 | What happens to evidence in areas the graph marks unknown or excluded? | **Analyst's call:** it is left out, and an assertion with no covered evidence is left out (B7). The source owner has said those areas are not reliably described. |
+| U3 | What happens to evidence in areas the graph marks unknown or excluded? | **Analyst's call:** it is left out, and an assertion with no covered evidence is left out (B7). The source owner has said those areas are not reliably described. **Amended 20 Dec (U17):** this is a filter, never a reason to refuse the whole graph, even though the Ontology Kit's checker refuses such a graph. |
 | U4 | Does an unavailable or invalid graph fail the build? | **Analyst's call:** no (B16). One source's graph should not stop the division publishing its catalog or other sources' usage. The status and reason make the gap visible. |
 | U5 | Where does a granted source give consent, given that `.division-ontology.json` rejects unknown keys in divisions on older template copies? | **Analyst's call:** the behaviour only requires that consent never makes the source invalid in an older division (B13). Where it lives is **deferred to the architect**; the relationship master list's U21 chose a separate file for the same reason. |
-| U6 | Does a granted source's consent name a division? | **Analyst's call:** no. It covers every division the repository is granted to, and the documentation says so (B13). A per-division consent can be added later. |
+| U6 | Does a granted source's consent name a division? | **Analyst's call:** by default no: it covers every division the repository is granted to, and the documentation says so (B13). **Amended 20 Dec (U17):** the owner may name the divisions it applies to (B26). |
 | U7 | What does "stale" mean for a source? | **Analyst's call:** a granted source whose last published version is carried because its import failed or its access was removed (B22). A registered source is never stale: if it cannot be read, the build fails as today. A projection that lags its sources is caught by the check (B18), not by a flag. |
 | U8 | Can a stale source's usage be refreshed? | **Analyst's call:** no. Its records are carried unchanged from the last committed projection, as the catalog carries its concepts (B22). |
 | U9 | Are relationships resolved against the relationship master list? | **Analyst's call:** no. The relationship IRI is recorded as written (B4). Resolution belongs to consumers, as relationship-master-list U9 decided for the catalog. |
@@ -182,6 +205,7 @@ Every entry below is the analyst's call or a deferral, made from the vision and 
 | U14 | Are file paths or labels themselves sensitive enough to withhold? | **Deferred, as out of scope.** Consent covers them. Withholding labels belongs with metadata-only sources (#425). |
 | U15 | What are the exact field names, the file name, the record ordering and the documentation location? | **Deferred to the architect,** in the format ADR, which confluence-ontology-import#112 depends on. Constraints: B1, B5, B6, B17, B19 and B20. Issue 39 decision 2 names `dist/usage.json`. |
 | U16 | Are the counts of left-out assertions worth the format cost? | **Analyst's call:** yes, as P2 (B9). They are cheap and stop "little evidence" being read as "little usage". |
+| U17 | How strict should the feature be with its users? | **Jamie, 20 Dec:** the users are highly skilled, technical and trusted, and the tools should enable them with support rather than impose narrow restrictions; a hard block only where it is genuinely needed. Applied as: a hard block only for data integrity, consent or security; otherwise a default, an option or a warning. Kept as blocks: only an explicit yes gives consent (B11, B25); a source owner confirms before a registered source's consent is set (B12); every evidence entry's blob id and line range are verified (B6). Relaxed: B7, B25, B26, B27. |
 
 ## Terms
 

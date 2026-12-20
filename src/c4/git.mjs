@@ -3,7 +3,9 @@ import {isAbsolute} from 'node:path';
 import {realpathSync} from 'node:fs';
 
 const sha = /^[0-9a-f]{40}$/;
-function run(root, args) { return execFileSync('git', args, {cwd:root, encoding:'utf8', stdio:['ignore','pipe','pipe']}); }
+// Graph files of a reference-size source exceed the 1 MiB default buffer (feature #441, Q1).
+const MAX_BUFFER = 256 * 1024 * 1024;
+function run(root, args) { return execFileSync('git', args, {cwd:root, encoding:'utf8', stdio:['ignore','pipe','pipe'], maxBuffer:MAX_BUFFER}); }
 function commitOk(root, commit) {
   if (!sha.test(commit)) throw new Error('invalid commit');
   try { run(root,['cat-file','-e',`${commit}^{commit}`]); } catch { throw new Error(`unavailable commit ${commit}`); }
