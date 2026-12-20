@@ -63,7 +63,7 @@ jobs:
       - name: Report token fallback
         if: steps.setup.outputs.configured == 'true' && steps.writer-token.outcome != 'success'
         run: echo '::warning::Could not mint a division-writer App token; pushing with GITHUB_TOKEN, so checks on refreshed proposals must be started by hand. Check DIVISION_SYNC_APP_CLIENT_ID, DIVISION_SYNC_APP_PRIVATE_KEY and the App installation.'
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Always run the trusted default-branch workflow, never a proposal's checkout.
           ref: ${{ github.event.repository.default_branch }}
