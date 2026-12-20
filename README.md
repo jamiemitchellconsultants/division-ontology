@@ -138,3 +138,5 @@ licence from the copyright holder. Report security problems as described in
 The division build validates the shared core and produces a combined catalog. Source repositories remain authoritative for their own ontologies. Making participating repositories’ ontology checkers consume a pinned division-core snapshot needs a later Ontology Kit integration; division validation currently runs here when this catalog is built.
 
 CI runs the code tests without cross-repository credentials. The scheduled sync uses a GitHub App to read private sources. Until the [App and branch-rule setup](docs/automation-setup.md) is complete, catalog refreshes remain manual and the existing owner review applies. The catalog includes every concept and description from each registered source, and everyone who can read this repository can read it. Registering a private repository makes its ontology readable by everyone who can read this repository, so register only sources whose owners accept that.
+
+The build also writes `dist/usage.json`, the usage evidence of the sources that opt in to publishing it. Usage is off by default; see [the usage projection format](docs/usage-projection.md).

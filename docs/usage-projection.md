@@ -145,6 +145,12 @@ Fields appear in the order listed. Text is compared by Unicode code point. The f
 }
 ```
 
+## Consent
+
+Usage is off by default, and a source that has not consented is listed `not-published` without its graph being read.
+
+- **Registered source:** `"publishUsage": true` on its `sources.json` entry. Only the JSON value `true` counts. The change merges with current steward approval, after the source owner confirms that its usage evidence may be read by everyone who can read the division repository.
+
 ## Reading it
 
 - Check `schemaVersion` first, and refuse anything other than `1`.
