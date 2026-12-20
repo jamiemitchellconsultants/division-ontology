@@ -151,6 +151,8 @@ This document records what was asked, what was decided, why, and what followed.
 | [141](#entry-docs-feature-amend-usage-behaviours-for-trusted-users-443) | 2026-12-20 | docs(feature): amend usage behaviours for trusted users (#443) | product | Hard blocks stay only for integrity, consent and security. |
 | [142](#entry-feat-publish-registered-sources-usage-446-i2) | 2026-12-20 | feat: publish registered sources' usage (#446, I2) | product | Registered sources publish usage only with the JSON value `true` in `publishUsage`. The projector reuses the C4 loader inside the build's existing checkout. |
 | [143](#entry-ci-skip-the-test-suite-on-narrative-only-bot-proposals) | 2026-12-20 | ci: skip the test suite on narrative-only bot proposals | product | CI skips its suite on narrative proposals. A proposal qualifies only when it is on an `automation/narrative-pr-*` branch, was opened by `github-actions[bot]` and changes only `Narrative.md` and `narrative/`. |
+| [144](#entry-docs-feature-amend-usage-architecture-for-trusted-users-444) | 2026-12-20 | docs(feature): amend usage architecture for trusted users (#444) | product | Relax through options, defaults and build log warnings rather than new refusals, while keeping the projection format closed and unchanged. |
+| [145](#entry-chore-require-node-24-and-drop-the-node-20-ci-job) | 2026-12-20 | chore: require Node 24 and drop the Node 20 CI job | product | Make Node 24 the minimum supported runtime. Raise `engines` to `>=24`, update the documented requirement, and remove the Node 20 CI job instead of continuing to test a runtime the package no longer supports. |
 
 ---
 
@@ -3915,3 +3917,45 @@ CI skips its suite on narrative proposals. A proposal qualifies only when it is 
 ## Consequences
 
 Narrative proposals merge after only `feature-gate`, `merge-policy` and `validate-narrative`. If the narrative tooling ever writes to other paths, those PRs fall back to the full suite automatically. The `scope` job adds a skipped job to every other PR's graph, which costs nothing measurable.
+
+---
+
+<a id="entry-docs-feature-amend-usage-architecture-for-trusted-users-444"></a>
+
+## Entry 144 — 2026-12-20 — docs(feature): amend usage architecture for trusted users (#444)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The usage projection's first design followed the stricter behaviours: a graph with any evidence outside covered areas was refused, a granted consent file with an extra key was invalid, consent covered every division, and the usage kinds were fixed. Jamie set the principle that the people running divisions and sources are skilled, technical and trusted, so tools should block only where data integrity, consent or security needs it. The behaviours were amended to match (#459), and the architecture had to follow.
+
+## Decision
+
+Relax through options, defaults and build log warnings rather than new refusals, while keeping the projection format closed and unchanged. Evidence outside covered areas is filtered through a loader option only the projector uses, so C4 views and impact analysis keep their behaviour. Consent problems are reported in the build log and as `consent-invalid`; a granted file may carry unused keys and an optional `divisions` list; stewards may set `usageKinds` in `division.json`; git output gets a 1 GiB buffer with an environment override. Kept as blocks: only an explicit yes gives consent, owner confirmation before a registered source's consent is set, the 16 KiB regular consent file, blob and line verification, the stale commit match, a git failure failing the build, the separate consent file, and the closed format.
+
+## Consequences
+
+The projection can now carry usage from graphs the Ontology Kit's own checker refuses, with the dropped evidence counted. The projection does not say which usage kinds produced it; a reader reads `division.json` at the same division commit. A granted owner who names divisions must update the list when the repository is granted to another division. Typos in optional keys no longer void consent but can silently do nothing, so the build log is where owners and stewards see them.
+
+---
+
+<a id="entry-chore-require-node-24-and-drop-the-node-20-ci-job"></a>
+
+## Entry 145 — 2026-12-20 — chore: require Node 24 and drop the Node 20 CI job
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+#427 moved every workflow to Node 24 and kept a temporary Node 20 job, so that each pull request proved the builder still ran on Node 20 while `engines` stayed at `>=20`. #440 then moved the GitHub Actions themselves onto the Node 24 runtime. Node 20 reached end of life in April 2026. Since #427, CI has run the full suite on Node 24 on every pull request.
+
+## Decision
+
+Make Node 24 the minimum supported runtime. Raise `engines` to `>=24`, update the documented requirement, and remove the Node 20 CI job instead of continuing to test a runtime the package no longer supports.
+
+## Consequences
+
+Running on Node 20 or 22 is no longer supported or tested. Because `engine-strict` is not set, `npm` warns about the engine mismatch and does not refuse to install. Each push saves one CI job. Division copies made from this template inherit the Node 24 floor the next time they take template changes.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)

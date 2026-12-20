@@ -6,7 +6,7 @@ All descriptions, evidence, mappings and review decisions are invented for testi
 
 ## Set up and explore
 
-Requires Node.js 20+, Git and `npm ci` in this project. From the project root, choose an **absolute path that does not yet exist**, outside all Git checkouts:
+Requires Node.js 24+, Git and `npm ci` in this project. From the project root, choose an **absolute path that does not yet exist**, outside all Git checkouts:
 
 ```sh
 node test/fixtures/representative/setup.mjs setup /tmp/division-demo

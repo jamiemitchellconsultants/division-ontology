@@ -101,7 +101,7 @@ test('CI skips its suite only on narrative-only proposals opened by github-actio
   assert.deepEqual(scope.permissions, { contents: 'read', 'pull-requests': 'read' });
   const files = scope.steps.find((step) => step.id === 'files');
   assert.match(files.run, /\^\(Narrative\\\.md\|narrative\/\.\+\)\$/);
-  for (const name of ['test', 'test-node20', 'relationships', 'api-contract']) {
+  for (const name of ['test', 'relationships', 'api-contract']) {
     assert.equal(ci.jobs[name].needs, 'scope', name);
     assert.equal(ci.jobs[name].if, "${{ !cancelled() && needs.scope.outputs.narrative-only != 'true' }}", name);
   }
