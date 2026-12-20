@@ -79,3 +79,10 @@ test('B8/Q1: GOVERNANCE and README word publication for any visibility', () => {
   assert.doesNotMatch(governance, /ontology becomes public/i);
   assert.match(governance, /which is everyone when the repository is public/i);
 });
+test('B6/B8/Q1: AGENTS checks the division visibility and asks for matching consent', () => {
+  const doc = text('AGENTS.md');
+  assert.doesNotMatch(doc, /this repository is public/i);
+  assert.match(doc, /gh repo view [^\n]*--json visibility/);
+  assert.match(doc, /everyone with read access to this repository/i);
+  assert.match(doc, /everyone who can read this repository/i);
+});
