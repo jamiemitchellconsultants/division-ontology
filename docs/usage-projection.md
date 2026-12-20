@@ -1,0 +1,153 @@
+# Usage projection
+
+`dist/usage.json` is the division's UsageProjection: for each source repository, the systems, components, dependencies, deployment resources and decisions that its own knowledge graph says it uses, with the evidence lines that support each fact. `npm run build` writes it with the catalog, `npm run check` fails when it is stale, and the scheduled sync proposes it in the same generated pull request as the catalog. Nobody edits it by hand.
+
+It is written for tools that turn usage into catalog evidence. It is not the catalog: it never holds concept definitions, file content or line text, and the catalog files are the same with or without it.
+
+## Format, version 1
+
+The format is closed. A reader must refuse a file whose `schemaVersion` it does not know, or that has a field this page does not list. A new field or a changed meaning is a new version.
+
+### Top level
+
+| Field | Value |
+| --- | --- |
+| `schemaVersion` | `1`. |
+| `division` | `{ "namespace": <the division namespace from division.json> }`. |
+| `catalog` | `{ "sha256": <64 lowercase hex characters> }`, the SHA-256 of the exact bytes of `dist/catalog.json` from the same build. |
+| `sources` | One entry for every source in the catalog, registered or granted, sorted by `id`. |
+
+### Source entry
+
+| Field | Value |
+| --- | --- |
+| `id` | `owner/name`, as in the catalog. |
+| `origin` | `registered` or `granted`. |
+| `url` | The registered URL, or `https://github.com/<id>` for a granted source. |
+| `commit` | The full 40-character commit the catalog read. |
+| `stale` | `true` only for a granted source whose catalog import is stale; its usage is carried from the previous projection. |
+| `status` | The SourceUsageStatus: `available`, `unavailable`, `invalid` or `not-published`. |
+| `reason` | `null` when `available`; otherwise one reason code from the table below. |
+| `leftOut` | When `available`, the counts of assertions left out: `{ "inferred": n, "noUsageKind": n, "noCoveredEvidence": n }`. Otherwise `null`. |
+| `nodes` | The graph nodes that the records name, sorted by `iri`. Empty unless `available`. |
+| `records` | The usage records, sorted by `id`. Empty unless `available`. |
+
+### Status and reason codes
+
+| Status | Reason | Meaning |
+| --- | --- | --- |
+| `available` | `null` | Consent is given and the graph was read. `records` may still be empty. |
+| `not-published` | `consent-absent` | The source has not consented. Its graph was not read. |
+| `not-published` | `consent-invalid` | The consent setting is present but malformed. Its graph was not read. |
+| `unavailable` | `graph-not-enabled` | Consent is given, but the source graph is not enabled at this commit. |
+| `unavailable` | `graph-absent` | Consent is given, but the configured graph file does not exist at this commit. |
+| `unavailable` | `source-not-readable` | The source is stale and no earlier usage for this commit could be carried. |
+| `invalid` | `graph-invalid` | Consent is given, but the graph or its evidence failed validation. The build log has the loader's message. |
+
+No reason carries free text.
+
+### Node
+
+`{ "iri", "label", "kind", "denotes", "designStatus" }`. `kind` is an Ontology Kit kind IRI. `denotes` is the linked concept IRI or `null`. `designStatus` is the node's design status IRI (decisions and behaviours carry one), otherwise `null`.
+
+### Record
+
+A UsageRecord is either an assertion or a decision.
+
+- Assertion: `{ "type": "assertion", "id", "subject", "relationship", "object", "basis": "direct", "evidence" }`. Its subject or object has a usage kind (`system`, `component`, `dependency`, `deployment-resource` or `decision` in `https://ontology-kit.dev/schema#`). Inferred assertions are never included.
+- Decision: `{ "type": "decision", "id", "evidence" }`, for a decision node with its own evidence.
+
+Every IRI a record names is in `nodes`, and every node is named by a record.
+
+### Evidence
+
+`{ "path", "startLine", "endLine", "blobId", "lineCount", "role" }`, sorted by path, start line, end line and role. `blobId` is the git blob id of the file at the source commit, and `lineCount` is the file's line count by the Ontology Kit's rule (newline characters, plus one when a non-empty file does not end in one), so a reader can check that the cited lines still exist. `role` is `implementation`, `test`, `selected-document`, `ontology` or `deployment`. Only evidence inside the source's configured coverage is cited.
+
+### Ordering and serialisation
+
+Fields appear in the order listed. Text is compared by Unicode code point. The file is `JSON.stringify(value, null, 2)` followed by one newline, so the same inputs give the same bytes.
+
+## Example
+
+```json
+{
+  "schemaVersion": 1,
+  "division": {
+    "namespace": "https://example.org/division#"
+  },
+  "catalog": {
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "sources": [
+    {
+      "id": "example/booking",
+      "origin": "registered",
+      "url": "https://github.com/example/booking",
+      "commit": "1111111111111111111111111111111111111111",
+      "stale": false,
+      "status": "available",
+      "reason": null,
+      "leftOut": {
+        "inferred": 1,
+        "noUsageKind": 0,
+        "noCoveredEvidence": 0
+      },
+      "nodes": [
+        {
+          "iri": "https://example.org/booking/graph#api",
+          "label": "Booking API",
+          "kind": "https://ontology-kit.dev/schema#component",
+          "denotes": null,
+          "designStatus": null
+        },
+        {
+          "iri": "https://example.org/booking/graph#postgres",
+          "label": "PostgreSQL",
+          "kind": "https://ontology-kit.dev/schema#dependency",
+          "denotes": null,
+          "designStatus": null
+        }
+      ],
+      "records": [
+        {
+          "type": "assertion",
+          "id": "https://example.org/booking/graph#api-uses-postgres",
+          "subject": "https://example.org/booking/graph#api",
+          "relationship": "https://ontology-kit.dev/schema#uses",
+          "object": "https://example.org/booking/graph#postgres",
+          "basis": "direct",
+          "evidence": [
+            {
+              "path": "src/Api/Program.cs",
+              "startLine": 12,
+              "endLine": 14,
+              "blobId": "2222222222222222222222222222222222222222",
+              "lineCount": 40,
+              "role": "implementation"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "example/payments",
+      "origin": "granted",
+      "url": "https://github.com/example/payments",
+      "commit": "3333333333333333333333333333333333333333",
+      "stale": false,
+      "status": "not-published",
+      "reason": "consent-absent",
+      "leftOut": null,
+      "nodes": [],
+      "records": []
+    }
+  ]
+}
+```
+
+## Reading it
+
+- Check `schemaVersion` first, and refuse anything other than `1`.
+- Check `catalog.sha256` against the `dist/catalog.json` you read with it, so the two come from the same build.
+- Treat every status other than `available` as "no usage known", never as "uses nothing". Show the reason code.
+- Earlier projections are in git history; a reader that needs an older one reads `dist/usage.json` at that commit.
