@@ -253,4 +253,14 @@ Full suite: `npm test` with `core.fsmonitor` off, 523 pass, 0 fail. The earlier 
 
 #### Results — deployed environment
 
-Pending: run after #438 merges, against `main`.
+Deployed environment: 20 December 2026, Claude Code session acting as user, this repository on `main` at `a90368f`, the merge commit of build PR #438.
+
+| Id | Walkthrough | Executable | Notes |
+| --- | --- | --- | --- |
+| B1 | Pass, steps 1–3 | Pass | |
+| B3 | Pass, steps 1–3 | Pass | The caveats come before step 2. |
+| B6 | Pass, steps 1–2; step 3 not run | Pass | Step 3 needs a real private division, and no throwaway repository was approved. The rule's private branch is checked by reading only. |
+| B8 | Pass, steps 1–2 | Pass | The grep prints nothing. |
+| Q1 | Scripted inspection pass: the only "public" hits are the two conditional clauses | Pass | |
+
+Focused: `node --test test/onboarding-docs.test.mjs` passes 13 of 13. Full suite: `npm test` with `core.fsmonitor` off ran 523 tests with 522 passing. The one failure, `test/c4-cli.test.mjs` "invalid flags leave no output", was an `ENOTEMPTY` while removing its temporary fixture directory, unrelated to this feature; re-run alone, that file passes 13 of 13. CI on #438 passed (`test`, `test-node20`, `api-contract`, `feature-gate`, `merge-policy`, `relationships`). The frontmatter check is ok.
