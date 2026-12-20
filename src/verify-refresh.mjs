@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from './cli.mjs';
 import { classifyRefresh } from './refresh-policy.mjs';
+import { GENERATED_FILES, GENERATED_PATHS } from './output.mjs';
 
-const names = ['catalog.json', 'catalog.md', 'combined.nq'];
-const generated = new Set(names.map((name) => `dist/${name}`));
+const names = GENERATED_FILES;
+const generated = new Set(GENERATED_PATHS);
 
 function regular(path) {
   try { return lstatSync(path).isFile(); } catch { return false; }
