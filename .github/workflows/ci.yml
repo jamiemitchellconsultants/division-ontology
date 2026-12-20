@@ -60,12 +60,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - id: sdk
+        run: echo "version=$(jq -er '.sdk.version' runtime/global.json)" >> "$GITHUB_OUTPUT"
+      # Exact version rather than global-json-file: setup-dotnet v5+ applies rollForward and would install the newest patch.
       - uses: actions/setup-dotnet@v6
         env:
           # Commands run from the repository root, outside runtime/global.json's scope.
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/api-contract-dotnet
         with:
-          global-json-file: runtime/global.json
+          dotnet-version: ${{ steps.sdk.outputs.version }}
       - name: Verify the SDK selected from the repository root
         run: |
           expected="$(jq -er '.sdk.version' runtime/global.json)"
