@@ -147,6 +147,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [137](#entry-behaviours-usage-projection-441) | 2026-12-20 | Behaviours: usage projection (#441) | product | The projection is written on every build, even for a division with no sources. |
 | [138](#entry-docs-feature-plan-usage-projection-445) | 2026-12-20 | docs(feature): plan usage projection (#445) | product | The plan builds the feature in three increments. First a walking skeleton that publishes and governs an empty projection. Then registered sources with `publishUsage: true`. Then granted consent, withdrawal and stale carry. |
 | [139](#entry-feat-publish-a-usage-projection-446) | 2026-12-20 | feat: publish a usage projection (#446) | product | Build the usage projection as planned: a pure format module that validates every projection before writing it; a projector that reuses the C4 graph loader inside each source's existing checkout; consent from `publishUsage: true` in… |
+| [140](#entry-feat-publish-registered-sources-usage-446-i2) | 2026-12-20 | feat: publish registered sources' usage (#446, I2) | product | Registered sources publish usage only with the JSON value `true` in `publishUsage`. The projector reuses the C4 loader inside the build's existing checkout. |
 
 ---
 
@@ -3831,3 +3832,23 @@ Build the usage projection as planned: a pure format module that validates every
 ## Consequences
 
 Every division build after merge writes `dist/usage.json`, and `npm run check` fails when it is stale. The first scheduled sync after merge proposes it as a generated-only pull request, eligible for automatic merge. Usage stays off until a source opts in.
+
+---
+
+<a id="entry-feat-publish-registered-sources-usage-446-i2"></a>
+
+## Entry 140 — 2026-12-20 — feat: publish registered sources' usage (#446, I2)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+I1 publishes an empty, governed `dist/usage.json`. Registered sources are the steward-reviewed path, so they get usage first. The C4 graph loader already verifies source graphs, but it couldn't read graph files over 1 MiB, and the impact engine reads its evidence entries as they are.
+
+## Decision
+
+Registered sources publish usage only with the JSON value `true` in `publishUsage`. The projector reuses the C4 loader inside the build's existing checkout. Graph content failures become `unavailable` or `invalid` with a closed reason code, and loader messages go only to the build log. Git failures fail the build. Line counts are kept by path beside the evidence. The git helper's output buffer is raised to 256 MiB, and Turtle is read outside the parse guard.
+
+## Consequences
+
+Turning on a registered source's usage is a steward-reviewed `sources.json` change, made after the source owner confirms. A graph that fails the Ontology Kit's coverage rule publishes no usage until it is fixed. Each opted-in source's graph is parsed once more per build. C4 views can read larger graph files.
