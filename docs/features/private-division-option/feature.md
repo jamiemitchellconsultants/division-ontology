@@ -249,7 +249,7 @@ Local build: 20 December 2026, Claude Code session acting as user, branch `featu
 | B8 | Pass, steps 1–2 | Pass | The grep prints nothing. |
 | Q1 | Scripted inspection pass: the only "public" hits are the two conditional clauses | Pass | |
 
-Full suite: `npm test` with `core.fsmonitor` off, 523 pass, 0 fail. The earlier run with fsmonitor on hung in `test/template.test.mjs` (see Recover). CI on #438 passed at `1e39e95`. The executable tests' results are subject to the owner's approval of the tests.
+Full suite: `npm test` with `core.fsmonitor` off, 523 pass, 0 fail. The earlier run with fsmonitor on hung in `test/template.test.mjs` (see Recover). CI on #438 passed at `1e39e95`. The feature owner approved the three executable tests (B1/B3, B8/Q1, B6/B8/Q1) on 20 December 2026.
 
 #### Results — deployed environment
 
