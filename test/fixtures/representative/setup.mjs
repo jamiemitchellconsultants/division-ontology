@@ -52,6 +52,9 @@ export async function setup(directory, { profile = 'standard' } = {}) {
       sources.push({id,url,ref:'main',ontologyPath:'docs/ontology.ttl',namespace});
     }
     init(divisionRoot,'https://github.com/fixture/division.git');
+    // The C4 impact corpus (B37) records this division's commits, so its tree stays as it was before
+    // dist/usage.json existed (feature #441): the projection is built but not committed here.
+    put(divisionRoot,'.git/info/exclude','dist/usage.json\n');
     put(divisionRoot,'core/ontology.ttl','@prefix : <https://github.com/jamiemitchellconsultants/division-ontology#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n:BusinessOrder a owl:Class; rdfs:label "BusinessOrder"; rdfs:comment "A request for goods made by a customer." .\n');
     put(divisionRoot,'division.json',JSON.stringify({namespace:'https://github.com/jamiemitchellconsultants/division-ontology#',stewards:['steward-one']},null,2)+'\n');
     put(divisionRoot,'sources.json',JSON.stringify({sources},null,2)+'\n');
