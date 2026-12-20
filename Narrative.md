@@ -147,6 +147,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [137](#entry-behaviours-usage-projection-441) | 2026-12-20 | Behaviours: usage projection (#441) | product | The projection is written on every build, even for a division with no sources. |
 | [138](#entry-docs-feature-plan-usage-projection-445) | 2026-12-20 | docs(feature): plan usage projection (#445) | product | The plan builds the feature in three increments. First a walking skeleton that publishes and governs an empty projection. Then registered sources with `publishUsage: true`. Then granted consent, withdrawal and stale carry. |
 | [139](#entry-feat-publish-a-usage-projection-446) | 2026-12-20 | feat: publish a usage projection (#446) | product | Build the usage projection as planned: a pure format module that validates every projection before writing it; a projector that reuses the C4 graph loader inside each source's existing checkout; consent from `publishUsage: true` in… |
+| [140](#entry-docs-feature-amend-usage-behaviours-for-trusted-users-443) | 2026-12-20 | docs(feature): amend usage behaviours for trusted users (#443) | product | Hard blocks stay only for integrity, consent and security. |
 
 ---
 
@@ -3831,3 +3832,23 @@ Build the usage projection as planned: a pure format module that validates every
 ## Consequences
 
 Every division build after merge writes `dist/usage.json`, and `npm run check` fails when it is stale. The first scheduled sync after merge proposes it as a generated-only pull request, eligible for automatic merge. Usage stays off until a source opts in.
+
+---
+
+<a id="entry-docs-feature-amend-usage-behaviours-for-trusted-users-443"></a>
+
+## Entry 140 — 2026-12-20 — docs(feature): amend usage behaviours for trusted users (#443)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The first build increments exposed a list of restrictions this feature puts on users: a whole graph refused for uncovered evidence, silent consent failures, no per-division consent, and fixed usage kinds. Jamie reviewed them and set the principle that the tools should enable skilled, trusted users and block only where genuinely needed.
+
+## Decision
+
+Hard blocks stay only for integrity, consent and security. Everything else becomes a default, an option or a warning: uncovered evidence is filtered and counted (B7), consent problems are reported (B25), granted consent may name divisions (B26), and stewards may choose the usage kinds (B27).
+
+## Consequences
+
+The architecture and plan are amended next. The graph loader gains a mode that keeps uncovered evidence, the consent file allows extra fields and an optional division list, and `division.json` gains an optional usage-kinds setting. The projection format does not change. A graph the Ontology Kit's checker would refuse can still publish its covered evidence here.
