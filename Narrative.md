@@ -142,6 +142,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [132](#entry-fix-harden-workspace-bundle-permissions-under-a-strict-umask-421) | 2026-12-12 | fix: harden workspace bundle permissions under a strict umask (#421) | product | `writeBundle` owns its output, so it sets explicit modes (`0755` on folders, `0644` on files) after writing. The bundle holds only published content, so making it world-readable exposes nothing. |
 | [133](#entry-ci-move-workflows-from-node-20-to-24) | 2026-12-16 | ci: move workflows from Node 20 to 24 | product | Move all workflows to Node 24, and keep a temporary Node 20 job beside the required `test` check so the same pull request proves both runtimes before 20 is dropped. Change only the CI runtime: `engines` stays at `>=20`. |
 | [134](#entry-design-private-division-option-433) | 2026-12-20 | Design: private division option (#433) | product | - The founder makes the division's visibility a required choice at creation, public or private, with no recommendation. Public isn't prevented, but behaviours and tests cover the private division only. |
+| [135](#entry-plan-private-division-option-433) | 2026-12-20 | Plan: private division option (#433) | product | - One increment of four tasks, because the change is small and has no deployable boundary inside it. - Task 1: the setup guide's visibility choice and caveats (B1, B3). - Task 2: GOVERNANCE.md and README.md publication wording (B8, Q1). |
 
 ---
 
@@ -3718,3 +3719,31 @@ A founder creating a division from this template could only create a public one.
 - The changes stay in documents an agent reads, and `init-division`, the sync, the merge policy and the Apps are unchanged.
 - A private division on GitHub Free doesn't enforce its merge policy. The setup only warns about this and doesn't check the plan.
 - Deliberately open: changing an existing division's visibility; GitHub `internal` visibility; who can propose relationships by fork in a private division; metadata-only sources (#425, deferred).
+
+---
+
+<a id="entry-plan-private-division-option-433"></a>
+
+## Entry 135 — 2026-12-20 — Plan: private division option (#433)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The design (#434) settled four behaviours, B1, B3, B6 and B8, plus Q1, all served by documentation and contract tests. The build needs an ordered, test-first plan that a smaller agent could run without asking anything, and that changes nothing the design decided.
+
+## Decision
+
+- One increment of four tasks, because the change is small and has no deployable boundary inside it.
+  - Task 1: the setup guide's visibility choice and caveats (B1, B3).
+  - Task 2: GOVERNANCE.md and README.md publication wording (B8, Q1).
+  - Task 3: AGENTS.md onboarding consent (B6, B8, Q1).
+  - Task 4: full verification.
+- The plan gives the exact replacement wording and complete test code, matching short phrases in the existing style of `test/onboarding-docs.test.mjs`.
+- `docs/relationships.md` and the PR template keep their "is public" warnings, because overstating the readership is allowed under Q1.
+
+## Consequences
+
+- The build is mechanical: four commits on `feature/private-division-option/build`, all under `npm test` with no credentials.
+- The exact wording is fixed in the plan. Rewording later means changing the plan, or editing the tests' short phrases along with the text.
+- Nothing tests a public division (U12).
