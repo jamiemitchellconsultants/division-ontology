@@ -144,6 +144,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [134](#entry-design-private-division-option-433) | 2026-12-20 | Design: private division option (#433) | product | - The founder makes the division's visibility a required choice at creation, public or private, with no recommendation. Public isn't prevented, but behaviours and tests cover the private division only. |
 | [135](#entry-plan-private-division-option-433) | 2026-12-20 | Plan: private division option (#433) | product | - One increment of four tasks, because the change is small and has no deployable boundary inside it. - Task 1: the setup guide's visibility choice and caveats (B1, B3). - Task 2: GOVERNANCE.md and README.md publication wording (B8, Q1). |
 | [136](#entry-vision-usage-projection-441) | 2026-12-20 | Vision: usage projection (#441) | product | The division will publish a separate usage projection, read from each source's knowledge graph at the commit the division already pins, versioned and closed so that confluence-ontology-import's division evidence export… |
+| [137](#entry-behaviours-usage-projection-441) | 2026-12-20 | Behaviours: usage projection (#441) | product | The projection is written on every build, even for a division with no sources. |
 
 ---
 
@@ -3768,3 +3769,23 @@ The division will publish a separate usage projection, read from each source's k
 ## Consequences
 
 Confluence-ontology-import#112 can start its architecture once this feature's format decision merges, and its build once this build merges. Evidence only appears for sources whose owners opt in, so real evidence arrives more slowly than the fixtures suggest. Inferred claims, topic mapping and fact-to-entry matching stay out of the division; they can follow as a new projection version or on the catalog side. Acceptance needs fixture repositories or a division copy, because the template's own source list is empty.
+
+---
+
+<a id="entry-behaviours-usage-projection-441"></a>
+
+## Entry 137 — 2026-12-20 — Behaviours: usage projection (#441)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Feature #441's vision (merged in #448) commits the division to publishing usage evidence for confluence-ontology-import's division evidence export, opt-in per source and direct assertions only. Before the format can be designed, the observable behaviour has to be fixed: which graph assertions count as usage, how consent works for registered and granted sources, what a reader sees for a source whose graph is missing, invalid, unconsented or carried stale, and what makes the file trustworthy and replayable.
+
+## Decision
+
+The projection is written on every build, even for a division with no sources. Usage is off by default; a registered source opts in through `sources.json` under steward approval, a granted source's owner opts in alone, and that consent covers every division the repository is granted to without making it invalid in older divisions. A record is a direct assertion whose subject or object is a system, component, dependency, deployment resource or decision, or a decision node with its own evidence; only evidence in covered areas is kept, each entry with a verified blob id and line count. An unavailable or invalid graph is listed with a status and never fails the build. A carried granted source is flagged stale and keeps its last published records. Output is byte-deterministic, checked for freshness and against a closed, versioned format, and names the catalog it belongs to by SHA-256. Rejected: projecting every assertion (code-level noise and size), failing the build on a bad graph (one source would block the division's catalog), resolving relationships against the master list (a consumer's job), and copying the projection beyond the division repository (wider than consent).
+
+## Consequences
+
+The architect must fix the format (field names, file name, ordering, documentation) in an ADR that confluence-ontology-import#112 depends on, and decide where a granted source records consent. Records exclude code-level evidence and anything outside covered areas, so a source can have a readable graph and few records; the left-out counts (B9) make that visible. Consent is per repository, not per division, and withdrawing it leaves earlier projections in git history.
