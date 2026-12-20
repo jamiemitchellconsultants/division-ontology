@@ -145,8 +145,12 @@ This document records what was asked, what was decided, why, and what followed.
 | [135](#entry-plan-private-division-option-433) | 2026-12-20 | Plan: private division option (#433) | product | - One increment of four tasks, because the change is small and has no deployable boundary inside it. - Task 1: the setup guide's visibility choice and caveats (B1, B3). - Task 2: GOVERNANCE.md and README.md publication wording (B8, Q1). |
 | [136](#entry-vision-usage-projection-441) | 2026-12-20 | Vision: usage projection (#441) | product | The division will publish a separate usage projection, read from each source's knowledge graph at the commit the division already pins, versioned and closed so that confluence-ontology-import's division evidence export… |
 | [137](#entry-behaviours-usage-projection-441) | 2026-12-20 | Behaviours: usage projection (#441) | product | The projection is written on every build, even for a division with no sources. |
-| [138](#entry-docs-feature-plan-usage-projection-445) | 2026-12-20 | docs(feature): plan usage projection (#445) | product | The plan builds the feature in three increments. First a walking skeleton that publishes and governs an empty projection. Then registered sources with `publishUsage: true`. Then granted consent, withdrawal and stale carry. |
-| [139](#entry-feat-publish-a-usage-projection-446) | 2026-12-20 | feat: publish a usage projection (#446) | product | Build the usage projection as planned: a pure format module that validates every projection before writing it; a projector that reuses the C4 graph loader inside each source's existing checkout; consent from `publishUsage: true` in… |
+| [138](#entry-architecture-usage-projection-441) | 2026-12-20 | Architecture: usage projection (#441) | product | [ADR 0060](docs/adr/0060-publish-usage-as-a-closed-versioned-dist-usage-json.md): `dist/usage.json`, closed, `schemaVersion` 1, with the division namespace, the catalog's SHA-256, and per source its identity, commit, status with a closed… |
+| [139](#entry-docs-feature-plan-usage-projection-445) | 2026-12-20 | docs(feature): plan usage projection (#445) | product | The plan builds the feature in three increments. First a walking skeleton that publishes and governs an empty projection. Then registered sources with `publishUsage: true`. Then granted consent, withdrawal and stale carry. |
+| [140](#entry-feat-publish-a-usage-projection-446) | 2026-12-20 | feat: publish a usage projection (#446) | product | Build the usage projection as planned: a pure format module that validates every projection before writing it; a projector that reuses the C4 graph loader inside each source's existing checkout; consent from `publishUsage: true` in… |
+| [141](#entry-docs-feature-amend-usage-behaviours-for-trusted-users-443) | 2026-12-20 | docs(feature): amend usage behaviours for trusted users (#443) | product | Hard blocks stay only for integrity, consent and security. |
+| [142](#entry-feat-publish-registered-sources-usage-446-i2) | 2026-12-20 | feat: publish registered sources' usage (#446, I2) | product | Registered sources publish usage only with the JSON value `true` in `publishUsage`. The projector reuses the C4 loader inside the build's existing checkout. |
+| [143](#entry-ci-skip-the-test-suite-on-narrative-only-bot-proposals) | 2026-12-20 | ci: skip the test suite on narrative-only bot proposals | product | CI skips its suite on narrative proposals. A proposal qualifies only when it is on an `automation/narrative-pr-*` branch, was opened by `github-actions[bot]` and changes only `Narrative.md` and `narrative/`. |
 
 ---
 
@@ -3794,9 +3798,29 @@ The architect must fix the format (field names, file name, ordering, documentati
 
 ---
 
+<a id="entry-architecture-usage-projection-441"></a>
+
+## Entry 138 — 2026-12-20 — Architecture: usage projection (#441)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Feature #441's behaviours (merged in #450) fix what the usage projection must do; the converter in confluence-ontology-import#112 cannot start its own architecture until the projection's format is a settled contract. The build deletes each source checkout as soon as it has read the ontology, granted sources can be carried stale without being readable, the C4 loader already verifies source graphs, and four places in the code hard-code the list of generated files.
+
+## Decision
+
+[ADR 0060](docs/adr/0060-publish-usage-as-a-closed-versioned-dist-usage-json.md): `dist/usage.json`, closed, `schemaVersion` 1, with the division namespace, the catalog's SHA-256, and per source its identity, commit, status with a closed reason code, stale flag, left-out counts, a node table and assertion or decision records whose evidence carries path, line range, verified blob id, Ontology Kit line count and role, in a fixed order. [ADR 0061](docs/adr/0061-record-usage-consent-in-sources-json-or-a-granted-sources-own-file.md): consent is `publishUsage: true` in `sources.json` for a registered source and a separate `.division-usage.json` for a granted one. [ADR 0062](docs/adr/0062-project-usage-from-each-open-checkout-with-the-c4-graph-loader.md): one projector runs inside each source's existing checkout scope, reuses `loadSourceGraph` (which gains a line count per evidence entry), turns graph content failures into status and infrastructure failures into build failures, and carries stale granted sources from the committed projection. [ADR 0063](docs/adr/0063-treat-dist-usage-json-as-a-generated-catalog-file.md): `dist/usage.json` is a generated catalog file for check, sync and merge policy. Rejected: a second clone pass, a tolerant parser, failing the build on a bad graph, a key in `.division-ontology.json`, and steward approval of every projection change.
+
+## Consequences
+
+Confluence-ontology-import#112 can design its reader against ADR 0060; any later field change is a coordinated version bump, because readers are closed. Usage adds one graph parse per opted-in source to each build, bounded by Q1. A graph that fails the Ontology Kit's own coverage rule publishes no usage at all, and `leftOut.noCoveredEvidence` stays zero until a kit relaxes that rule. A granted owner's consent covers every division the repository is granted to, and takes effect with the next sync that reads the source.
+
+---
+
 <a id="entry-docs-feature-plan-usage-projection-445"></a>
 
-## Entry 138 — 2026-12-20 — docs(feature): plan usage projection (#445)
+## Entry 139 — 2026-12-20 — docs(feature): plan usage projection (#445)
 
 *Kind: product. Status: accepted.*
 
@@ -3816,7 +3840,7 @@ The build phase follows `docs/detailed-implementations/usage-projection/`, one i
 
 <a id="entry-feat-publish-a-usage-projection-446"></a>
 
-## Entry 139 — 2026-12-20 — feat: publish a usage projection (#446)
+## Entry 140 — 2026-12-20 — feat: publish a usage projection (#446)
 
 *Kind: product. Status: accepted.*
 
@@ -3831,3 +3855,63 @@ Build the usage projection as planned: a pure format module that validates every
 ## Consequences
 
 Every division build after merge writes `dist/usage.json`, and `npm run check` fails when it is stale. The first scheduled sync after merge proposes it as a generated-only pull request, eligible for automatic merge. Usage stays off until a source opts in.
+
+---
+
+<a id="entry-docs-feature-amend-usage-behaviours-for-trusted-users-443"></a>
+
+## Entry 141 — 2026-12-20 — docs(feature): amend usage behaviours for trusted users (#443)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The first build increments exposed a list of restrictions this feature puts on users: a whole graph refused for uncovered evidence, silent consent failures, no per-division consent, and fixed usage kinds. Jamie reviewed them and set the principle that the tools should enable skilled, trusted users and block only where genuinely needed.
+
+## Decision
+
+Hard blocks stay only for integrity, consent and security. Everything else becomes a default, an option or a warning: uncovered evidence is filtered and counted (B7), consent problems are reported (B25), granted consent may name divisions (B26), and stewards may choose the usage kinds (B27).
+
+## Consequences
+
+The architecture and plan are amended next. The graph loader gains a mode that keeps uncovered evidence, the consent file allows extra fields and an optional division list, and `division.json` gains an optional usage-kinds setting. The projection format does not change. A graph the Ontology Kit's checker would refuse can still publish its covered evidence here.
+
+---
+
+<a id="entry-feat-publish-registered-sources-usage-446-i2"></a>
+
+## Entry 142 — 2026-12-20 — feat: publish registered sources' usage (#446, I2)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+I1 publishes an empty, governed `dist/usage.json`. Registered sources are the steward-reviewed path, so they get usage first. The C4 graph loader already verifies source graphs, but it couldn't read graph files over 1 MiB, and the impact engine reads its evidence entries as they are.
+
+## Decision
+
+Registered sources publish usage only with the JSON value `true` in `publishUsage`. The projector reuses the C4 loader inside the build's existing checkout. Graph content failures become `unavailable` or `invalid` with a closed reason code, and loader messages go only to the build log. Git failures fail the build. Line counts are kept by path beside the evidence. The git helper's output buffer is raised to 256 MiB, and Turtle is read outside the parse guard.
+
+## Consequences
+
+Turning on a registered source's usage is a steward-reviewed `sources.json` change, made after the source owner confirms. A graph that fails the Ontology Kit's coverage rule publishes no usage until it is fixed. Each opted-in source's graph is parsed once more per build. C4 views can read larger graph files.
+
+---
+
+<a id="entry-ci-skip-the-test-suite-on-narrative-only-bot-proposals"></a>
+
+## Entry 143 — 2026-12-20 — ci: skip the test suite on narrative-only bot proposals
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Every merged decision PR produces a narrative proposal PR from `github-actions[bot]` that touches only `Narrative.md` and one fragment. Each one, and each refresh after main moves, ran the full CI suite (Node 24 and 20 builder tests, the relationship check and the .NET API-contract build) for no benefit, because none of those jobs reads the narrative files.
+
+## Decision
+
+CI skips its suite on narrative proposals. A proposal qualifies only when it is on an `automation/narrative-pr-*` branch, was opened by `github-actions[bot]` and changes only `Narrative.md` and `narrative/`. The skip is a job-level `if:`, which still satisfies the required checks. Rejected: a workflow-level `paths-ignore`, which leaves required checks pending forever, and skipping on branch and author alone, which someone with write access could get round by pushing code to the proposal branch.
+
+## Consequences
+
+Narrative proposals merge after only `feature-gate`, `merge-policy` and `validate-narrative`. If the narrative tooling ever writes to other paths, those PRs fall back to the full suite automatically. The `scope` job adds a skipped job to every other PR's graph, which costs nothing measurable.

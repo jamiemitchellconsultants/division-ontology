@@ -6,7 +6,36 @@ on:
 permissions:
   contents: read
 jobs:
+  # Narrative proposals opened by github-actions[bot] change only the compiled narrative, so the
+  # jobs below skip on them; a skipped job still satisfies a required check. Both the branch and the
+  # author are checked, as in feature-gate, and the file list too, since anyone with write access
+  # could push other changes to the proposal branch. Any failure here leaves the full suite running.
+  scope:
+    if: >-
+      github.event_name == 'pull_request' &&
+      startsWith(github.event.pull_request.head.ref, 'automation/narrative-pr-') &&
+      github.event.pull_request.user.login == 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      narrative-only: ${{ steps.files.outputs.narrative-only }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename')
+          printf '%s\n' "$files"
+          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(Narrative\.md|narrative/.+)$'; then
+            echo 'narrative-only=true' >> "$GITHUB_OUTPUT"
+          fi
   test:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.narrative-only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -23,6 +52,8 @@ jobs:
   # Temporary: proves the builder still passes on Node 20 while CI moves to 24.
   # The required "test" check runs on 24. Remove this job once Node 24 has run cleanly for a while.
   test-node20:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.narrative-only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -37,6 +68,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
   relationships:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.narrative-only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -57,6 +90,8 @@ jobs:
             node src/cli.mjs relationships check
           fi
   api-contract:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.narrative-only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

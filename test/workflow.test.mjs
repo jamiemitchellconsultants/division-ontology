@@ -93,6 +93,20 @@ test('the source-read token never authenticates git against the division reposit
   assert.match(steps.find((step) => step.id === 'build').env.GH_SOURCE_TOKEN, /steps\.source-token\.outputs\.token/);
 });
 
+test('CI skips its suite only on narrative-only proposals opened by github-actions[bot]', () => {
+  const ci = workflow('ci.yml');
+  const scope = ci.jobs.scope;
+  assert.match(scope.if, /startsWith\(github\.event\.pull_request\.head\.ref, 'automation\/narrative-pr-'\)/);
+  assert.match(scope.if, /github\.event\.pull_request\.user\.login == 'github-actions\[bot\]'/);
+  assert.deepEqual(scope.permissions, { contents: 'read', 'pull-requests': 'read' });
+  const files = scope.steps.find((step) => step.id === 'files');
+  assert.match(files.run, /\^\(Narrative\\\.md\|narrative\/\.\+\)\$/);
+  for (const name of ['test', 'test-node20', 'relationships', 'api-contract']) {
+    assert.equal(ci.jobs[name].needs, 'scope', name);
+    assert.equal(ci.jobs[name].if, "${{ !cancelled() && needs.scope.outputs.narrative-only != 'true' }}", name);
+  }
+});
+
 test('CI checks relationship lists against the pull request base, read-only and without secrets', () => {
   const text = readFileSync(join(import.meta.dirname, '../.github/workflows/ci.yml'), 'utf8');
   const ci = YAML.parse(text);
