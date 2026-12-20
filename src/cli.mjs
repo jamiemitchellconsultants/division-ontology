@@ -13,6 +13,7 @@ import { discoverGrants, githubGrantProvider } from './grants.mjs';
 import { importGrantedSources } from './granted-sources.mjs';
 import { checkRelationships, formatProblem } from './relationships.mjs';
 import { readAtCommit } from './c4/git.mjs';
+import { USAGE_FILE, notPublished, renderUsage } from './usage-format.mjs';
 
 const relationshipsUsage = 'usage: node src/cli.mjs relationships check [--base <ref>]';
 
@@ -75,10 +76,12 @@ export async function runCli(argv, options = {}) {
   const coreQuads = parseTurtle(readFileSync(join(root, 'core/ontology.ttl'), 'utf8'), namespace);
   const sources = [];
   const links = [];
+  const usageEntries = [];
   for (const source of configuredSources) {
     const resolved = resolveSource(source, overrides);
     try {
       sources.push({ id: source.id, namespace: source.namespace, commit: resolved.commit, quads: readSourceOntology(source, resolved.directory, resolved.commit) });
+      usageEntries.push({ id: source.id, origin: 'registered', url: source.url, commit: resolved.commit, stale: false, usage: notPublished() });
       if (source.linksPath) {
         const sourceLinks = loadLinks(join(root, source.linksPath));
         if (sourceLinks.some((link) => link.source !== source.id)) throw new Error(`${source.linksPath}: source does not match ${source.id}`);
@@ -90,7 +93,11 @@ export async function runCli(argv, options = {}) {
   const outcomes = importGrantedSources({ repositories: discovery.repositories, published, urlFor: options.urlFor, checkoutOverrides: overrides });
   const granted = classifyGrantedSources({ discovery, outcomes, published, registeredIds, reservedNamespaces });
   const { catalog, quads } = buildCatalog({ coreQuads, sources: [...sources, ...granted.sources], links, coreNamespace: namespace, importStatus: granted.rows });
+  for (const source of granted.sources) {
+    usageEntries.push({ id: source.id, origin: 'granted', url: `https://github.com/${source.id}`, commit: source.commit, stale: source.stale, usage: notPublished() });
+  }
   const outputs = await renderOutputs(catalog, quads);
+  outputs[USAGE_FILE] = renderUsage({ namespace, catalogJson: outputs['catalog.json'], sources: usageEntries });
   if (command === 'check') {
     checkOutputs(root, outputs);
     const problems = runRelationshipsCheck({ root });
