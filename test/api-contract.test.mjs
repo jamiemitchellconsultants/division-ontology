@@ -11,7 +11,11 @@ const run = (pattern) => job.steps.find((step) => pattern.test(step.run ?? ''));
 test('api-contract runs on every pull request with the pinned SDK and locked restore', () => {
   assert.ok(job, 'ci.yml has an api-contract job');
   assert.equal(ci.on.pull_request?.paths, undefined);
-  assert.equal(job.steps.find((s) => s.uses?.startsWith('actions/setup-dotnet@')).with['global-json-file'], 'runtime/global.json');
+  const setup = job.steps.find((s) => s.uses?.startsWith('actions/setup-dotnet@'));
+  const sdk = job.steps.find((s) => s.id === 'sdk');
+  assert.match(sdk?.run ?? '', /\.sdk\.version' runtime\/global\.json/);
+  assert.equal(setup.with['dotnet-version'], '${{ steps.sdk.outputs.version }}');
+  assert.ok(job.steps.indexOf(sdk) < job.steps.indexOf(setup));
   assert.ok(run(/dotnet restore runtime\/RuntimeKnowledge\.slnx --locked-mode/));
 });
 
