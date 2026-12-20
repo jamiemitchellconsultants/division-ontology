@@ -17,12 +17,24 @@ test.after(() => source.cleanup());
 const record = (name) => usage.records.find((r) => r.id === G + name);
 const node = (name) => usage.nodes.find((n) => n.iri === G + name);
 
-test('registeredConsent: only the JSON value true gives consent', () => {
+test('registeredConsent: only the JSON value true gives consent; false or no key is absent', () => {
   assert.deepEqual(registeredConsent({ publishUsage: true }), { ok: true });
-  for (const value of [undefined, false, 'true', 'yes', 1, null, {}]) {
-    assert.deepEqual(registeredConsent({ publishUsage: value }), { ok: false, reason: 'consent-absent' }, String(value));
-  }
+  assert.deepEqual(registeredConsent({ publishUsage: false }), { ok: false, reason: 'consent-absent' });
   assert.deepEqual(registeredConsent({}), { ok: false, reason: 'consent-absent' });
+});
+
+test('B25: any other registered value is consent-invalid, with a warning naming its type', () => {
+  for (const [value, type] of [['true', 'string'], ['yes', 'string'], [1, 'number'], [null, 'null'], [{}, 'object'], [[true], 'list']]) {
+    assert.deepEqual(registeredConsent({ publishUsage: value }),
+      { ok: false, reason: 'consent-invalid', warnings: [`consent-invalid: publishUsage in sources.json must be true or false, not a ${type}`] }, String(value));
+  }
+});
+
+test('B25: consent warnings go to the build log before the graph is considered', () => {
+  const lines = [];
+  const result = projectSourceUsage({ checkout: '/nonexistent', commit: 'not-a-commit', consent: registeredConsent({ publishUsage: 'yes' }), log: (line) => lines.push(line) });
+  assert.equal(result.reason, 'consent-invalid');
+  assert.deepEqual(lines, ['consent-invalid: publishUsage in sources.json must be true or false, not a string']);
 });
 
 test('B11: without consent the graph is not read', () => {

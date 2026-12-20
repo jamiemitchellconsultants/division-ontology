@@ -4,6 +4,7 @@ import { IMPORT_CONFIG_MAX_BYTES, IMPORT_CONFIG_PATH, parseImportConfiguration }
 import { REASON_CODES, reason } from './import-status.mjs';
 import { readSourceOntology } from './rdf.mjs';
 import { resolveSource } from './sources.mjs';
+import { projectSourceUsage, readGrantedConsent } from './usage.mjs';
 
 const git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const byCodepoint = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -28,7 +29,7 @@ function foreignSubject(quads, namespace) {
   return null;
 }
 
-function importOne(repository, urlFor, checkoutOverrides) {
+function importOne(repository, urlFor, checkoutOverrides, log, divisionNamespace) {
   const { id, defaultBranch } = repository;
   let resolved;
   try { resolved = resolveSource({ id, url: urlFor(id), ref: defaultBranch }, checkoutOverrides); }
@@ -42,7 +43,10 @@ function importOne(repository, urlFor, checkoutOverrides) {
       const quads = readSourceOntology({ id, ontologyPath, namespace }, directory, commit);
       const foreign = foreignSubject(quads, namespace);
       if (foreign) return { id, attemptedCommit: commit, result: { ok: false, reason: reason('concept-outside-namespace', foreign) } };
-      return { id, attemptedCommit: commit, result: { ok: true, namespace, quads } };
+      // Usage is read while the checkout is open; it never changes the import result (ADRs 0061, 0062).
+      const consent = readGrantedConsent({ checkout: directory, commit, git, namespace: divisionNamespace });
+      const usage = projectSourceUsage({ checkout: directory, commit, consent, log: (line) => log(`${id}: ${line}`) });
+      return { id, attemptedCommit: commit, result: { ok: true, namespace, quads }, usage };
     } catch (error) {
       if (!REASON_CODES.includes(error.code)) throw error;
       return { id, attemptedCommit: commit, result: { ok: false, reason: reason(error.code, error.detail) } };
@@ -53,9 +57,9 @@ function importOne(repository, urlFor, checkoutOverrides) {
   } finally { resolved.cleanup(); }
 }
 
-export function importGrantedSources({ repositories, published, urlFor = (id) => `https://github.com/${id}.git`, checkoutOverrides = new Map() }) {
+export function importGrantedSources({ repositories, published, urlFor = (id) => `https://github.com/${id}.git`, checkoutOverrides = new Map(), log = () => {}, divisionNamespace }) {
   return [...repositories]
     .sort((a, b) => byCodepoint(a.id, b.id))
     .filter((repository) => repository.hasConfig || published.has(repository.id))
-    .map((repository) => importOne(repository, urlFor, checkoutOverrides));
+    .map((repository) => importOne(repository, urlFor, checkoutOverrides, log, divisionNamespace));
 }

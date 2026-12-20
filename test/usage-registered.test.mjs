@@ -43,6 +43,14 @@ test('ADR 0061: any value other than true means not published, and the build sti
   }
 });
 
+test('B25: an unclear registered value is listed consent-invalid and the build log names the source', async () => {
+  const { division, entry, lines } = await build({ extra: { publishUsage: 'yes' } });
+  try {
+    assert.deepEqual({ status: entry.status, reason: entry.reason }, { status: 'not-published', reason: 'consent-invalid' });
+    assert.deepEqual(lines, [`${ID}: consent-invalid: publishUsage in sources.json must be true or false, not a string`]);
+  } finally { division.cleanup(); }
+});
+
 test('B16: an invalid graph does not fail the build; the source is listed invalid and the catalog is published', async () => {
   const { division, entry, lines } = await build({ extra: { publishUsage: true }, files: usageGraphFiles({ uncoveredEvidence: true }) });
   try {
