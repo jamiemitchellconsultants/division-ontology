@@ -106,3 +106,66 @@ This feature introduces no domain term, so `core/ontology.ttl` is unchanged. The
 - **Division readers:** everyone with read access to the division repository (B6, B8).
 
 Existing terms used unchanged: setup record, declined default, pending hand-off, division steward, granted source.
+
+## Architect: structure
+
+**Basis:** the vision and behaviours above, the analyst handoff on #433, and the repository as it stands: `docs/agents-start-here.md`, the publication statements in GOVERNANCE.md, README.md and AGENTS.md, `scripts/init-division.mjs`, `.github/workflows/pages.yml` and `test/onboarding-docs.test.mjs`.
+
+### Components
+
+| Component | Responsibility | Serves |
+| --- | --- | --- |
+| **Setup guide** (`docs/agents-start-here.md`, changed) | Replaces the required public confirmation with a required visibility choice, public or private, offered without a recommendation and never defaulted. Before creation it states the private caveats: branch protection and required checks need a paid plan, and the division's published Pages site stays public unless the account can publish Pages privately. Creation passes the recorded visibility to `gh repo create` (`--private` or `--public`). Afterwards the agent reads it back with `gh repo view --json visibility`, and on a mismatch it reports and initialises nothing. In step 4, an unconfirmed plan produces a warning in the setup record, and the setup may still be reported complete. The setup record carries the visibility, the plan warning and the Pages warning, and no secrets. | B1–B5, Q2 |
+| **Publication statements** (GOVERNANCE.md Publication and the relationship list's "is public" sentence, README.md's automation paragraph, AGENTS.md's onboarding rule, changed) | Worded once to hold for any visibility: readable by everyone who can read this repository, which is everyone when it is public. No statement says the repository is public. ADR 0058. | B8, Q1 |
+| **Onboarding rule** (AGENTS.md, "Short agent requests" and the grant paragraph, changed) | Before asking for consent, the agent runs `gh repo view <division> --json visibility`. If the division is private, it asks the owner to accept that the source's concepts and descriptions become readable by everyone with read access to the division repository. If the command fails, it stops and reports. It states the visibility it read in the registration pull request's body, or in its report to the owner of a granted source. ADR 0059. | B6, B7, Q1 |
+| **Pages workflow** (`.github/workflows/pages.yml`, unchanged) | Kept in every division as it is. It already publishes only from the template repository, so the feature edits nothing here, and the agent doesn't turn a site off or change its visibility. The warning about a division's Pages site lives in the setup guide and the setup record. | B5 |
+| **Initialiser** (`scripts/init-division.mjs`, unchanged) | Takes no visibility argument. Its existing effects are unchanged, and the neutral wording it carries into each copy needs no rewriting (ADR 0058). | B8 |
+| **Contract tests** (`test/onboarding-docs.test.mjs`, extended) | Pin the documents without creating a real repository. Setup guide: the visibility prompt with no recommendation, both caveats, the visibility passed to `gh repo create`, the read-back and stop on mismatch, the plan warning, the Pages warning and keep-the-workflow wording, and no secrets in the setup record. AGENTS.md: the `gh repo view --json visibility` step, consent to everyone with read access, the stop on failure, and the visibility stated in the registration. GOVERNANCE.md, README.md and AGENTS.md: none says the repository is public. The existing assertion that the guide mentions a "public repository" is replaced. Per U12, no test covers a public division. | B1–B8, Q1, Q2 |
+
+### Structure
+
+```mermaid
+flowchart TD
+  Founder["Founder: Create a division from this template"] --> Guide["docs/agents-start-here.md"]
+  Guide --> Choice["Required choice: public or private, no recommendation"]
+  Choice --> Caveats["Private caveats: paid plan, Pages site public"]
+  Caveats --> Create["gh repo create --private"]
+  Create --> ReadBack{"gh repo view: visibility matches?"}
+  ReadBack -->|no| Stop["Report mismatch, initialise nothing"]
+  ReadBack -->|yes| Init["init-division (unchanged)"]
+  Init --> Plan{"Plan covers branch protection?"}
+  Plan -->|unconfirmed| Warn["Warning in setup record, may report complete"]
+  Plan -->|yes| Handover["Handover: setup record with visibility and Pages warning"]
+  Warn --> Handover
+  Owner["Later: add or join a private source"] --> Live{"gh repo view: visibility"}
+  Live -->|private| Consent["Owner accepts the division's readers; visibility stated in the registration"]
+  Live -->|error| Halt["Stop and report"]
+```
+
+All the changes are in documents an agent reads. No code, schema or workflow changes. The sync, the merge policy and the Apps don't read the repository's visibility (U9, confirmed again while designing), so they are untouched.
+
+### Deployment and runtime
+
+There is no runtime component and no deployment. The changed documents ship in the template and survive into every division copy. The tests run under the existing `npm test` (`node --test`) with no GitHub credentials, and they create no repository. No ontology, catalog, builder, merge-policy, workflow or workspace files change, and `dist/` is not regenerated.
+
+### Traceability
+
+| Id | Components |
+| --- | --- |
+| B1 | Setup guide, contract tests |
+| B2 | Setup guide, contract tests |
+| B3 | Setup guide, contract tests |
+| B4 | Setup guide, contract tests |
+| B5 | Setup guide, Pages workflow (unchanged), contract tests |
+| B6 | Onboarding rule (ADR 0059), contract tests |
+| B7 | Onboarding rule (ADR 0059), contract tests |
+| B8 | Publication statements (ADR 0058), initialiser (unchanged), contract tests |
+| Q1 | Publication statements, onboarding rule, contract tests |
+| Q2 | Setup guide, contract tests |
+
+### Decisions
+
+- [ADR 0058 — Word publication statements for any division visibility](../../adr/0058-word-publication-statements-for-any-division-visibility.md)
+- [ADR 0059 — Read the division's visibility live when onboarding a source](../../adr/0059-read-division-visibility-live-when-onboarding-a-source.md)
+
+Architect's calls, open to steering: `pages.yml` is kept unchanged (B5); the visibility is stated in the registration pull request's body, not in `sources.json` (B6); the relationship proposal template's warning that a proposal is public is left as it is, because it names a wider readership than a private division has, which Q1 allows.
