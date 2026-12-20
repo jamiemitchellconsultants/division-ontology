@@ -2,7 +2,10 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { join } from 'node:path';
 import { Writer } from 'n3';
 
-const names = ['catalog.json', 'catalog.md', 'combined.nq'];
+/** Every file under dist/ that the build generates (ADR 0063). */
+export const GENERATED_FILES = Object.freeze(['catalog.json', 'catalog.md', 'combined.nq', 'usage.json']);
+/** The same files as repository paths. */
+export const GENERATED_PATHS = Object.freeze(GENERATED_FILES.map((name) => `dist/${name}`));
 const byCodepoint = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const cell = (value) => String(value ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
 
@@ -51,7 +54,7 @@ export async function renderOutputs(catalog, quads) {
 }
 
 export function checkOutputs(root, outputs) {
-  const stale = names.filter((name) => !existsSync(join(root, 'dist', name)) || readFileSync(join(root, 'dist', name), 'utf8') !== outputs[name]);
+  const stale = Object.keys(outputs).sort(byCodepoint).filter((name) => !existsSync(join(root, 'dist', name)) || readFileSync(join(root, 'dist', name), 'utf8') !== outputs[name]);
   if (stale.length) throw new Error(`generated outputs are stale: ${stale.join(', ')}`);
 }
 
@@ -61,7 +64,7 @@ export function writeOutputs(root, outputs) {
   const backup = `${temporary}-previous`;
   let movedOld = false;
   try {
-    for (const name of names) writeFileSync(join(temporary, name), outputs[name]);
+    for (const name of Object.keys(outputs)) writeFileSync(join(temporary, name), outputs[name]);
     if (existsSync(destination)) { renameSync(destination, backup); movedOld = true; }
     try { renameSync(temporary, destination); }
     catch (error) {
