@@ -150,6 +150,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [140](#entry-feat-publish-a-usage-projection-446) | 2026-12-20 | feat: publish a usage projection (#446) | product | Build the usage projection as planned: a pure format module that validates every projection before writing it; a projector that reuses the C4 graph loader inside each source's existing checkout; consent from `publishUsage: true` in… |
 | [141](#entry-docs-feature-amend-usage-behaviours-for-trusted-users-443) | 2026-12-20 | docs(feature): amend usage behaviours for trusted users (#443) | product | Hard blocks stay only for integrity, consent and security. |
 | [142](#entry-feat-publish-registered-sources-usage-446-i2) | 2026-12-20 | feat: publish registered sources' usage (#446, I2) | product | Registered sources publish usage only with the JSON value `true` in `publishUsage`. The projector reuses the C4 loader inside the build's existing checkout. |
+| [143](#entry-ci-skip-the-test-suite-on-narrative-only-bot-proposals) | 2026-12-20 | ci: skip the test suite on narrative-only bot proposals | product | CI skips its suite on narrative proposals. A proposal qualifies only when it is on an `automation/narrative-pr-*` branch, was opened by `github-actions[bot]` and changes only `Narrative.md` and `narrative/`. |
 
 ---
 
@@ -3894,3 +3895,23 @@ Registered sources publish usage only with the JSON value `true` in `publishUsag
 ## Consequences
 
 Turning on a registered source's usage is a steward-reviewed `sources.json` change, made after the source owner confirms. A graph that fails the Ontology Kit's coverage rule publishes no usage until it is fixed. Each opted-in source's graph is parsed once more per build. C4 views can read larger graph files.
+
+---
+
+<a id="entry-ci-skip-the-test-suite-on-narrative-only-bot-proposals"></a>
+
+## Entry 143 — 2026-12-20 — ci: skip the test suite on narrative-only bot proposals
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Every merged decision PR produces a narrative proposal PR from `github-actions[bot]` that touches only `Narrative.md` and one fragment. Each one, and each refresh after main moves, ran the full CI suite (Node 24 and 20 builder tests, the relationship check and the .NET API-contract build) for no benefit, because none of those jobs reads the narrative files.
+
+## Decision
+
+CI skips its suite on narrative proposals. A proposal qualifies only when it is on an `automation/narrative-pr-*` branch, was opened by `github-actions[bot]` and changes only `Narrative.md` and `narrative/`. The skip is a job-level `if:`, which still satisfies the required checks. Rejected: a workflow-level `paths-ignore`, which leaves required checks pending forever, and skipping on branch and author alone, which someone with write access could get round by pushing code to the proposal branch.
+
+## Consequences
+
+Narrative proposals merge after only `feature-gate`, `merge-policy` and `validate-narrative`. If the narrative tooling ever writes to other paths, those PRs fall back to the full suite automatically. The `scope` job adds a skipped job to every other PR's graph, which costs nothing measurable.
