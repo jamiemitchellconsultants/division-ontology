@@ -28,7 +28,7 @@ export function createFixtureDivision() {
   const clones = [];
   const repos = new Map();
   const granted = new Set();
-  const registered = new Set();
+  const registered = new Map();
   let selection = 'selected';
   let listingFailure = null;
 
@@ -36,9 +36,10 @@ export function createFixtureDivision() {
   put(join(root, 'links/.gitkeep'), '');
   put(join(root, 'division.json'), JSON.stringify({ namespace: coreNamespace, stewards: ['steward-one'] }));
   const writeManifest = () => put(join(root, 'sources.json'), JSON.stringify({
-    sources: [...registered].sort().map((id) => {
+    sources: [...registered.keys()].sort().map((id) => {
       const repo = repos.get(id);
-      return { id, url: repo.dir, ref: repo.branch, ontologyPath: 'docs/ontology.ttl', namespace: repo.namespace };
+      const extra = registered.get(id);
+      return { id, url: repo.dir, ref: repo.branch, ontologyPath: 'docs/ontology.ttl', namespace: repo.namespace, ...extra };
     }),
   }));
   writeManifest();
@@ -76,15 +77,16 @@ export function createFixtureDivision() {
       return commitAll(dir);
     },
     head: (id) => git(repos.get(id).dir, 'rev-parse', 'HEAD'),
-    register(id) { registered.add(id); writeManifest(); },
+    // extra fields, such as { publishUsage: true }, are written on the sources.json entry as given.
+    register(id, extra = {}) { registered.set(id, extra); writeManifest(); },
     grant(id) { granted.add(id); },
     revoke(id) { granted.delete(id); },
     setSelection(value) { selection = value; },
     failListing(message) { listingFailure = message; },
     urlFor: (id) => repos.get(id).dir,
     overrides: () => new Map([...repos].map(([id, { dir }]) => [id, dir])),
-    checkoutArgs: () => [...new Set([...registered, ...granted])].sort().flatMap((id) => ['--checkout', `${id}=${repos.get(id).dir}`]),
-    run: (command, { root: target = root } = {}) => runCli([command, ...division.checkoutArgs()], { root: target, grantProvider: provider, urlFor: division.urlFor }),
+    checkoutArgs: () => [...new Set([...registered.keys(), ...granted])].sort().flatMap((id) => ['--checkout', `${id}=${repos.get(id).dir}`]),
+    run: (command, { root: target = root, log } = {}) => runCli([command, ...division.checkoutArgs()], { root: target, grantProvider: provider, urlFor: division.urlFor, log }),
     cloneRoot() {
       const copy = mkdtempSync(join(tmpdir(), 'division-onboarding-clone-'));
       cpSync(root, copy, { recursive: true });

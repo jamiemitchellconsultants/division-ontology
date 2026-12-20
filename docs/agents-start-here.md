@@ -94,7 +94,8 @@ Report the completed setup record to the founder: one row per required choice an
 Then point the founder onward, without restating those documents here:
 
 - [AGENTS.md](../AGENTS.md) — ongoing agent requests (“Add `owner/repo` to division ontology”, “Join `owner/repo` to division ontology”, “Sync division ontology now”) and the repository’s review discipline.
-- [GOVERNANCE.md](../GOVERNANCE.md) — shared terms, sources, links, and publication.
+- [GOVERNANCE.md](../GOVERNANCE.md) — shared terms, sources, links, publication, and usage.
+- [The usage projection format](usage-projection.md) — `dist/usage.json`, which lists no usage until a source opts in.
 - [The automation setup](automation-setup.md) — App and branch-rule administration.
 - The workspace runbook (`docs/features/runtime-knowledge-workspace/05-runbook.md`) — only when the workspace was accepted.
 
