@@ -146,6 +146,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [136](#entry-vision-usage-projection-441) | 2026-12-20 | Vision: usage projection (#441) | product | The division will publish a separate usage projection, read from each source's knowledge graph at the commit the division already pins, versioned and closed so that confluence-ontology-import's division evidence export… |
 | [137](#entry-behaviours-usage-projection-441) | 2026-12-20 | Behaviours: usage projection (#441) | product | The projection is written on every build, even for a division with no sources. |
 | [138](#entry-architecture-usage-projection-441) | 2026-12-20 | Architecture: usage projection (#441) | product | [ADR 0060](docs/adr/0060-publish-usage-as-a-closed-versioned-dist-usage-json.md): `dist/usage.json`, closed, `schemaVersion` 1, with the division namespace, the catalog's SHA-256, and per source its identity, commit, status with a closed… |
+| [139](#entry-docs-feature-plan-usage-projection-445) | 2026-12-20 | docs(feature): plan usage projection (#445) | product | The plan builds the feature in three increments. First a walking skeleton that publishes and governs an empty projection. Then registered sources with `publishUsage: true`. Then granted consent, withdrawal and stale carry. |
 
 ---
 
@@ -3810,3 +3811,23 @@ Feature #441's behaviours (merged in #450) fix what the usage projection must do
 ## Consequences
 
 Confluence-ontology-import#112 can design its reader against ADR 0060; any later field change is a coordinated version bump, because readers are closed. Usage adds one graph parse per opted-in source to each build, bounded by Q1. A graph that fails the Ontology Kit's own coverage rule publishes no usage at all, and `leftOut.noCoveredEvidence` stays zero until a kit relaxes that rule. A granted owner's consent covers every division the repository is granted to, and takes effect with the next sync that reads the source.
+
+---
+
+<a id="entry-docs-feature-plan-usage-projection-445"></a>
+
+## Entry 139 — 2026-12-20 — docs(feature): plan usage projection (#445)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Feature #441's vision, behaviours and architecture (#448, #450, #452) are merged. The build needs a plan that a developer or a smaller model can follow without re-deciding anything, cut into increments that each leave the division building, checked and syncing. Prototyping the plan turned up two things the architecture didn't foresee: the impact engine reads loader evidence entries as they are, and the C4 git helper cannot read a graph file larger than 1 MiB.
+
+## Decision
+
+The plan builds the feature in three increments. First a walking skeleton that publishes and governs an empty projection. Then registered sources with `publishUsage: true`. Then granted consent, withdrawal and stale carry. Every task has a complete test file and its code. The evidence line count is kept in a per-path `lineCounts` map on the loaded graph, not on each evidence entry, so the impact engine's input is unchanged. The C4 git helper gets a 256 MiB output buffer, and the loader reads each Turtle file outside its parse guard, so git failures stay infrastructure failures. Rejected alternatives were stripping the field in the impact input, which would put feature code in the impact path, and splitting the reference graph across files, which would hide the buffer defect.
+
+## Consequences
+
+The build phase follows `docs/detailed-implementations/usage-projection/`, one increment per session, stopping at each boundary. ADR 0062 rule 5 differs in one detail from the plan, where the count is kept, and that is flagged for review. C4 views can now read source graphs whose files are larger than 1 MiB. A git failure while reading a graph file is reported as a git error, where before it was reported as invalid Turtle.
