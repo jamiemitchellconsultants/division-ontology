@@ -1,10 +1,12 @@
 // Usage projection for one source (feature #441, ADRs 0061 and 0062).
 import { coverageFor, loadSourceGraph } from './c4/graph.mjs';
 import { readAtCommit } from './c4/git.mjs';
+import { InfrastructureError } from './errors.mjs';
 import { KIT, USAGE_KINDS, notPublished } from './usage-format.mjs';
 
 const DECISION = KIT + 'decision';
 const usageKinds = new Set(USAGE_KINDS);
+const GIT_COMMIT_FAILURE = /^(?:unavailable|invalid) commit\b/;
 
 /**
  * A registered source's consent: only the JSON value true in its sources.json entry gives it.
@@ -15,10 +17,36 @@ export function registeredConsent(source) {
   return source?.publishUsage === true ? { ok: true } : { ok: false, reason: 'consent-absent' };
 }
 
-// Task 7 replaces this with status mapping for unavailable and invalid graphs.
-function readGraph(checkout, commit) {
-  const raw = readAtCommit(checkout, commit, 'ontology.config.json');
-  return { graph: loadSourceGraph({ checkout, commit, config: raw === null ? {} : JSON.parse(raw) }) };
+const isInfrastructure = (error) => error instanceof InfrastructureError
+  || (error && typeof error === 'object' && 'status' in error && 'stderr' in error)
+  || GIT_COMMIT_FAILURE.test(error?.message ?? '');
+
+const unavailable = (reason) => ({ status: 'unavailable', reason, leftOut: null, nodes: [], records: [] });
+
+function invalid(log, message) {
+  log(`graph-invalid: ${message}`);
+  return { status: 'invalid', reason: 'graph-invalid', leftOut: null, nodes: [], records: [] };
+}
+
+function readGraph(checkout, commit, log) {
+  let config;
+  try {
+    const raw = readAtCommit(checkout, commit, 'ontology.config.json');
+    config = raw === null ? {} : JSON.parse(raw);
+  } catch (error) {
+    if (isInfrastructure(error)) throw new InfrastructureError(error.message, { cause: error });
+    return { failure: invalid(log, `ontology.config.json: ${error.message}`) };
+  }
+  try {
+    const graph = loadSourceGraph({ checkout, commit, config });
+    if (graph.status === 'unavailable') {
+      return { failure: unavailable(graph.reason === 'Source graph not enabled' ? 'graph-not-enabled' : 'graph-absent') };
+    }
+    return { graph };
+  } catch (error) {
+    if (isInfrastructure(error)) throw new InfrastructureError(error.message, { cause: error });
+    return { failure: invalid(log, error.message) };
+  }
 }
 
 function coveredEvidence(graph, evidenceIris) {
@@ -33,11 +61,12 @@ function coveredEvidence(graph, evidenceIris) {
  * @param {{checkout: string, commit: string, consent: {ok: boolean, reason?: string}, log?: (line: string) => void}} input
  *   The verified checkout, the commit the catalog reads, the source's consent and a build log writer.
  * @returns {{status: string, reason: string|null, leftOut: object|null, nodes: object[], records: object[]}} The Usage.
- * @throws {Error} When the graph cannot be read; Task 7 turns content failures into a status.
+ * @throws {InfrastructureError} When git or the file system fails, so the build stops instead of publishing a wrong status.
  */
 export function projectSourceUsage({ checkout, commit, consent, log = () => {} }) {
   if (!consent.ok) return notPublished(consent.reason);
-  const { graph } = readGraph(checkout, commit);
+  const { graph, failure } = readGraph(checkout, commit, log);
+  if (failure) return failure;
   const leftOut = { inferred: 0, noUsageKind: 0, noCoveredEvidence: 0 };
   const records = [];
   const named = new Set();
