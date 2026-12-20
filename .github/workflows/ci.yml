@@ -49,24 +49,6 @@ jobs:
       - run: dotnet restore runtime/RuntimeKnowledge.Impact.Cli --locked-mode
       - run: npm ci --ignore-scripts
       - run: npm test
-  # Temporary: proves the builder still passes on Node 20 while CI moves to 24.
-  # The required "test" check runs on 24. Remove this job once Node 24 has run cleanly for a while.
-  test-node20:
-    needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.narrative-only != 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 20
-          cache: npm
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: runtime/global.json
-      - run: dotnet restore runtime/RuntimeKnowledge.Impact.Cli --locked-mode
-      - run: npm ci --ignore-scripts
-      - run: npm test
   relationships:
     needs: scope
     if: ${{ !cancelled() && needs.scope.outputs.narrative-only != 'true' }}
