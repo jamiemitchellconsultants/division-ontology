@@ -33,7 +33,7 @@ The normal sync runs every two hours and maintains one generated catalog PR. Ver
 
 The template starts empty. To see what ingesting repositories produces, use three synthetic repositories (Ecommerce, Warehouse and Accounting) with committed ontologies and source knowledge graphs. The demo commands use the fixture's `demo` profile, which gives each system people, containers, components, code, external systems, decision records and a fuller ontology. Everything is created outside this checkout; `sources.json`, the registries and `dist/` are not touched. The content is invented and is not evidence about any real system.
 
-Catalog and C4 commands only (Node.js 20+, Git):
+Catalog and C4 commands only (Node.js 24+, Git):
 
 ```bash
 npm ci
@@ -59,7 +59,7 @@ The demo builds its own division repository, so it skips the real registration s
 
 ## Build from a local checkout
 
-Requires Node.js 20 or newer and a clean checkout of each source repository.
+Requires Node.js 24 or newer and a clean checkout of each source repository.
 
 If the committed catalog holds granted sources, `build` and `check` also list the source-read App's installation, so run them with `DIVISION_SOURCE_APP=enabled` and `GH_SOURCE_TOKEN` set to a read-only installation token for that App (never in a file or argument list). Without them the command stops rather than treating the granted sources as removed.
 
@@ -78,7 +78,7 @@ Run `npm run --silent acceptance:c4` after `npm ci` to exercise the pilot with s
 
 The local pilot reads a published catalog commit, reviewed mapping and binding commit, and clean checkouts for every catalog source. Its JSON and Markdown reports retain evidence and gaps; they do not decide impact or approve a request. Graph-backed paths require a source graph at the catalog-pinned commit. The template’s mapping and binding registries start empty.
 
-Use Node.js 20 or newer. Supply `--catalog-commit`, `--registry-commit`, an absolute `--checkout owner/repo=/path` for every source, and `--output /path/outside/repositories` to each command. For example:
+Use Node.js 24 or newer. Supply `--catalog-commit`, `--registry-commit`, an absolute `--checkout owner/repo=/path` for every source, and `--output /path/outside/repositories` to each command. For example:
 
 ```bash
 npm run c4 -- search --catalog-commit <sha> --registry-commit <sha> --checkout owner/repo=/absolute/checkout --output /absolute/output --query "change description"
