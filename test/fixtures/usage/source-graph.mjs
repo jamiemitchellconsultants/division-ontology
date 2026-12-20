@@ -117,3 +117,31 @@ export function createGraphSource(files) {
   git(dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'graph');
   return { dir, commit: git(dir, 'rev-parse', 'HEAD'), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
+
+/**
+ * The files of a reference-size source graph for Q1: by default 10,000 nodes and 50,000 direct assertions,
+ * every assertion naming a component, cited by evidence spread over 100 files.
+ * @param {{nodes?: number, assertions?: number, files?: number}} [size] The graph size.
+ * @returns {Record<string, string>} Repository paths and their text, ready for createGraphSource.
+ */
+export function largeUsageGraphFiles({ nodes = 10000, assertions = 50000, files = 100 } = {}) {
+  const out = {};
+  const lines = [`@prefix : <${G}> . @prefix kit: <${KIT}> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .`,
+    ':manifest a kit:SourceKnowledgeGraph ; kit:schemaVersion 2 .',
+    ':covered a kit:GraphCoverage ; kit:pathSelector "**" ; kit:priority 0 ; kit:status kit:covered .'];
+  for (let f = 0; f < files; f++) {
+    const path = `src/file-${f}.ts`;
+    out[path] = Array.from({ length: 20 }, (_, i) => `export const line${i} = ${f};`).join('\n') + '\n';
+    for (let e = 0; e < 10; e++) {
+      lines.push(`:e-${f}-${e} a kit:GraphEvidence ; kit:path "${path}" ; kit:startLine ${e + 1} ; kit:endLine ${e + 2} ; kit:blobId "${blobId(out[path])}" ; kit:role kit:role-implementation .`);
+    }
+  }
+  for (let i = 0; i < nodes; i++) lines.push(`:n-${i} a kit:GraphNode ; kit:kind kit:${i % 2 ? 'source-file' : 'component'} ; rdfs:label "node ${i}" .`);
+  for (let i = 0; i < assertions; i++) {
+    const subject = (i * 2) % nodes, object = (i * 7 + 1) % nodes;
+    lines.push(`:a-${i} a kit:GraphAssertion ; kit:subject :n-${subject} ; kit:relationship kit:depends-on ; kit:object :n-${object} ; kit:basis kit:direct ; kit:evidence :e-${i % files}-${i % 10} .`);
+  }
+  out['ontology.config.json'] = JSON.stringify({ sourceGraph: { enabled: true, root: 'graph', evidence: { implementation: ['src/**'] } } });
+  out['graph/graph.ttl'] = `${lines.join('\n')}\n`;
+  return out;
+}
