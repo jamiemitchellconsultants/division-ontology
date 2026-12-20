@@ -160,3 +160,97 @@ Retired ids B2, B4, B5, B7 and Q2 have no components.
 - [ADR 0059 — Read the division's visibility live when onboarding a source](../../adr/0059-read-division-visibility-live-when-onboarding-a-source.md)
 
 Architect's calls, open to steering: `pages.yml` is kept unchanged; the relationship proposal template's warning that a proposal is public is left as it is, because it names a wider readership than a private division has, which Q1 allows.
+
+## User
+
+### Runbook
+
+#### Deploy
+
+Nothing is installed or deployed. The feature ships as documents and tests in this template repository. Merging the build pull request (#438) puts the changed setup guide, GOVERNANCE.md, README.md and AGENTS.md on `main`, where any agent asked to create a division reads them, and every division created afterwards inherits them. **The deployed environment for acceptance is this repository on `main` after #438 merges.** A division created before the merge keeps the old public-only wording; its stewards can bring the four files' changes in through their own reviewed pull request.
+
+1. Review and merge #438.
+2. On `main`, run `node --test test/onboarding-docs.test.mjs` and `npm test`, and check that `grep -n -i "this repository is public" AGENTS.md GOVERNANCE.md README.md docs/agents-start-here.md` prints nothing.
+
+#### Operate
+
+- **Founder:** ask an agent to "Create a division from this template". Expect the visibility among the four required choices, offered as public or private with no recommendation, and the two private caveats before anything is created. Choose private for a business-area division. On GitHub Free a private division's merge policy isn't enforced; upgrade the plan if you need it enforced.
+- **Agent onboarding a private source:** run `gh repo view <division owner/name> --json visibility` first. For `PRIVATE`, ask the source owner to accept that everyone with read access to the division repository will read the source's concepts and descriptions; for `PUBLIC`, ask for public consent.
+- **Steward:** approve a source registration knowing that its readers are everyone who can read the division repository. Check the visibility in the repository settings or with the same `gh repo view` command.
+
+Health check: `node --test test/onboarding-docs.test.mjs` passes, including the three cases named B1/B3, B8/Q1 and B6/B8/Q1, and `node scripts/feature.mjs check-frontmatter --feature 433` reports ok.
+
+#### Recover
+
+- **Wrong visibility at creation:** an admin changes it in the repository settings (Settings → General → Danger Zone → Change visibility). The publication wording holds for either visibility, and onboarding reads the visibility live, so nothing else changes. Anything a public repository already published stays in its git history and any forks.
+- **The wording is wrong:** fix it through a reviewed pull request in the template. If the fix changes what a behaviour promises, run it through the feature workflow instead. Reverting #438 restores the public-only wording; divisions already created keep their copies, which their stewards own.
+- **`npm test` hangs locally in `test/template.test.mjs`:** its `git ls-files` can hang when `core.fsmonitor` is on. Run `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false npm test`. CI is unaffected.
+
+### User guide
+
+Written for the users named in the vision. Behaviour numbers match the analyst section.
+
+- **Founder: choose the visibility (B1).** When an agent creates your division, it asks for the visibility alongside the target repository, namespace and stewards. It doesn't suggest either and won't proceed without an answer. A division covering a business area is normally private. The agent creates the repository with the visibility you give.
+- **Founder: know what private costs (B3).** Before you choose, the agent tells you two things. Branch protection and required checks on a private repository need a paid GitHub plan (Pro, Team or Enterprise Cloud), and without one the division's merge policy isn't enforced. A Pages site published from a private division stays public unless your account can publish Pages privately.
+- **Private source owner: what you're agreeing to (B6).** Before your repository joins a private division, the agent asks you to accept that every concept and description in your ontology will be readable by everyone with read access to the division repository, and joins nothing without that acceptance. Granting access yourself through the source-read App counts as that acceptance.
+- **Steward and every reader: who can read the catalog (B8).** GOVERNANCE.md, README.md and AGENTS.md say that the catalog, the sources' content and the relationship list are readable by everyone who can read the repository. In a private division that means its members; none of these documents claims the repository is public.
+
+### Acceptance
+
+Walkthroughs come first: follow each one and record pass or fail for every step. Then approve and run the named executable test. Do this first in the local build (branch `feature/private-division-option/build`), then in the deployed environment (this repository on `main` after #438 merges). The executable acceptance tests are the contract tests in `test/onboarding-docs.test.mjs`, named after the behaviours they prove, plus the full `npm test`. Per U12, nothing covers a public division.
+
+#### B1 — Visibility as a required choice
+
+1. Open `docs/agents-start-here.md`, step 1, Required choices. Expected: a row "Division visibility: public or private".
+2. Read the paragraph under the table. Expected: the visibility is named among the four that are never invented or defaulted, and public and private are offered without recommending either. No "public repository publishing source ontologies" confirmation remains.
+3. Read step 2. Expected: `gh repo create … --template jamiemitchellconsultants/division-ontology --<recorded visibility> --clone`, followed by "Use `--private` or `--public`, as recorded."
+
+Executable: "B1/B3: agents start here asks for public or private, recommends neither, and states the private caveats", plus the updated "agents start here asks for the required choices before creation".
+
+#### B3 — Private caveats before creation
+
+1. In step 1, find "Before the founder chooses, state the private caveats". Expected: it comes before step 2 (creation).
+2. Expected first caveat: branch protection and required checks on a private repository need a paid GitHub plan (Pro, Team or Enterprise Cloud), and without one the merge policy isn't enforced.
+3. Expected second caveat: the division's published Pages site stays public unless the account can publish Pages privately.
+
+Executable: "B1/B3: …" (above).
+
+#### B6 — Consent matches the division's readers
+
+1. Open AGENTS.md, Short agent requests. Expected: before onboarding a private repository, the agent checks the visibility with `gh repo view <this repository's owner/name> --json visibility`.
+2. Expected: for a private division, the owner confirms that its ontology may be read by everyone with read access to this repository, and the agent stops without that.
+3. Run `gh repo view <a private division> --json visibility -q .visibility`. Expected: `PRIVATE`, which selects the private branch of step 2.
+
+Executable: "B6/B8/Q1: AGENTS checks the division visibility and asks for matching consent".
+
+#### B8 — Publication wording true in a private division
+
+1. Read GOVERNANCE.md's relationship-list paragraph and Publication section, README.md's automation paragraph and AGENTS.md's onboarding paragraph. Expected: each says readable by everyone who can read this repository.
+2. Run `grep -n -i "this repository is public" AGENTS.md GOVERNANCE.md README.md docs/agents-start-here.md`. Expected: no output.
+
+Executable: "B8/Q1: GOVERNANCE and README word publication for any visibility" and "B6/B8/Q1: …".
+
+#### Q1 — Consent never understates the readers (scripted inspection plus executable check)
+
+1. Run `grep -n -i "is public\|becomes public\|may be public" AGENTS.md GOVERNANCE.md README.md docs/agents-start-here.md`. Expected: only the conditional clauses that apply when the repository is public ("which is everyone when the repository is public", "if it is public, … may be public"), each naming a readership at least as wide as the real one.
+2. Expected: every statement of the readership is either "everyone who can read this repository" or "everyone with read access to this repository", both of which equal the real readership in any visibility.
+
+Executable: the B8/Q1 and B6/B8/Q1 cases.
+
+#### Results — local build
+
+Local build: 20 December 2026, Claude Code session acting as user, branch `feature/private-division-option/build` at `e376b92` (the build commits merged with `main`).
+
+| Id | Walkthrough | Executable | Notes |
+| --- | --- | --- | --- |
+| B1 | Pass, steps 1–3 | Pass | |
+| B3 | Pass, steps 1–3 | Pass | |
+| B6 | Pass, steps 1–2; step 3 deferred to the deployed layer | Pass | Step 3 needs a private division. Locally, `gh repo view` on the template returns `PUBLIC`, which selects the untested public branch. |
+| B8 | Pass, steps 1–2 | Pass | The grep prints nothing. |
+| Q1 | Scripted inspection pass: the only "public" hits are the two conditional clauses | Pass | |
+
+Full suite: `npm test` with `core.fsmonitor` off, 523 pass, 0 fail. The earlier run with fsmonitor on hung in `test/template.test.mjs` (see Recover). CI on #438 passed at `1e39e95`. The executable tests' results are subject to the owner's approval of the tests.
+
+#### Results — deployed environment
+
+Pending: run after #438 merges, against `main`.
