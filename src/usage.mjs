@@ -1,8 +1,10 @@
 // Usage projection for one source (feature #441, ADRs 0061 and 0062): consent, projection from the source graph, and stale carry.
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { coverageFor, loadSourceGraph } from './c4/graph.mjs';
 import { readAtCommit } from './c4/git.mjs';
 import { InfrastructureError } from './errors.mjs';
-import { KIT, USAGE_KINDS, USAGE_SCHEMA_VERSION, notPublished } from './usage-format.mjs';
+import { KIT, USAGE_FILE, USAGE_KINDS, USAGE_SCHEMA_VERSION, notPublished } from './usage-format.mjs';
 
 /** The granted source's consent file, at its repository root (ADR 0061). */
 export const GRANTED_CONSENT_PATH = '.division-usage.json';
@@ -162,4 +164,32 @@ export function projectSourceUsage({ checkout, commit, consent, log = () => {} }
     return { iri, label: node.label, kind: node.kind, denotes: node.denotes ?? null, designStatus: node.designStatus ?? null };
   });
   return { status: 'available', reason: null, leftOut, nodes, records };
+}
+
+/**
+ * Reads the committed projection's source entries, the build input for stale carry (ADR 0062, rule 6).
+ * @param {string} root The division repository root.
+ * @returns {Map<string, object>} Source entries by id; empty when the file is missing, unreadable or another version.
+ */
+export function readPublishedUsage(root) {
+  const path = join(root, 'dist', USAGE_FILE);
+  if (!existsSync(path)) return new Map();
+  try {
+    const value = JSON.parse(readFileSync(path, 'utf8'));
+    if (value?.schemaVersion !== USAGE_SCHEMA_VERSION || !Array.isArray(value.sources)) return new Map();
+    return new Map(value.sources.map((source) => [source.id, source]));
+  } catch { return new Map(); }
+}
+
+/**
+ * The usage of a granted source the catalog carries as stale.
+ * @param {Map<string, object>} previous The committed projection's entries, from readPublishedUsage.
+ * @param {string} id The source id.
+ * @param {string} commit The carried commit.
+ * @returns {object} The previous Usage unchanged when its commit matches, otherwise unavailable with source-not-readable.
+ */
+export function carryStaleUsage(previous, id, commit) {
+  const entry = previous.get(id);
+  if (!entry || entry.commit !== commit) return unavailable('source-not-readable');
+  return { status: entry.status, reason: entry.reason, leftOut: entry.leftOut, nodes: entry.nodes, records: entry.records };
 }
