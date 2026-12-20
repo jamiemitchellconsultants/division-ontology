@@ -31,7 +31,7 @@ test('the README says init-division removes the template-only tests', () => {
 const startHere = () => text('docs/agents-start-here.md');
 test('agents start here asks for the required choices before creation', () => {
   const doc = startHere();
-  for (const pattern of [/target owner\/name/i, /division namespace/i, /steward logins/i, /public repository/i]) assert.match(doc, pattern);
+  for (const pattern of [/target owner\/name/i, /division namespace/i, /steward logins/i, /division visibility/i]) assert.match(doc, pattern);
   assert.match(doc, /defaulted — not answered/);
 });
 test('agents start here prompts for each optional setup with its declined default', () => {
@@ -53,4 +53,36 @@ test('AGENTS and README point at agents start here', () => {
   assert.match(text('AGENTS.md'), /agents-start-here\.md/);
   assert.match(text('AGENTS.md'), /Create a division from this template/);
   assert.match(text('README.md'), /agents-start-here\.md/);
+});
+test('B1/B3: agents start here asks for public or private, recommends neither, and states the private caveats', () => {
+  const doc = startHere();
+  const row = doc.split('\n').find((line) => /^\|\s*Division visibility/i.test(line));
+  assert.ok(row, 'a required-choice row for the division visibility');
+  assert.match(row, /public or private/i);
+  assert.doesNotMatch(row, /recommend/i);
+  assert.match(doc, /visibility[^.]*never default/i);
+  assert.match(doc, /paid GitHub plan/i);
+  assert.match(doc, /merge policy isn.t enforced/i);
+  assert.match(doc, /Pages site stays public/i);
+  assert.match(doc, /--template jamiemitchellconsultants\/division-ontology --<recorded visibility> --clone/);
+  assert.match(doc, /`--private`/);
+  assert.doesNotMatch(doc, /public repository publishing source ontologies/i);
+});
+test('B8/Q1: GOVERNANCE and README word publication for any visibility', () => {
+  for (const path of ['GOVERNANCE.md', 'README.md']) {
+    const doc = text(path);
+    assert.doesNotMatch(doc, /this repository is public/i, path);
+    assert.match(doc, /everyone who can read this repository/i, path);
+  }
+  const governance = text('GOVERNANCE.md');
+  assert.doesNotMatch(governance, /its review is public/i);
+  assert.doesNotMatch(governance, /ontology becomes public/i);
+  assert.match(governance, /which is everyone when the repository is public/i);
+});
+test('B6/B8/Q1: AGENTS checks the division visibility and asks for matching consent', () => {
+  const doc = text('AGENTS.md');
+  assert.doesNotMatch(doc, /this repository is public/i);
+  assert.match(doc, /gh repo view [^\n]*--json visibility/);
+  assert.match(doc, /everyone with read access to this repository/i);
+  assert.match(doc, /everyone who can read this repository/i);
 });

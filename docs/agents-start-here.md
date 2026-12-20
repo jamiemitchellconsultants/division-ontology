@@ -15,9 +15,14 @@ Before creating anything, ask the founder for the choices below and record every
 | Target owner/name for the new repository | |
 | Division namespace (the shared core’s IRI namespace) | |
 | Steward logins (one or more GitHub logins) | |
-| Confirmation that a public repository publishing source ontologies is intended | |
+| Division visibility: public or private | |
 
-If any required answer is missing, stop and ask. Never invent a target owner/name, a division namespace, or steward logins, and never default one of these four.
+If any required answer is missing, stop and ask. Never invent a target owner/name, a division namespace, steward logins or the division visibility, and never default one of these four. Offer public and private without recommending either.
+
+Before the founder chooses, state the private caveats:
+
+- Branch protection and required checks on a private repository need a paid GitHub plan (Pro, Team or Enterprise Cloud). Without one, the division's merge policy isn't enforced.
+- The division's published Pages site stays public unless the account can publish Pages privately.
 
 ### Optional setups — ask each by name, state its declined default
 
@@ -39,8 +44,10 @@ The setup record holds choices and pending steps only. Never put credentials in 
 With the required choices recorded, create the new repository from this template and clone it:
 
 ```bash
-gh repo create <target owner/name> --template jamiemitchellconsultants/division-ontology --public --clone
+gh repo create <target owner/name> --template jamiemitchellconsultants/division-ontology --<recorded visibility> --clone
 ```
+
+Use `--private` or `--public`, as recorded.
 
 GitHub’s **Use this template** button followed by a clone of the new repository is the equivalent manual route. Work in the new clone from here on. If creation fails, stop and report the failure; initialise nothing in the template repository itself.
 
