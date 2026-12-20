@@ -2,11 +2,12 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { verifyRefresh } from './verify-refresh.mjs';
+import { GENERATED_PATHS } from './output.mjs';
 import { loadDivision } from './division.mjs';
 import { loadSources } from './sources.mjs';
 import { checkRelationships, formatProblem, RELATIONSHIP_LIST_PATH, TEST_LIST_PATH } from './relationships.mjs';
 
-const generated = new Set(['dist/catalog.json', 'dist/catalog.md', 'dist/combined.nq']);
+const generated = new Set(GENERATED_PATHS);
 export const RELATIONSHIP_GOVERNED = new Set([RELATIONSHIP_LIST_PATH, TEST_LIST_PATH]);
 const stewardGoverned = new Set(['sources.json', 'division.json', ...RELATIONSHIP_GOVERNED]);
 const RELATIONSHIP_INPUTS = ['division.json', 'core/ontology.ttl', 'sources.json', 'dist/catalog.json', RELATIONSHIP_LIST_PATH, TEST_LIST_PATH];

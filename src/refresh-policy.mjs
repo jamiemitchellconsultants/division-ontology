@@ -1,6 +1,7 @@
 import { Parser } from 'n3';
+import { GENERATED_PATHS } from './output.mjs';
 
-const generatedPaths = new Set(['dist/catalog.json', 'dist/catalog.md', 'dist/combined.nq']);
+const generatedPaths = new Set(GENERATED_PATHS);
 const coreGraph = 'urn:division-ontology:core';
 const sortJson = (values) => values.map((value) => JSON.stringify(value)).sort();
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
