@@ -66,7 +66,7 @@ The build writes `dist/usage.json`, documented in `docs/usage-projection.md` wit
 }
 ```
 
-- **Records.** An assertion record is a direct assertion whose subject or object has one of the usage kinds `kit:system`, `kit:component`, `kit:dependency`, `kit:deployment-resource` or `kit:decision` (B3, B8). A decision record is a `kit:decision` node, with its own selected-document evidence, whatever its design status (B10). A decision record carries no subject, relationship, object or basis keys: `type` decides the shape, and both shapes are closed. Record ids are the graph's own IRIs, so they are stable across rebuilds of the same commit.
+- **Records.** An assertion record is a direct assertion whose subject or object has one of the division's usage kinds: by default `kit:system`, `kit:component`, `kit:dependency`, `kit:deployment-resource` and `kit:decision`, or the list the stewards give in `division.json` (B3, B8, B27; amended by ADR 0064). A decision record is a `kit:decision` node, with its own selected-document evidence, whatever its design status (B10). A decision record carries no subject, relationship, object or basis keys: `type` decides the shape, and both shapes are closed. Record ids are the graph's own IRIs, so they are stable across rebuilds of the same commit.
 - **Nodes.** A source lists exactly the nodes its records name, once each, so a record refers to nodes by IRI and labels are not repeated.
 - **Values.** Node, kind, relationship, concept and design-status values are IRIs exactly as the graph has them, which keeps later semantic matching possible (U13). `role` and `basis` are short tokens, because the loader already normalises the two graph schema versions' role IRIs.
 - **Line count.** The number of LF bytes in the file at the commit, plus one when the file is non-empty and does not end in LF: the Ontology Kit's definition (`lineCount` in `templates/scripts/source-graph-git.mjs`), so a converter that counts the same file gets the same number.
@@ -80,7 +80,7 @@ The build writes `dist/usage.json`, documented in `docs/usage-projection.md` wit
 
 - The converter needs no access to source repositories: every citation it writes can be checked against the recorded commit, blob id and line count.
 - A format change is a coordinated release with every reader. Additive changes are not free, because readers are closed.
-- `noCoveredEvidence` is zero for every graph the current Ontology Kit accepts, because the kit and the C4 loader both refuse a graph with evidence outside covered areas (ADR 0062). The field is kept so that B9 holds as written and a later kit that relaxes the rule needs no format change.
+- `noCoveredEvidence` counts assertions whose evidence all lies outside covered areas. The projector filters such evidence rather than refusing the graph (ADR 0064), so the count can be above zero.
 - `dist/catalog.json`, `dist/catalog.md` and `dist/combined.nq` are unchanged (Q5).
 
 ## Alternatives considered
