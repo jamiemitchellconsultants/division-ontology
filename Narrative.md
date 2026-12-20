@@ -145,8 +145,9 @@ This document records what was asked, what was decided, why, and what followed.
 | [135](#entry-plan-private-division-option-433) | 2026-12-20 | Plan: private division option (#433) | product | - One increment of four tasks, because the change is small and has no deployable boundary inside it. - Task 1: the setup guide's visibility choice and caveats (B1, B3). - Task 2: GOVERNANCE.md and README.md publication wording (B8, Q1). |
 | [136](#entry-vision-usage-projection-441) | 2026-12-20 | Vision: usage projection (#441) | product | The division will publish a separate usage projection, read from each source's knowledge graph at the commit the division already pins, versioned and closed so that confluence-ontology-import's division evidence export… |
 | [137](#entry-behaviours-usage-projection-441) | 2026-12-20 | Behaviours: usage projection (#441) | product | The projection is written on every build, even for a division with no sources. |
-| [138](#entry-docs-feature-plan-usage-projection-445) | 2026-12-20 | docs(feature): plan usage projection (#445) | product | The plan builds the feature in three increments. First a walking skeleton that publishes and governs an empty projection. Then registered sources with `publishUsage: true`. Then granted consent, withdrawal and stale carry. |
-| [139](#entry-feat-publish-a-usage-projection-446) | 2026-12-20 | feat: publish a usage projection (#446) | product | Build the usage projection as planned: a pure format module that validates every projection before writing it; a projector that reuses the C4 graph loader inside each source's existing checkout; consent from `publishUsage: true` in… |
+| [138](#entry-architecture-usage-projection-441) | 2026-12-20 | Architecture: usage projection (#441) | product | [ADR 0060](docs/adr/0060-publish-usage-as-a-closed-versioned-dist-usage-json.md): `dist/usage.json`, closed, `schemaVersion` 1, with the division namespace, the catalog's SHA-256, and per source its identity, commit, status with a closed… |
+| [139](#entry-docs-feature-plan-usage-projection-445) | 2026-12-20 | docs(feature): plan usage projection (#445) | product | The plan builds the feature in three increments. First a walking skeleton that publishes and governs an empty projection. Then registered sources with `publishUsage: true`. Then granted consent, withdrawal and stale carry. |
+| [140](#entry-feat-publish-a-usage-projection-446) | 2026-12-20 | feat: publish a usage projection (#446) | product | Build the usage projection as planned: a pure format module that validates every projection before writing it; a projector that reuses the C4 graph loader inside each source's existing checkout; consent from `publishUsage: true` in… |
 
 ---
 
@@ -3794,9 +3795,29 @@ The architect must fix the format (field names, file name, ordering, documentati
 
 ---
 
+<a id="entry-architecture-usage-projection-441"></a>
+
+## Entry 138 — 2026-12-20 — Architecture: usage projection (#441)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Feature #441's behaviours (merged in #450) fix what the usage projection must do; the converter in confluence-ontology-import#112 cannot start its own architecture until the projection's format is a settled contract. The build deletes each source checkout as soon as it has read the ontology, granted sources can be carried stale without being readable, the C4 loader already verifies source graphs, and four places in the code hard-code the list of generated files.
+
+## Decision
+
+[ADR 0060](docs/adr/0060-publish-usage-as-a-closed-versioned-dist-usage-json.md): `dist/usage.json`, closed, `schemaVersion` 1, with the division namespace, the catalog's SHA-256, and per source its identity, commit, status with a closed reason code, stale flag, left-out counts, a node table and assertion or decision records whose evidence carries path, line range, verified blob id, Ontology Kit line count and role, in a fixed order. [ADR 0061](docs/adr/0061-record-usage-consent-in-sources-json-or-a-granted-sources-own-file.md): consent is `publishUsage: true` in `sources.json` for a registered source and a separate `.division-usage.json` for a granted one. [ADR 0062](docs/adr/0062-project-usage-from-each-open-checkout-with-the-c4-graph-loader.md): one projector runs inside each source's existing checkout scope, reuses `loadSourceGraph` (which gains a line count per evidence entry), turns graph content failures into status and infrastructure failures into build failures, and carries stale granted sources from the committed projection. [ADR 0063](docs/adr/0063-treat-dist-usage-json-as-a-generated-catalog-file.md): `dist/usage.json` is a generated catalog file for check, sync and merge policy. Rejected: a second clone pass, a tolerant parser, failing the build on a bad graph, a key in `.division-ontology.json`, and steward approval of every projection change.
+
+## Consequences
+
+Confluence-ontology-import#112 can design its reader against ADR 0060; any later field change is a coordinated version bump, because readers are closed. Usage adds one graph parse per opted-in source to each build, bounded by Q1. A graph that fails the Ontology Kit's own coverage rule publishes no usage at all, and `leftOut.noCoveredEvidence` stays zero until a kit relaxes that rule. A granted owner's consent covers every division the repository is granted to, and takes effect with the next sync that reads the source.
+
+---
+
 <a id="entry-docs-feature-plan-usage-projection-445"></a>
 
-## Entry 138 — 2026-12-20 — docs(feature): plan usage projection (#445)
+## Entry 139 — 2026-12-20 — docs(feature): plan usage projection (#445)
 
 *Kind: product. Status: accepted.*
 
@@ -3816,7 +3837,7 @@ The build phase follows `docs/detailed-implementations/usage-projection/`, one i
 
 <a id="entry-feat-publish-a-usage-projection-446"></a>
 
-## Entry 139 — 2026-12-20 — feat: publish a usage projection (#446)
+## Entry 140 — 2026-12-20 — feat: publish a usage projection (#446)
 
 *Kind: product. Status: accepted.*
 
