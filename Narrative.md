@@ -146,6 +146,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [136](#entry-vision-usage-projection-441) | 2026-12-20 | Vision: usage projection (#441) | product | The division will publish a separate usage projection, read from each source's knowledge graph at the commit the division already pins, versioned and closed so that confluence-ontology-import's division evidence export… |
 | [137](#entry-behaviours-usage-projection-441) | 2026-12-20 | Behaviours: usage projection (#441) | product | The projection is written on every build, even for a division with no sources. |
 | [138](#entry-docs-feature-plan-usage-projection-445) | 2026-12-20 | docs(feature): plan usage projection (#445) | product | The plan builds the feature in three increments. First a walking skeleton that publishes and governs an empty projection. Then registered sources with `publishUsage: true`. Then granted consent, withdrawal and stale carry. |
+| [139](#entry-feat-publish-a-usage-projection-446) | 2026-12-20 | feat: publish a usage projection (#446) | product | Build the usage projection as planned: a pure format module that validates every projection before writing it; a projector that reuses the C4 graph loader inside each source's existing checkout; consent from `publishUsage: true` in… |
 
 ---
 
@@ -3810,3 +3811,23 @@ The plan builds the feature in three increments. First a walking skeleton that p
 ## Consequences
 
 The build phase follows `docs/detailed-implementations/usage-projection/`, one increment per session, stopping at each boundary. ADR 0062 rule 5 differs in one detail from the plan, where the count is kept, and that is flagged for review. C4 views can now read source graphs whose files are larger than 1 MiB. A git failure while reading a graph file is reported as a git error, where before it was reported as invalid Turtle.
+
+---
+
+<a id="entry-feat-publish-a-usage-projection-446"></a>
+
+## Entry 139 — 2026-12-20 — feat: publish a usage projection (#446)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Feature #441's plan (#454) is merged. Confluence-ontology-import#112 needs `dist/usage.json` in the published division to convert usage into catalog evidence, and the format in ADR 0060 is the contract between them.
+
+## Decision
+
+Build the usage projection as planned: a pure format module that validates every projection before writing it; a projector that reuses the C4 graph loader inside each source's existing checkout; consent from `publishUsage: true` in `sources.json` or a granted source's `.division-usage.json`; stale granted sources carried from the committed projection. `dist/usage.json` is a generated file for check, sync, merge policy and the refresh body.
+
+## Consequences
+
+Every division build after merge writes `dist/usage.json`, and `npm run check` fails when it is stale. The first scheduled sync after merge proposes it as a generated-only pull request, eligible for automatic merge. Usage stays off until a source opts in.
