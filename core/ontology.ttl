@@ -4,7 +4,7 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
 :_meta a owl:Ontology ;
-    owl:versionInfo "0.7.1" .
+    owl:versionInfo "0.8.0" .
 
 # Scope and source evidence for the following traversal paging concepts:
 # docs/features/traversal-cursor-pagination/01-vision.md, outcomes 1, 4 and 6;
@@ -141,3 +141,24 @@
 :TestRelationshipList a owl:Class ;
     rdfs:label "TestRelationshipList" ;
     rdfs:comment "A small published list in the same format as the RelationshipMasterList, at its own documented location, for consumers' acceptance runs. None of its names or IRIs appears in the real list, and it is never read as the division's list." .
+
+# Scope and source evidence for the following usage projection concepts:
+# docs/features/usage-projection/01-vision.md, outcomes 1–5;
+# docs/features/usage-projection/02-behaviours.md, Terms and B1–B24.
+# These definitions add no equivalence links and change no existing term meaning.
+
+:UsageProjection a owl:Class ;
+    rdfs:label "UsageProjection" ;
+    rdfs:comment "A generated, versioned file published beside the division's catalog that lists every participating source with its SourceUsageStatus and, for each source that has given UsageConsent, the UsageRecord entries read from its knowledge graph at the commit the catalog pins. It names the division by namespace and the catalog it was built with by SHA-256, and holds no definitions or file contents." .
+
+:UsageRecord a owl:Class ;
+    rdfs:label "UsageRecord" ;
+    rdfs:comment "One item of usage evidence in a UsageProjection: either a direct source graph assertion whose subject or object is a system, component, dependency, deployment resource or decision, or a decision node that carries its own evidence. It carries each node's IRI, label and kind, and evidence entries giving path, line range, git blob id, line count and evidence role at the source's pinned commit." .
+
+:UsageConsent a owl:Class ;
+    rdfs:label "UsageConsent" ;
+    rdfs:comment "A source owner's explicit opt-in, recorded in the source's division configuration and off by default, that allows divisions to publish the source's usage evidence in a UsageProjection. A registered source's consent is reviewed with its registration under steward approval; a granted source's owner gives it alone, and it covers every division the repository is granted to." .
+
+:SourceUsageStatus a owl:Class ;
+    rdfs:label "SourceUsageStatus" ;
+    rdfs:comment "The state of one source in a UsageProjection: available (consent given and its graph read), unavailable (consent given but its graph is not enabled or absent at the pinned commit), invalid (consent given but its graph fails validation) or not-published (no UsageConsent). A granted source carried at its last published version is also flagged stale." .
