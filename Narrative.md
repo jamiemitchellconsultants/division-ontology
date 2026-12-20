@@ -143,6 +143,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [133](#entry-ci-move-workflows-from-node-20-to-24) | 2026-12-16 | ci: move workflows from Node 20 to 24 | product | Move all workflows to Node 24, and keep a temporary Node 20 job beside the required `test` check so the same pull request proves both runtimes before 20 is dropped. Change only the CI runtime: `engines` stays at `>=20`. |
 | [134](#entry-design-private-division-option-433) | 2026-12-20 | Design: private division option (#433) | product | - The founder makes the division's visibility a required choice at creation, public or private, with no recommendation. Public isn't prevented, but behaviours and tests cover the private division only. |
 | [135](#entry-plan-private-division-option-433) | 2026-12-20 | Plan: private division option (#433) | product | - One increment of four tasks, because the change is small and has no deployable boundary inside it. - Task 1: the setup guide's visibility choice and caveats (B1, B3). - Task 2: GOVERNANCE.md and README.md publication wording (B8, Q1). |
+| [136](#entry-vision-usage-projection-441) | 2026-12-20 | Vision: usage projection (#441) | product | The division will publish a separate usage projection, read from each source's knowledge graph at the commit the division already pins, versioned and closed so that confluence-ontology-import's division evidence export… |
 
 ---
 
@@ -3747,3 +3748,23 @@ The design (#434) settled four behaviours, B1, B3, B6 and B8, plus Q1, all serve
 - The build is mechanical: four commits on `feature/private-division-option/build`, all under `npm test` with no credentials.
 - The exact wording is fixed in the plan. Rewording later means changing the plan, or editing the tests' short phrases along with the text.
 - Nothing tests a public division (U12).
+
+---
+
+<a id="entry-vision-usage-projection-441"></a>
+
+## Entry 136 — 2026-12-20 — Vision: usage projection (#441)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Architecture catalog maintainers judge Preferred and Prohibited entries with no view of where the estate already uses a pattern or technology. Sources that join a division already publish knowledge graphs with file- and line-pinned evidence, but the division publishes only vocabulary, so the catalog's planned "division ontology instances feed the catalog" link (architecture-catalog-template#39) has nothing to read. Usage evidence exposes more than a source owner agreed to when their ontology was published: paths, line ranges, component and dependency names.
+
+## Decision
+
+The division will publish a separate usage projection, read from each source's knowledge graph at the commit the division already pins, versioned and closed so that confluence-ontology-import's division evidence export (confluence-ontology-import#112) can depend on it. Publication is opt-in per source and off by default, with the owner's confirmation. Only direct assertions are included. Each record carries enough provenance to be verified and replayed without reading the source, including each evidence file's content identity and line count, and each node's identifier and kind for later semantic matching. The existing catalog and N-Quads outputs are unchanged, and the work does not wait for #197 or #425. Rejected: a usage section in `dist/catalog.json` (forces every reader to a new schema), usage triples in `dist/combined.nq` (ties the work to #197), and publishing by default (exposes detail owners never agreed to).
+
+## Consequences
+
+Confluence-ontology-import#112 can start its architecture once this feature's format decision merges, and its build once this build merges. Evidence only appears for sources whose owners opt in, so real evidence arrives more slowly than the fixtures suggest. Inferred claims, topic mapping and fact-to-entry matching stay out of the division; they can follow as a new projection version or on the catalog side. Acceptance needs fixture repositories or a division copy, because the template's own source list is empty.
