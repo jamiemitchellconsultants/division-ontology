@@ -68,3 +68,14 @@ test('B1/B3: agents start here asks for public or private, recommends neither, a
   assert.match(doc, /`--private`/);
   assert.doesNotMatch(doc, /public repository publishing source ontologies/i);
 });
+test('B8/Q1: GOVERNANCE and README word publication for any visibility', () => {
+  for (const path of ['GOVERNANCE.md', 'README.md']) {
+    const doc = text(path);
+    assert.doesNotMatch(doc, /this repository is public/i, path);
+    assert.match(doc, /everyone who can read this repository/i, path);
+  }
+  const governance = text('GOVERNANCE.md');
+  assert.doesNotMatch(governance, /its review is public/i);
+  assert.doesNotMatch(governance, /ontology becomes public/i);
+  assert.match(governance, /which is everyone when the repository is public/i);
+});
