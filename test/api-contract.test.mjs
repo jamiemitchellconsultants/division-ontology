@@ -43,7 +43,7 @@ test('the completeness tests run in api-contract', () =>
   assert.ok(run(/dotnet test runtime\/RuntimeKnowledge\.Tests .*--filter Category=OpenApi/)));
 
 test('api-contract is a required check', () =>
-  assert.match(text('docs/automation-setup.md'), /required status checks to include `test`, `api-contract`, `ai-fingerprint`, and `merge-policy`/));
+  assert.match(text('docs/automation-setup.md'), /required status checks to include `test`, `api-contract`, `feature-gate`, and `merge-policy`/));
 
 test('packaged API builds do not generate the spec', () => {
   assert.match(text('deploy/workspace/app/Dockerfile'), /dotnet publish RuntimeKnowledge\.Api [^\n]*-p:OpenApiGenerateDocuments=false/);
