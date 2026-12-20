@@ -14,6 +14,7 @@ import { importGrantedSources } from './granted-sources.mjs';
 import { checkRelationships, formatProblem } from './relationships.mjs';
 import { readAtCommit } from './c4/git.mjs';
 import { USAGE_FILE, notPublished, renderUsage } from './usage-format.mjs';
+import { projectSourceUsage, registeredConsent } from './usage.mjs';
 
 const relationshipsUsage = 'usage: node src/cli.mjs relationships check [--base <ref>]';
 
@@ -66,6 +67,7 @@ export async function runCli(argv, options = {}) {
   const configuredSources = loadSources(join(root, 'sources.json'));
   const registeredIds = new Set(configuredSources.map((source) => source.id));
   const published = readPublishedState(root);
+  const log = options.log ?? ((line) => console.error(`division ontology: ${line}`));
   const grantProvider = 'grantProvider' in options ? options.grantProvider : defaultProvider(env);
   if (!grantProvider && [...published.keys()].some((id) => !registeredIds.has(id))) {
     throw new Error('the committed catalog holds granted sources but no source-read App is configured');
@@ -81,7 +83,8 @@ export async function runCli(argv, options = {}) {
     const resolved = resolveSource(source, overrides);
     try {
       sources.push({ id: source.id, namespace: source.namespace, commit: resolved.commit, quads: readSourceOntology(source, resolved.directory, resolved.commit) });
-      usageEntries.push({ id: source.id, origin: 'registered', url: source.url, commit: resolved.commit, stale: false, usage: notPublished() });
+      const usage = projectSourceUsage({ checkout: resolved.directory, commit: resolved.commit, consent: registeredConsent(source), log: (line) => log(`${source.id}: ${line}`) });
+      usageEntries.push({ id: source.id, origin: 'registered', url: source.url, commit: resolved.commit, stale: false, usage });
       if (source.linksPath) {
         const sourceLinks = loadLinks(join(root, source.linksPath));
         if (sourceLinks.some((link) => link.source !== source.id)) throw new Error(`${source.linksPath}: source does not match ${source.id}`);
