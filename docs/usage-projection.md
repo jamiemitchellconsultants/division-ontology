@@ -149,7 +149,12 @@ Fields appear in the order listed. Text is compared by Unicode code point. The f
 
 Usage is off by default, and a source that has not consented is listed `not-published` without its graph being read.
 
-- **Registered source:** `"publishUsage": true` on its `sources.json` entry. Only the JSON value `true` counts. The change merges with current steward approval, after the source owner confirms that its usage evidence may be read by everyone who can read the division repository.
+- **Registered source:** `"publishUsage": true` on its `sources.json` entry. Only the JSON value `true` counts. `false`, or no key, is `consent-absent`; any other value is `consent-invalid`. The change merges with current steward approval, after the source owner confirms that its usage evidence may be read by everyone who can read the division repository.
+- **Granted source:** a file `.division-usage.json` at the repository root, holding a JSON object with `schemaVersion` 1 and a boolean `publishUsage`, in a regular file of at most 16 KiB. No steward approval is needed. A missing file, or `publishUsage: false`, is `consent-absent`. Content that does not give a clear yes or no, such as a `publishUsage` that is not a boolean or a `schemaVersion` other than 1, is `consent-invalid`. Keys the division does not use are named in the build log and do not change the answer. The file never affects the source's catalog import, and a division on an older template copy ignores it.
+- **Scope:** without a `divisions` list, a granted source's consent covers every division the repository is granted to. With one, such as `"divisions": ["https://division.example/ontology#"]`, it covers only the divisions whose `division.json` namespace equals an entry exactly; elsewhere the source is `consent-absent`, its graph is not read, and the build log says the consent names other divisions. An empty list names no division.
+- **Build log:** every consent problem, unused key and division mismatch is written to the build log with the source's id. None of it reaches the projection.
+- **Withdrawal:** removing consent removes the source's records from the next projection. Earlier projections stay in each division's git history; withdrawing consent does not remove them.
+- **Stale:** a granted source the catalog carries as stale keeps its last published usage unchanged, with `stale: true`. If there is none for the carried commit, it is `unavailable` with `source-not-readable`.
 
 ## Reading it
 

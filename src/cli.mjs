@@ -13,8 +13,8 @@ import { discoverGrants, githubGrantProvider } from './grants.mjs';
 import { importGrantedSources } from './granted-sources.mjs';
 import { checkRelationships, formatProblem } from './relationships.mjs';
 import { readAtCommit } from './c4/git.mjs';
-import { USAGE_FILE, notPublished, renderUsage } from './usage-format.mjs';
-import { projectSourceUsage, registeredConsent } from './usage.mjs';
+import { USAGE_FILE, renderUsage } from './usage-format.mjs';
+import { carryStaleUsage, projectSourceUsage, readPublishedUsage, registeredConsent } from './usage.mjs';
 
 const relationshipsUsage = 'usage: node src/cli.mjs relationships check [--base <ref>]';
 
@@ -67,6 +67,7 @@ export async function runCli(argv, options = {}) {
   const configuredSources = loadSources(join(root, 'sources.json'));
   const registeredIds = new Set(configuredSources.map((source) => source.id));
   const published = readPublishedState(root);
+  const publishedUsage = readPublishedUsage(root);
   const log = options.log ?? ((line) => console.error(`division ontology: ${line}`));
   const grantProvider = 'grantProvider' in options ? options.grantProvider : defaultProvider(env);
   if (!grantProvider && [...published.keys()].some((id) => !registeredIds.has(id))) {
@@ -93,11 +94,13 @@ export async function runCli(argv, options = {}) {
     } finally { resolved.cleanup(); }
   }
   const reservedNamespaces = new Map([[namespace, 'division core'], ...configuredSources.map((source) => [source.namespace, source.id])]);
-  const outcomes = importGrantedSources({ repositories: discovery.repositories, published, urlFor: options.urlFor, checkoutOverrides: overrides });
+  const outcomes = importGrantedSources({ repositories: discovery.repositories, published, urlFor: options.urlFor, checkoutOverrides: overrides, log, divisionNamespace: namespace });
   const granted = classifyGrantedSources({ discovery, outcomes, published, registeredIds, reservedNamespaces });
   const { catalog, quads } = buildCatalog({ coreQuads, sources: [...sources, ...granted.sources], links, coreNamespace: namespace, importStatus: granted.rows });
+  const importedUsage = new Map(outcomes.map((outcome) => [outcome.id, outcome.usage]));
   for (const source of granted.sources) {
-    usageEntries.push({ id: source.id, origin: 'granted', url: `https://github.com/${source.id}`, commit: source.commit, stale: source.stale, usage: notPublished() });
+    const usage = source.stale ? carryStaleUsage(publishedUsage, source.id, source.commit) : importedUsage.get(source.id);
+    usageEntries.push({ id: source.id, origin: 'granted', url: `https://github.com/${source.id}`, commit: source.commit, stale: source.stale, usage });
   }
   const outputs = await renderOutputs(catalog, quads);
   outputs[USAGE_FILE] = renderUsage({ namespace, catalogJson: outputs['catalog.json'], sources: usageEntries });
