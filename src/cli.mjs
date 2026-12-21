@@ -13,8 +13,8 @@ import { discoverGrants, githubGrantProvider } from './grants.mjs';
 import { importGrantedSources } from './granted-sources.mjs';
 import { checkRelationships, formatProblem } from './relationships.mjs';
 import { readAtCommit } from './c4/git.mjs';
-import { USAGE_FILE, renderUsage } from './usage-format.mjs';
-import { carryStaleUsage, projectSourceUsage, readPublishedUsage, registeredConsent } from './usage.mjs';
+import { USAGE_FILE, USAGE_KINDS, renderUsage } from './usage-format.mjs';
+import { carryStaleUsage, kindsOutsideKit, projectSourceUsage, readPublishedUsage, registeredConsent } from './usage.mjs';
 
 const relationshipsUsage = 'usage: node src/cli.mjs relationships check [--base <ref>]';
 
@@ -63,7 +63,7 @@ export async function runCli(argv, options = {}) {
   const root = resolve(options.root ?? process.cwd());
   const env = options.env ?? process.env;
   const { command, overrides } = argumentsFor(argv);
-  const { namespace } = loadDivision(root);
+  const { namespace, usageKinds = USAGE_KINDS } = loadDivision(root);
   const configuredSources = loadSources(join(root, 'sources.json'));
   const registeredIds = new Set(configuredSources.map((source) => source.id));
   const published = readPublishedState(root);
@@ -80,11 +80,12 @@ export async function runCli(argv, options = {}) {
   const sources = [];
   const links = [];
   const usageEntries = [];
+  for (const kind of kindsOutsideKit(usageKinds)) log(`usage kinds: ${kind} is not an Ontology Kit kind`);
   for (const source of configuredSources) {
     const resolved = resolveSource(source, overrides);
     try {
       sources.push({ id: source.id, namespace: source.namespace, commit: resolved.commit, quads: readSourceOntology(source, resolved.directory, resolved.commit) });
-      const usage = projectSourceUsage({ checkout: resolved.directory, commit: resolved.commit, consent: registeredConsent(source), log: (line) => log(`${source.id}: ${line}`) });
+      const usage = projectSourceUsage({ checkout: resolved.directory, commit: resolved.commit, consent: registeredConsent(source), log: (line) => log(`${source.id}: ${line}`), usageKinds });
       usageEntries.push({ id: source.id, origin: 'registered', url: source.url, commit: resolved.commit, stale: false, usage });
       if (source.linksPath) {
         const sourceLinks = loadLinks(join(root, source.linksPath));
@@ -94,7 +95,7 @@ export async function runCli(argv, options = {}) {
     } finally { resolved.cleanup(); }
   }
   const reservedNamespaces = new Map([[namespace, 'division core'], ...configuredSources.map((source) => [source.namespace, source.id])]);
-  const outcomes = importGrantedSources({ repositories: discovery.repositories, published, urlFor: options.urlFor, checkoutOverrides: overrides, log, divisionNamespace: namespace });
+  const outcomes = importGrantedSources({ repositories: discovery.repositories, published, urlFor: options.urlFor, checkoutOverrides: overrides, log, divisionNamespace: namespace, usageKinds });
   const granted = classifyGrantedSources({ discovery, outcomes, published, registeredIds, reservedNamespaces });
   const { catalog, quads } = buildCatalog({ coreQuads, sources: [...sources, ...granted.sources], links, coreNamespace: namespace, importStatus: granted.rows });
   const importedUsage = new Map(outcomes.map((outcome) => [outcome.id, outcome.usage]));

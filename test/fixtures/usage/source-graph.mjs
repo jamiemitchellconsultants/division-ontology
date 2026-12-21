@@ -64,7 +64,8 @@ const assertion = (name, subject, relationship, object, basis, evidenceNames) =>
  * Included: a-depends (B2), a-implements (B3), a-own-relationship (B4, two evidence entries), decisions adr-1 and adr-2 (B10).
  * Left out: a-depends-inferred and a-only-inferred (inferred), a-calls (no usage kind).
  * @param {{conceptIri?: string, uncoveredEvidence?: boolean}} [options] conceptIri is what orders-api denotes;
- *   uncoveredEvidence adds evidence in an excluded area, which makes the graph invalid (B7).
+ *   uncoveredEvidence adds evidence in an excluded area: a third evidence entry on a-own-relationship, and a-vendored,
+ *   whose only evidence is there. The usage projection drops that evidence (B7); C4 views refuse the graph.
  * @returns {Record<string, string>} Repository paths and their text, ready for commitSource.
  */
 export function usageGraphFiles({ conceptIri = 'https://example.test/example-booking#Thing', uncoveredEvidence = false } = {}) {
@@ -94,6 +95,7 @@ export function usageGraphFiles({ conceptIri = 'https://example.test/example-boo
     assertion('a-calls', 'place-order', 'kit:calls', 'charge', 'direct', ['e-symbols']),
     assertion('a-own-relationship', 'orders-api', '<https://example.test/booking/relationships#reads-from>', 'pg', 'direct',
       uncoveredEvidence ? ['e-api-db', 'e-api', 'e-vendor'] : ['e-api-db', 'e-api']),
+    ...(uncoveredEvidence ? [assertion('a-vendored', 'orders-api', 'kit:depends-on', 'pg', 'direct', ['e-vendor'])] : []),
     '',
   ].join('\n');
   return { ...FILES, 'ontology.config.json': `${JSON.stringify(config, null, 2)}\n`, 'graph/graph.ttl': turtle };

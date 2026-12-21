@@ -19,7 +19,7 @@ async function build({ extra, files = usageGraphFiles() }) {
 }
 
 test('B11: a registered source without publishUsage is not published and its graph is not read', async () => {
-  const { division, entry, lines } = await build({ extra: {}, files: usageGraphFiles({ uncoveredEvidence: true }) });
+  const { division, entry, lines } = await build({ extra: {}, files: { ...usageGraphFiles(), 'graph/graph.ttl': '@prefix : <x> . this is not turtle' } });
   try {
     assert.deepEqual({ status: entry.status, reason: entry.reason, records: entry.records }, { status: 'not-published', reason: 'consent-absent', records: [] });
     assert.deepEqual(lines, [], 'the invalid graph was never loaded');
@@ -52,7 +52,7 @@ test('B25: an unclear registered value is listed consent-invalid and the build l
 });
 
 test('B16: an invalid graph does not fail the build; the source is listed invalid and the catalog is published', async () => {
-  const { division, entry, lines } = await build({ extra: { publishUsage: true }, files: usageGraphFiles({ uncoveredEvidence: true }) });
+  const { division, entry, lines } = await build({ extra: { publishUsage: true }, files: { ...usageGraphFiles(), 'graph/graph.ttl': '@prefix : <x> . this is not turtle' } });
   try {
     assert.deepEqual({ status: entry.status, reason: entry.reason, leftOut: entry.leftOut, records: entry.records },
       { status: 'invalid', reason: 'graph-invalid', leftOut: null, records: [] });

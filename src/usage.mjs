@@ -12,8 +12,20 @@ export const GRANTED_CONSENT_PATH = '.division-usage.json';
 export const GRANTED_CONSENT_MAX_BYTES = 16384;
 
 const DECISION = KIT + 'decision';
-const usageKinds = new Set(USAGE_KINDS);
 const GIT_COMMIT_FAILURE = /^(?:unavailable|invalid) commit\b/;
+
+/** Every graph kind the Ontology Kit schema defines; a division may list others (ADR 0064). */
+export const KIT_KINDS = ['concept', 'source-file', 'source-symbol', 'test', 'dependency', 'document', 'deployment-resource', 'system', 'component', 'behaviour', 'decision']
+  .map((kind) => KIT + kind);
+
+/**
+ * The usage kinds a division lists that the Ontology Kit schema does not define, for a build log note.
+ * @param {string[]} usageKinds The division's usage kinds.
+ * @returns {string[]} The kinds outside the kit schema, in the division's order.
+ */
+export function kindsOutsideKit(usageKinds) {
+  return usageKinds.filter((kind) => !KIT_KINDS.includes(kind));
+}
 
 const GRANTED_KEYS = new Set(['schemaVersion', 'publishUsage', 'divisions']);
 
@@ -109,7 +121,7 @@ function readGraph(checkout, commit, log) {
     return { failure: invalid(log, `ontology.config.json: ${error.message}`) };
   }
   try {
-    const graph = loadSourceGraph({ checkout, commit, config });
+    const graph = loadSourceGraph({ checkout, commit, config, allowUncoveredEvidence: true });
     if (graph.status === 'unavailable') {
       return { failure: unavailable(graph.reason === 'Source graph not enabled' ? 'graph-not-enabled' : 'graph-absent') };
     }
@@ -129,24 +141,26 @@ function coveredEvidence(graph, evidenceIris) {
 
 /**
  * Projects one source's usage from its source graph, inside the open checkout (ADR 0062).
- * @param {{checkout: string, commit: string, consent: {ok: boolean, reason?: string, warnings?: string[]}, log?: (line: string) => void}} input
- *   The verified checkout, the commit the catalog reads, the source's consent and a build log writer. The consent's
+ * @param {{checkout: string, commit: string, consent: {ok: boolean, reason?: string, warnings?: string[]}, log?: (line: string) => void,
+ *   usageKinds?: string[]}} input The verified checkout, the commit the catalog reads, the source's consent, a build log
+ *   writer, and the division's usage kinds (the five defaults unless division.json lists others, B27). The consent's
  *   warnings go to the build log first (B25).
  * @returns {{status: string, reason: string|null, leftOut: object|null, nodes: object[], records: object[]}} The Usage.
  * @throws {InfrastructureError} When git or the file system fails, so the build stops instead of publishing a wrong status.
  */
-export function projectSourceUsage({ checkout, commit, consent, log = () => {} }) {
+export function projectSourceUsage({ checkout, commit, consent, log = () => {}, usageKinds = USAGE_KINDS }) {
   for (const warning of consent.warnings ?? []) log(warning);
   if (!consent.ok) return notPublished(consent.reason);
   const { graph, failure } = readGraph(checkout, commit, log);
   if (failure) return failure;
+  const kinds = new Set(usageKinds);
   const leftOut = { inferred: 0, noUsageKind: 0, noCoveredEvidence: 0 };
   const records = [];
   const named = new Set();
   for (const assertion of graph.assertions.values()) {
     if (assertion.basis !== 'direct') { leftOut.inferred++; continue; }
-    const kinds = [graph.nodes.get(assertion.subject).kind, graph.nodes.get(assertion.object).kind];
-    if (!kinds.some((kind) => usageKinds.has(kind))) { leftOut.noUsageKind++; continue; }
+    const ends = [graph.nodes.get(assertion.subject).kind, graph.nodes.get(assertion.object).kind];
+    if (!ends.some((kind) => kinds.has(kind))) { leftOut.noUsageKind++; continue; }
     const evidence = coveredEvidence(graph, assertion.evidenceIris);
     if (!evidence.length) { leftOut.noCoveredEvidence++; continue; }
     records.push({ type: 'assertion', id: assertion.iri, subject: assertion.subject, relationship: assertion.relationship, object: assertion.object, basis: 'direct', evidence });
@@ -159,6 +173,8 @@ export function projectSourceUsage({ checkout, commit, consent, log = () => {} }
     records.push({ type: 'decision', id: node.iri, evidence });
     named.add(node.iri);
   }
+  const uncovered = [...graph.evidence.values()].filter((entry) => coverageFor(graph, entry.path).status !== 'covered').length;
+  if (uncovered) log(`coverage: dropped ${uncovered} evidence ${uncovered === 1 ? 'entry' : 'entries'} outside covered areas`);
   const nodes = [...named].map((iri) => {
     const node = graph.nodes.get(iri);
     return { iri, label: node.label, kind: node.kind, denotes: node.denotes ?? null, designStatus: node.designStatus ?? null };

@@ -94,7 +94,7 @@ test('B23: every status is distinguishable in one projection', async () => {
     const registered = {
       'example/not-published': [{}, usageGraphFiles()],
       'example/not-enabled': [{ publishUsage: true }, { 'ontology.config.json': '{"sourceGraph":{"enabled":false}}' }],
-      'example/invalid': [{ publishUsage: true }, usageGraphFiles({ uncoveredEvidence: true })],
+      'example/invalid': [{ publishUsage: true }, { ...usageGraphFiles(), 'graph/graph.ttl': '@prefix : <x> . this is not turtle' }],
       'example/no-records': [{ publishUsage: true }, emptyGraph],
     };
     for (const [id, [extra, files]] of Object.entries(registered)) {

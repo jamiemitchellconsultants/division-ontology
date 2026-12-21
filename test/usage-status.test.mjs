@@ -37,7 +37,6 @@ const invalidCases = {
   'invalid Turtle': () => ({ ...usageGraphFiles(), 'graph/graph.ttl': '@prefix : <x> . this is not turtle' }),
   'invalid ontology.config.json': () => ({ ...usageGraphFiles(), 'ontology.config.json': '{ not json' }),
   'an evidence blob that does not match its file': () => ({ ...usageGraphFiles(), 'src/symbols.ts': 'changed after the graph was written\n' }),
-  'evidence outside covered areas (B7)': () => usageGraphFiles({ uncoveredEvidence: true }),
 };
 for (const [name, files] of Object.entries(invalidCases)) {
   test(`B16, B15: ${name} is invalid, with the message only in the log`, () => {
