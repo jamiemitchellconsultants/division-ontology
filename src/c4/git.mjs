@@ -1,11 +1,37 @@
 import {execFileSync} from 'node:child_process';
 import {isAbsolute} from 'node:path';
 import {realpathSync} from 'node:fs';
+import {InfrastructureError} from '../errors.mjs';
 
 const sha = /^[0-9a-f]{40}$/;
-// Graph files of a reference-size source exceed the 1 MiB default buffer (feature #441, Q1).
-const MAX_BUFFER = 256 * 1024 * 1024;
-function run(root, args) { return execFileSync('git', args, {cwd:root, encoding:'utf8', stdio:['ignore','pipe','pipe'], maxBuffer:MAX_BUFFER}); }
+const MIB = 1024 * 1024;
+/** The environment variable that sets the git output buffer, in MiB (feature #441, ADR 0064). */
+export const GIT_MAX_BUFFER_ENV = 'DIVISION_ONTOLOGY_GIT_MAX_BUFFER_MB';
+/** The default git output buffer, in MiB: large enough for reference-size source graphs (Q1). */
+export const GIT_MAX_BUFFER_DEFAULT_MB = 1024;
+
+/**
+ * The git output buffer size in bytes: the default, or the whole number of MiB the environment sets.
+ * @param {Record<string, string|undefined>} [env] The environment to read.
+ * @returns {number} The buffer size in bytes.
+ * @throws {InfrastructureError} When the variable is set to anything but a positive whole number.
+ */
+export function gitMaxBuffer(env = process.env) {
+  const raw = env[GIT_MAX_BUFFER_ENV];
+  if (raw === undefined || raw === '') return GIT_MAX_BUFFER_DEFAULT_MB * MIB;
+  if (!/^[1-9][0-9]*$/.test(raw)) throw new InfrastructureError(`${GIT_MAX_BUFFER_ENV} must be a positive whole number of MiB`);
+  return Number(raw) * MIB;
+}
+
+function run(root, args) {
+  const maxBuffer = gitMaxBuffer();
+  try { return execFileSync('git', args, {cwd:root, encoding:'utf8', stdio:['ignore','pipe','pipe'], maxBuffer}); }
+  catch (error) {
+    // Output beyond the buffer stays a git failure, which fails the build (ADR 0062); the message says how to raise it.
+    if (error?.code === 'ENOBUFS') throw new InfrastructureError(`git output exceeded ${maxBuffer / MIB} MiB; set ${GIT_MAX_BUFFER_ENV} to read larger files`, { cause: error });
+    throw error;
+  }
+}
 function commitOk(root, commit) {
   if (!sha.test(commit)) throw new Error('invalid commit');
   try { run(root,['cat-file','-e',`${commit}^{commit}`]); } catch { throw new Error(`unavailable commit ${commit}`); }
