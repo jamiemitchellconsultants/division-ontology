@@ -54,14 +54,14 @@ No reason carries free text.
 
 A UsageRecord is either an assertion or a decision.
 
-- Assertion: `{ "type": "assertion", "id", "subject", "relationship", "object", "basis": "direct", "evidence" }`. Its subject or object has a usage kind (`system`, `component`, `dependency`, `deployment-resource` or `decision` in `https://ontology-kit.dev/schema#`). Inferred assertions are never included.
+- Assertion: `{ "type": "assertion", "id", "subject", "relationship", "object", "basis": "direct", "evidence" }`. Its subject or object has one of the division's usage kinds: by default `system`, `component`, `dependency`, `deployment-resource` and `decision` in `https://ontology-kit.dev/schema#`, or the kind IRIs listed in `usageKinds` in the division's `division.json`. The projection does not repeat the list; a reader that needs it reads `division.json` at the same division commit. Inferred assertions are never included, and decision records do not depend on the list.
 - Decision: `{ "type": "decision", "id", "evidence" }`, for a decision node with its own evidence.
 
 Every IRI a record names is in `nodes`, and every node is named by a record.
 
 ### Evidence
 
-`{ "path", "startLine", "endLine", "blobId", "lineCount", "role" }`, sorted by path, start line, end line and role. `blobId` is the git blob id of the file at the source commit, and `lineCount` is the file's line count by the Ontology Kit's rule (newline characters, plus one when a non-empty file does not end in one), so a reader can check that the cited lines still exist. `role` is `implementation`, `test`, `selected-document`, `ontology` or `deployment`. Only evidence inside the source's configured coverage is cited.
+`{ "path", "startLine", "endLine", "blobId", "lineCount", "role" }`, sorted by path, start line, end line and role. `blobId` is the git blob id of the file at the source commit, and `lineCount` is the file's line count by the Ontology Kit's rule (newline characters, plus one when a non-empty file does not end in one), so a reader can check that the cited lines still exist. `role` is `implementation`, `test`, `selected-document`, `ontology` or `deployment`. Only evidence inside the source's configured coverage is cited. Evidence outside it is dropped, never a reason to treat the graph as invalid, even though the Ontology Kit's own checker refuses such a graph; an assertion left with none is counted in `noCoveredEvidence`, and the build log gives each source's count of dropped entries.
 
 ### Ordering and serialisation
 
@@ -155,6 +155,24 @@ Usage is off by default, and a source that has not consented is listed `not-publ
 - **Build log:** every consent problem, unused key and division mismatch is written to the build log with the source's id. None of it reaches the projection.
 - **Withdrawal:** removing consent removes the source's records from the next projection. Earlier projections stay in each division's git history; withdrawing consent does not remove them.
 - **Stale:** a granted source the catalog carries as stale keeps its last published usage unchanged, with `stale: true`. If there is none for the carried commit, it is `unavailable` with `source-not-readable`.
+
+## Choosing usage kinds
+
+Stewards can replace the default usage kinds by adding `usageKinds` to `division.json`, a non-empty list of distinct absolute kind IRIs:
+
+```json
+{
+  "namespace": "https://division.example/ontology#",
+  "stewards": ["steward-one"],
+  "usageKinds": ["https://ontology-kit.dev/schema#component", "https://ontology-kit.dev/schema#source-symbol"]
+}
+```
+
+The list applies to every source in the division, and `leftOut.noUsageKind` counts against it. A kind the Ontology Kit schema does not define is allowed, and the build log notes it once. A malformed list stops the build, because every build reads it. `division.json` is steward-governed, so the change merges only with current steward approval.
+
+## Large sources
+
+Git output is read with a 1 GiB buffer. For a source whose graph or evidence files are larger, set `DIVISION_ONTOLOGY_GIT_MAX_BUFFER_MB` to a whole number of MiB for `build` and `check`. Output beyond the buffer fails the build with a message naming the variable, rather than reporting the graph as invalid.
 
 ## Reading it
 
