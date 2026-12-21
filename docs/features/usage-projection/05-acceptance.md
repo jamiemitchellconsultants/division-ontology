@@ -141,7 +141,16 @@ The owner's approval of the executable tests, `test/acceptance/usage-projection.
 
 Before it merged, `read` ran on 21 December 2026 by Claude (automated) against the #474 branch at `2e72112`: R1–R7 and R9 passed, and R8 failed as expected, because the commit had no merged pull request yet. Against `main` at `9221b1d`, before any projection, R1–R5, R8 and R9 failed, which shows the checks can fail.
 
-The run against `main` after #474 merges is recorded here, on this pull request, before it is ready to merge.
+After #474 merged, `read` ran on 21 December 2026 from the Claude Code cloud container `vm`, by Claude (automated), against `jamiemitchellconsultants/division-ontology` at `main` = `cd2172a`: `PASS — 9 deployed checks (read)`.
+
+| Step | Result | Evidence |
+| --- | --- | --- |
+| R1 | pass | `dist/usage.json` passes the version 1 format, with no sources |
+| R2–R5 | pass | Catalog digest, namespace, sources and canonical bytes match |
+| R6 | pass | `docs/usage-projection.md` has one valid example and no images |
+| R7 | pass | Pages uploads only `site`; no workflow reads `usage.json` |
+| R8 | pass | #474 changed only `dist/`, and `merge-policy` passed after a steward approval on `2e72112` (the check was rerun by hand, because `review-recheck` is disabled) |
+| R9 | pass | A clone at `cd2172a` passes its own `check` |
 
 ### Behaviours
 
