@@ -2,11 +2,20 @@
   "schemaVersion": 1,
   "core": {
     "namespace": "https://github.com/jamiemitchellconsultants/division-ontology#",
-    "version": "0.4.0",
-    "conceptCount": 11
+    "version": "0.8.0",
+    "conceptCount": 28
   },
   "sources": [],
   "concepts": [
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#AssessmentGap",
+      "label": "AssessmentGap",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "A recorded limit on what a search, impact path trace or impact assessment could establish, with a code and a reason, such as an unlisted relationship, an unlinked term, a missing mapping, unavailable evidence text or a snapshot coverage gap. A gap never states that something is unaffected.",
+      "source": "division-core"
+    },
     {
       "iri": "https://github.com/jamiemitchellconsultants/division-ontology#C4Diagram",
       "label": "C4Diagram",
@@ -26,12 +35,48 @@
       "source": "division-core"
     },
     {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#GraphArrangement",
+      "label": "GraphArrangement",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "A named, saved picture of the knowledge graph around a focus entity: its traversal direction, viewport, and the position of every entity drawn when it was saved, referenced by published identity rather than copied. It is personal to the reader who saved it, or shared by a workspace manager; one shared arrangement may be marked as the default for its focus entity. Reopening it restores saved positions, places newer entities around them and leaves out entities no longer available.",
+      "source": "division-core"
+    },
+    {
       "iri": "https://github.com/jamiemitchellconsultants/division-ontology#ImpactAssessment",
       "label": "ImpactAssessment",
       "types": [
         "http://www.w3.org/2002/07/owl#Class"
       ],
-      "definition": "An architect-authored, reviewable account of the likely effects of a change request across participating sources, identifying assessed elements, reasons, evidence, source revisions and unresolved gaps. It does not approve the request.",
+      "definition": "An assessor-authored (architect or analyst), reviewable account of the likely effects of a change request across participating sources, identifying assessed elements, reasons, evidence, source revisions, the relationship master list it is pinned to, and unresolved gaps. It does not approve the request.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#ImpactDirection",
+      "label": "ImpactDirection",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "Which way a change travels along a relationship: subject-to-object (a change to the subject may affect the object), object-to-subject (a change to the object may affect the subject), both, or none. None is a reviewed decision that no impact travels, not a gap.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#ImpactLead",
+      "label": "ImpactLead",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "A graph node or catalog concept returned by candidate search for a change request, identified by source and IRI with how it matched. It is supported when a reviewed C4 mapping or verified evidence backs it. A lead is a starting point to confirm, never a conclusion about impact.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#ImpactPath",
+      "label": "ImpactPath",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "An ordered chain of steps from a supported impact lead chosen as a start, each following a source assertion in the impact direction its relationship carries, a reviewed C4 binding, or a reviewed link crossing, and each shown with its evidence. A path never stands as a direct assertion between its endpoints.",
       "source": "division-core"
     },
     {
@@ -59,6 +104,51 @@
         "http://www.w3.org/2002/07/owl#Class"
       ],
       "definition": "An identifiable published baseline of source-owned knowledge, recording the participating source revisions against which entities and relationships are resolved.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#RelationshipEntry",
+      "label": "RelationshipEntry",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "One relationship in a RelationshipMasterList: a simple-identifier name, a stable IRI under the division's namespace, a definition, an ImpactDirection, a status of current or retired, and optionally steward-reviewed alternative IRIs that mean exactly the same relationship. Its name, IRI and direction never change; a retired entry is kept, may name a current replacement, and its name and IRI are never reused.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#RelationshipMasterList",
+      "label": "RelationshipMasterList",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "The division's governed, versioned list of the relationships that source graph claims may use, published at a documented location and read at a commit. It holds every RelationshipEntry, current and retired, and states the version of its format.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#RelationshipNameDeclaration",
+      "label": "RelationshipNameDeclaration",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "A statement, in a registered source's sources.json entry or in a granted source's own declaration file, that names one division and the namespace under which the source writes relationship names, so that a claim relationship made of that namespace and an entry's name resolves to that division's RelationshipEntry. Without it, a matching name never resolves.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#RelationshipProposal",
+      "label": "RelationshipProposal",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "A pull request to the division repository, usually from a supplier's fork, that adds a RelationshipEntry or changes one only in the ways allowed in place. Division stewards decide it: merged means accepted, closed without merging means rejected, open means pending.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#ReviewedLinkCrossing",
+      "label": "ReviewedLinkCrossing",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "An impact path step from a node in one source to a node in another, made through the terms they denote and those terms' steward-reviewed links to a shared term. It is permitted for exact links in either direction and for specializes links only from the general term to its specialisations.",
       "source": "division-core"
     },
     {
@@ -98,12 +188,75 @@
       "source": "division-core"
     },
     {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#SourceUsageStatus",
+      "label": "SourceUsageStatus",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "The state of one source in a UsageProjection: available (consent given and its graph read), unavailable (consent given but its graph is not enabled or absent at the pinned commit), invalid (consent given but its graph fails validation) or not-published (no UsageConsent). A granted source carried at its last published version is also flagged stale.",
+      "source": "division-core"
+    },
+    {
       "iri": "https://github.com/jamiemitchellconsultants/division-ontology#StaffId",
       "label": "StaffId",
       "types": [
         "http://www.w3.org/2002/07/owl#Class"
       ],
       "definition": "The enterprise-wide staff number issued by the HR system and used as the internal primary key by older enterprise systems. Exactly 7 characters: U or N followed by 6 digits, case-insensitive and normalised to uppercase. Unique per member of staff, never reissued and never changed. The identity provider is its source of truth; applications read it from a token claim and do not edit it.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#TestRelationshipList",
+      "label": "TestRelationshipList",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "A small published list in the same format as the RelationshipMasterList, at its own documented location, for consumers' acceptance runs. None of its names or IRIs appears in the real list, and it is never read as the division's list.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#TraversalCursor",
+      "label": "TraversalCursor",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "An opaque continuation token issued with a non-final page of a graph traversal. It binds the traversal's start, direction, depth and unavailable-endpoint option, the published knowledge snapshot it was issued under, and the workspace journal position at issue. Submitting it to the same traversal continues the walk; it is not meaningful for any other traversal.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#TraversalPage",
+      "label": "TraversalPage",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "One bounded page of a graph traversal result, together with the entity context for the endpoints appearing in its paths. A non-final page carries a traversal cursor and reports truncation; the final page carries neither.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#UsageConsent",
+      "label": "UsageConsent",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "A source owner's explicit opt-in, recorded in the source's division configuration and off by default, that allows divisions to publish the source's usage evidence in a UsageProjection. A registered source's consent is reviewed with its registration under steward approval; a granted source's owner gives it alone, and it covers every division the repository is granted to.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#UsageProjection",
+      "label": "UsageProjection",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "A generated, versioned file published beside the division's catalog that lists every participating source with its SourceUsageStatus and, for each source that has given UsageConsent, the UsageRecord entries read from its knowledge graph at the commit the catalog pins. It names the division by namespace and the catalog it was built with by SHA-256, and holds no definitions or file contents.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#UsageRecord",
+      "label": "UsageRecord",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "One item of usage evidence in a UsageProjection: either a direct source graph assertion whose subject or object is a system, component, dependency, deployment resource or decision, or a decision node that carries its own evidence. It carries each node's IRI, label and kind, and evidence entries giving path, line range, git blob id, line count and evidence role at the source's pinned commit.",
       "source": "division-core"
     }
   ],
