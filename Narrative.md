@@ -156,6 +156,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [146](#entry-docs-feature-amend-usage-plan-for-trusted-users-445) | 2026-12-20 | docs(feature): amend usage plan for trusted users (#445) | product | Fold the consent relaxations (B25, B26) into increment 3's Task 10, which writes those readers anyway, and put the remaining relaxations in a new increment 4 after the granted path exists, so the tolerant loader and the usage kinds reach… |
 | [147](#entry-feat-usage-projection-increment-3-granted-sources-and-consent-problems-4) | 2026-12-21 | feat: usage projection increment 3, granted sources and consent problems (#446) | product | Read a granted source's consent from `.division-usage.json` at the imported commit, inside the import's existing checkout, and never let it change the catalog import. |
 | [148](#entry-feat-usage-projection-increment-4-trusted-user-relaxations-446) | 2026-12-21 | feat: usage projection increment 4, trusted-user relaxations (#446) | product | Filter uncovered evidence through a loader option only the projector uses, so the projection publishes what is verified and covered while C4 views keep their stricter rule. |
+| [149](#entry-user-usage-projection-runbook-guide-and-acceptance-441) | 2026-12-21 | User: usage projection runbook, guide and acceptance (#441) | product | Acceptance follows the relationship master list precedent: every walkthrough step with an expected result is automated, in one local check per behaviour and quality attribute and a read-only deployed script. |
 
 ---
 
@@ -4022,3 +4023,23 @@ Filter uncovered evidence through a loader option only the projector uses, so th
 ## Consequences
 
 Sources whose graphs the Ontology Kit's checker refuses only for coverage now publish their covered usage, with the dropped evidence counted. A division can widen or narrow what counts as usage; readers find the list in `division.json` at the same commit. A source with very large graph files needs the variable set, and a malformed value fails the build.
+
+---
+
+<a id="entry-user-usage-projection-runbook-guide-and-acceptance-441"></a>
+
+## Entry 149 — 2026-12-21 — User: usage projection runbook, guide and acceptance (#441)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+Feature #441 publishes a usage projection, `dist/usage.json`, so that a converter can see which source repositories evidence a technology or pattern. Its build merged in four increments. The user phase has to show, from the outside, that every behaviour and quality attribute holds in a local build and in the deployed division, and give stewards, source owners and readers a runbook and a guide.
+
+## Decision
+
+Acceptance follows the relationship master list precedent: every walkthrough step with an expected result is automated, in one local check per behaviour and quality attribute and a read-only deployed script. The deployed environment is the public division repository's `main`. Because the scheduled sync is disabled there, the first projection is published by a hand-made generated-only pull request (#474), and the runbook documents that path next to the sync.
+
+## Consequences
+
+Anyone can rerun acceptance with `npm run acceptance:usage` and `node test/acceptance/usage-projection-deployed.mjs read`. Most behaviours can only be accepted locally until a real source consents on the deployed division, because `main` has no sources; the results table says so behaviour by behaviour. The Q1 timing was measured in a cloud container, not on a GitHub-hosted runner.
