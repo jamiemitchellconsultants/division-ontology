@@ -109,7 +109,7 @@ function readGraph(checkout, commit, log) {
     return { failure: invalid(log, `ontology.config.json: ${error.message}`) };
   }
   try {
-    const graph = loadSourceGraph({ checkout, commit, config });
+    const graph = loadSourceGraph({ checkout, commit, config, allowUncoveredEvidence: true });
     if (graph.status === 'unavailable') {
       return { failure: unavailable(graph.reason === 'Source graph not enabled' ? 'graph-not-enabled' : 'graph-absent') };
     }
@@ -159,6 +159,8 @@ export function projectSourceUsage({ checkout, commit, consent, log = () => {} }
     records.push({ type: 'decision', id: node.iri, evidence });
     named.add(node.iri);
   }
+  const uncovered = [...graph.evidence.values()].filter((entry) => coverageFor(graph, entry.path).status !== 'covered').length;
+  if (uncovered) log(`coverage: dropped ${uncovered} evidence ${uncovered === 1 ? 'entry' : 'entries'} outside covered areas`);
   const nodes = [...named].map((iri) => {
     const node = graph.nodes.get(iri);
     return { iri, label: node.label, kind: node.kind, denotes: node.denotes ?? null, designStatus: node.designStatus ?? null };

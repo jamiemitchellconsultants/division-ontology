@@ -22,7 +22,7 @@ export function coverageFor(graph,path) {
   if(found[1]?.priority===found[0].priority && found[1].status!==found[0].status) throw new Error('conflicting coverage priority');
   const c=found[0]; return {status:c.status,reason:c.reason,coverageIri:c.iri};
 }
-export function loadSourceGraph({checkout,commit,config}) {
+export function loadSourceGraph({checkout,commit,config,allowUncoveredEvidence=false}) {
   const cfg=config?.sourceGraph;
   if(!cfg?.enabled) return {status:'unavailable',reason:'Source graph not enabled',nodes:new Map(),assertions:new Map(),evidence:new Map(),coverage:[]};
   const entries=listAtCommit(checkout,commit,cfg.root);
@@ -77,7 +77,8 @@ export function loadSourceGraph({checkout,commit,config}) {
     const lineCount=content.split('\n').length-1+(content.length>0&&!content.endsWith('\n')?1:0);
     if(!Number.isSafeInteger(startLine)||!Number.isSafeInteger(endLine)||startLine<1||endLine<startLine||endLine>lineCount) throw new Error('invalid evidence line range');
     if(!Array.isArray(cfg.evidence?.[role]) || !cfg.evidence[role].some(selector=>matches(selector,path))) throw new Error(`evidence role selector mismatch on ${iri}: ${roleIri}`);
-    if(coverageFor(graph,path).status!=='covered') throw new Error('evidence path is not covered');
+    // The usage projection filters uncovered evidence instead of refusing the graph (ADR 0064); C4 views and impact keep refusing it.
+    if(!allowUncoveredEvidence && coverageFor(graph,path).status!=='covered') throw new Error('evidence path is not covered');
     evidence.set(iri,{iri,path,startLine,endLine,blobId,role});
     lineCounts.set(path,lineCount);
   }
