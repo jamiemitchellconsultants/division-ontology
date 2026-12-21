@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "division": {
+    "namespace": "https://github.com/jamiemitchellconsultants/division-ontology#"
+  },
+  "catalog": {
+    "sha256": "24c27190ab2b9a8a5cbc24bcf6414f4aa4bec08a406319ff9f3a046ba089dabe"
+  },
+  "sources": []
+}
