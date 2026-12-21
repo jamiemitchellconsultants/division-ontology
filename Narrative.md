@@ -153,6 +153,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [143](#entry-ci-skip-the-test-suite-on-narrative-only-bot-proposals) | 2026-12-20 | ci: skip the test suite on narrative-only bot proposals | product | CI skips its suite on narrative proposals. A proposal qualifies only when it is on an `automation/narrative-pr-*` branch, was opened by `github-actions[bot]` and changes only `Narrative.md` and `narrative/`. |
 | [144](#entry-docs-feature-amend-usage-architecture-for-trusted-users-444) | 2026-12-20 | docs(feature): amend usage architecture for trusted users (#444) | product | Relax through options, defaults and build log warnings rather than new refusals, while keeping the projection format closed and unchanged. |
 | [145](#entry-chore-require-node-24-and-drop-the-node-20-ci-job) | 2026-12-20 | chore: require Node 24 and drop the Node 20 CI job | product | Make Node 24 the minimum supported runtime. Raise `engines` to `>=24`, update the documented requirement, and remove the Node 20 CI job instead of continuing to test a runtime the package no longer supports. |
+| [146](#entry-docs-feature-amend-usage-plan-for-trusted-users-445) | 2026-12-20 | docs(feature): amend usage plan for trusted users (#445) | product | Fold the consent relaxations (B25, B26) into increment 3's Task 10, which writes those readers anyway, and put the remaining relaxations in a new increment 4 after the granted path exists, so the tolerant loader and the usage kinds reach… |
 
 ---
 
@@ -3959,3 +3960,23 @@ Make Node 24 the minimum supported runtime. Raise `engines` to `>=24`, update th
 Running on Node 20 or 22 is no longer supported or tested. Because `engine-strict` is not set, `npm` warns about the engine mismatch and does not refuse to install. Each push saves one CI job. Division copies made from this template inherit the Node 24 floor the next time they take template changes.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+---
+
+<a id="entry-docs-feature-amend-usage-plan-for-trusted-users-445"></a>
+
+## Entry 146 — 2026-12-20 — docs(feature): amend usage plan for trusted users (#445)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The architecture was amended for trusted users (ADR 0064), so the approved plan would have built consent readers that refuse extra keys, a fixed set of usage kinds, a loader that refuses uncovered evidence and a 256 MiB git ceiling. Increments 1 and 2 were already merged; increment 3 had not started.
+
+## Decision
+
+Fold the consent relaxations (B25, B26) into increment 3's Task 10, which writes those readers anyway, and put the remaining relaxations in a new increment 4 after the granted path exists, so the tolerant loader and the usage kinds reach every source origin at once. Keep one commit per task and the same detailed-plan form as increments 1 to 3.
+
+## Consequences
+
+The build gains one increment (four tasks) and one build pull request. Three existing I2 tests change: the registered-consent unit test (non-boolean values become `consent-invalid`) and the tests that used uncovered evidence as their example of an invalid graph, which now use a graph file that is not Turtle. B7 and B16 stay listed under I2, where they were first delivered, and are changed to their amended meaning in Task 14.
