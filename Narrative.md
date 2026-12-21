@@ -154,6 +154,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [144](#entry-docs-feature-amend-usage-architecture-for-trusted-users-444) | 2026-12-20 | docs(feature): amend usage architecture for trusted users (#444) | product | Relax through options, defaults and build log warnings rather than new refusals, while keeping the projection format closed and unchanged. |
 | [145](#entry-chore-require-node-24-and-drop-the-node-20-ci-job) | 2026-12-20 | chore: require Node 24 and drop the Node 20 CI job | product | Make Node 24 the minimum supported runtime. Raise `engines` to `>=24`, update the documented requirement, and remove the Node 20 CI job instead of continuing to test a runtime the package no longer supports. |
 | [146](#entry-docs-feature-amend-usage-plan-for-trusted-users-445) | 2026-12-20 | docs(feature): amend usage plan for trusted users (#445) | product | Fold the consent relaxations (B25, B26) into increment 3's Task 10, which writes those readers anyway, and put the remaining relaxations in a new increment 4 after the granted path exists, so the tolerant loader and the usage kinds reach… |
+| [147](#entry-feat-usage-projection-increment-3-granted-sources-and-consent-problems-4) | 2026-12-21 | feat: usage projection increment 3, granted sources and consent problems (#446) | product | Read a granted source's consent from `.division-usage.json` at the imported commit, inside the import's existing checkout, and never let it change the catalog import. |
 
 ---
 
@@ -3980,3 +3981,23 @@ Fold the consent relaxations (B25, B26) into increment 3's Task 10, which writes
 ## Consequences
 
 The build gains one increment (four tasks) and one build pull request. Three existing I2 tests change: the registered-consent unit test (non-boolean values become `consent-invalid`) and the tests that used uncovered evidence as their example of an invalid graph, which now use a graph file that is not Turtle. B7 and B16 stay listed under I2, where they were first delivered, and are changed to their amended meaning in Task 14.
+
+---
+
+<a id="entry-feat-usage-projection-increment-3-granted-sources-and-consent-problems-4"></a>
+
+## Entry 147 — 2026-12-21 — feat: usage projection increment 3, granted sources and consent problems (#446)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+I2 published usage for registered sources only. Granted sources join a division without a steward, so their owners need their own way to consent, and the amended behaviours (#459, ADR 0064) ask that consent problems are reported rather than silent and that an owner can name the divisions consent covers. A granted source whose access is removed is carried stale in the catalog and must not lose or misstate its usage.
+
+## Decision
+
+Read a granted source's consent from `.division-usage.json` at the imported commit, inside the import's existing checkout, and never let it change the catalog import. Give a clear answer for `schemaVersion` 1 and a boolean `publishUsage`, honour an optional `divisions` list by exact namespace match, report unused keys and every unclear file in the build log, and list unclear consent as `consent-invalid`. Carry a stale source's previous entry only when its commit matches.
+
+## Consequences
+
+Granted owners can opt in, opt out and limit consent without asking stewards. A registered source with a mistyped `publishUsage` now shows as invalid consent instead of quietly not published. Usage withdrawn by an owner disappears from the next projection but stays in git history. A stale source whose previous entry is missing is listed as not readable.
