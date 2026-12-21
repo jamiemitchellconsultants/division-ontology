@@ -155,6 +155,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [145](#entry-chore-require-node-24-and-drop-the-node-20-ci-job) | 2026-12-20 | chore: require Node 24 and drop the Node 20 CI job | product | Make Node 24 the minimum supported runtime. Raise `engines` to `>=24`, update the documented requirement, and remove the Node 20 CI job instead of continuing to test a runtime the package no longer supports. |
 | [146](#entry-docs-feature-amend-usage-plan-for-trusted-users-445) | 2026-12-20 | docs(feature): amend usage plan for trusted users (#445) | product | Fold the consent relaxations (B25, B26) into increment 3's Task 10, which writes those readers anyway, and put the remaining relaxations in a new increment 4 after the granted path exists, so the tolerant loader and the usage kinds reach… |
 | [147](#entry-feat-usage-projection-increment-3-granted-sources-and-consent-problems-4) | 2026-12-21 | feat: usage projection increment 3, granted sources and consent problems (#446) | product | Read a granted source's consent from `.division-usage.json` at the imported commit, inside the import's existing checkout, and never let it change the catalog import. |
+| [148](#entry-feat-usage-projection-increment-4-trusted-user-relaxations-446) | 2026-12-21 | feat: usage projection increment 4, trusted-user relaxations (#446) | product | Filter uncovered evidence through a loader option only the projector uses, so the projection publishes what is verified and covered while C4 views keep their stricter rule. |
 
 ---
 
@@ -4001,3 +4002,23 @@ Read a granted source's consent from `.division-usage.json` at the imported comm
 ## Consequences
 
 Granted owners can opt in, opt out and limit consent without asking stewards. A registered source with a mistyped `publishUsage` now shows as invalid consent instead of quietly not published. Usage withdrawn by an owner disappears from the next projection but stays in git history. A stale source whose previous entry is missing is listed as not readable.
+
+---
+
+<a id="entry-feat-usage-projection-increment-4-trusted-user-relaxations-446"></a>
+
+## Entry 148 — 2026-12-21 — feat: usage projection increment 4, trusted-user relaxations (#446)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The behaviours and architecture were amended for trusted users (#459, #462, ADR 0064): the projection should block only for data integrity, consent or security. After I3, three refusals were left: a graph with any evidence outside covered areas was reported invalid and published nothing, the usage kinds were fixed for every division, and git output over 256 MiB failed the build with no way to raise it.
+
+## Decision
+
+Filter uncovered evidence through a loader option only the projector uses, so the projection publishes what is verified and covered while C4 views keep their stricter rule. Let stewards set `usageKinds` in the steward-governed `division.json` rather than in the projection format. Read git output with a 1 GiB buffer and let a division raise it with an environment variable, keeping an overflow as a build failure.
+
+## Consequences
+
+Sources whose graphs the Ontology Kit's checker refuses only for coverage now publish their covered usage, with the dropped evidence counted. A division can widen or narrow what counts as usage; readers find the list in `division.json` at the same commit. A source with very large graph files needs the variable set, and a malformed value fails the build.
