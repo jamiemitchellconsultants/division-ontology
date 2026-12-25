@@ -66,7 +66,7 @@ test('evidence changed by a later source commit is a gap, and the earlier commit
   await appendFile(join(checkout, 'docs/architecture.md'), 'New line without updating graph evidence.\n');
   commit(checkout, 'Stale evidence');
   const changed = published(buildBundle(await republish(args, checkouts)));
-  assert.ok(changed.gaps.some(gap => gap.code === 'graph-unavailable' && gap.sourceId === 'fixture/ecommerce' && gap.reason === 'Source graph is invalid: evidence blob mismatch'));
+  assert.ok(changed.gaps.some(gap => gap.code === 'graph-unavailable' && gap.sourceId === 'fixture/ecommerce' && gap.reason.startsWith('Source graph is invalid: evidence blob mismatch: docs/architecture.md on ')));
   assert.equal(buildBundle(args).manifest.divisionCommit, args.catalogCommit);
 }));
 

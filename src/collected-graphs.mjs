@@ -50,7 +50,7 @@ function bindingLines(id, bindingEvidence, read, log) {
     const { path, startLine, endLine, blobId } = evidence;
     const file = content(() => read(path), () => null);
     const whole = Number.isSafeInteger(startLine) && Number.isSafeInteger(endLine) && startLine >= 1 && endLine >= startLine;
-    if (!file || !whole || file.blobId !== blobId || endLine > file.lineCount) {
+    if (!file || file.text === null || !whole || file.blobId !== blobId || endLine > file.lineCount) {
       log(`${BINDINGS_PATH}: ${path} lines ${startLine}-${endLine} do not match this commit; the binding will be reported as stale`);
       continue;
     }
@@ -61,18 +61,18 @@ function bindingLines(id, bindingEvidence, read, log) {
 
 /**
  * Collects a source's graph at the commit its ontology is read from.
- * @param {{id: string, origin: 'registered'|'granted', checkout: string, commit: string, bindingEvidence?: object[], log?: (line: string) => void}} input
+ * @param {{id: string, origin: 'registered'|'granted', namespace?: string, checkout: string, commit: string, bindingEvidence?: object[], log?: (line: string) => void}} input
  * @returns {{state: {status: string, reason: {code: string, detail: string}|null}, graph: object|null, statements: object[], cited: object[]}}
  *   The CollectedGraphStatus, the verified graph for the usage projector, and the statements of the two named graphs.
  * @throws {InfrastructureError} When git or the file system fails.
  */
-export function collectSourceGraph({ id, origin, checkout, commit, bindingEvidence = [], log = () => {} }) {
+export function collectSourceGraph({ id, origin, namespace, checkout, commit, bindingEvidence = [], log = () => {} }) {
   const read = pinnedReader(checkout, commit);
   const outcome = content(() => {
     const raw = readAtCommit(checkout, commit, 'ontology.config.json');
     let config;
     try { config = raw === null ? {} : JSON.parse(raw); } catch (error) { throw new Error(`ontology.config.json: ${error.message}`); }
-    const graph = loadSourceGraph({ checkout, commit, config, read });
+    const graph = loadSourceGraph({ checkout, commit, config, read, baseIRI: namespace });
     if (graph.status === 'available') return { state: { status: 'available', reason: null }, graph, config };
     const code = graph.reason === 'Source graph not enabled' ? 'graph-not-enabled' : 'graph-absent';
     return { state: { status: 'unavailable', reason: { code, detail: '' } } };

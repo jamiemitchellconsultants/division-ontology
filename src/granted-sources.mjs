@@ -44,7 +44,7 @@ function importOne(repository, urlFor, checkoutOverrides, log, divisionNamespace
       const quads = readSourceOntology({ id, ontologyPath, namespace }, directory, commit);
       const foreign = foreignSubject(quads, namespace);
       if (foreign) return { id, attemptedCommit: commit, result: { ok: false, reason: reason('concept-outside-namespace', foreign) } };
-      const graph = collectSourceGraph({ id, origin: 'granted', checkout: directory, commit, bindingEvidence, log: (line) => log(`${id}: ${line}`) });
+      const graph = collectSourceGraph({ id, origin: 'granted', namespace, checkout: directory, commit, bindingEvidence, log: (line) => log(`${id}: ${line}`) });
       // Consent is read while the checkout is open; it never changes the import result (ADRs 0061, 0062).
       const consent = readGrantedConsent({ checkout: directory, commit, git, namespace: divisionNamespace });
       const usage = projectSourceUsage({ collected: graph, consent, log: (line) => log(`${id}: ${line}`), usageKinds });

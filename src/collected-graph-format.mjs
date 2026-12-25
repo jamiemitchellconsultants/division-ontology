@@ -89,7 +89,10 @@ export async function renderGraphs(entries) {
 /** Parses dist/graphs.nq into its named graphs, keeping blank node labels. */
 export function parseGraphs(text) {
   const graphs = new Map();
-  for (const item of new Parser({ format: 'N-Quads', blankNodePrefix: '' }).parse(text)) {
+  let quads;
+  try { quads = new Parser({ format: 'N-Quads', blankNodePrefix: '' }).parse(text); }
+  catch (error) { throw new Error(`dist/${GRAPHS_FILE} cannot be read: ${error.message}; restore dist/ from the last good commit, then build again`, { cause: error }); }
+  for (const item of quads) {
     if (!graphs.has(item.graph.value)) graphs.set(item.graph.value, []);
     graphs.get(item.graph.value).push(quad(item.subject, item.predicate, item.object));
   }

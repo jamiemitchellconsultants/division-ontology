@@ -23,9 +23,11 @@ export function gitMaxBuffer(env = process.env) {
   return Number(raw) * MIB;
 }
 
-function run(root, args) {
+function run(root, args, encoding = 'utf8') {
   const maxBuffer = gitMaxBuffer();
-  try { return execFileSync('git', args, {cwd:root, encoding:'utf8', stdio:['ignore','pipe','pipe'], maxBuffer}); }
+  // A path is always a name here, never a git pattern such as :(glob).
+  const env = { ...process.env, GIT_LITERAL_PATHSPECS: '1' };
+  try { return execFileSync('git', args, {cwd:root, encoding, stdio:['ignore','pipe','pipe'], maxBuffer, env}); }
   catch (error) {
     // Output beyond the buffer stays a git failure, which fails the build (ADR 0062); the message says how to raise it.
     if (error?.code === 'ENOBUFS') throw new InfrastructureError(`git output exceeded ${maxBuffer / MIB} MiB; set ${GIT_MAX_BUFFER_ENV} to read larger files`, { cause: error });
@@ -39,18 +41,21 @@ function commitOk(root, commit) {
 function safePath(path) {
   if (typeof path !== 'string' || !path || isAbsolute(path) || path.includes('\\') || path.split('/').some(s => !s || s === '.' || s === '..') || /[\x00-\x1f]/.test(path)) throw new Error('unsafe repository path');
 }
-export function readAtCommit(root, commit, path) {
+/** One file's exact bytes at a commit, or null when it is absent. */
+export function readBytesAtCommit(root, commit, path) {
   commitOk(root,commit); safePath(path);
-  const type=run(root,['ls-tree',commit,'--',path]).trim();
-  if (!type) return null;
-  const line=type.split('\n').find(x => x.endsWith(`\t${path}`));
+  // -z keeps names as they are; without it git quotes accents, quotes and other characters.
+  const line=run(root,['ls-tree','-z',commit,'--',path]).split('\0').find(x => x.endsWith(`\t${path}`));
   if (!line) return null;
   if (!line.startsWith('100644 blob ') && !line.startsWith('100755 blob ')) throw new Error(`unsafe non-file path ${path}`);
-  return run(root,['show',`${commit}:${path}`]);
+  return run(root,['show',`${commit}:${path}`],'buffer');
+}
+export function readAtCommit(root, commit, path) {
+  return readBytesAtCommit(root,commit,path)?.toString('utf8') ?? null;
 }
 export function listAtCommit(root, commit, path) {
   commitOk(root,commit); safePath(path);
-  return run(root,['ls-tree','-r','--name-only',commit,'--',path]).split('\n').filter(Boolean).sort();
+  return run(root,['ls-tree','-r','-z','--name-only',commit,'--',path]).split('\0').filter(Boolean).sort();
 }
 export function verifyCheckout(root, expectedUrl, commit) {
   if (!root || !isAbsolute(root)) throw new Error('missing checkout');

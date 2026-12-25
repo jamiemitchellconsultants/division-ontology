@@ -24,7 +24,7 @@ The named graph says where a statement came from. `<source>` is the repository i
 | `urn:division-ontology:source-graph:<source>:<commit>` | The source's knowledge graph, as the source wrote it. |
 | `urn:division-ontology:cited:<source>:<commit>` | What the division added: cited lines and coverage. |
 
-A source's ontology and graph always come from the same commit. A node's `denotes` is the source's own claim; only a reviewed link connects a source's term to a shared one.
+A source's ontology and graph always come from the same commit. A relative address in a graph file is resolved against the source's namespace, as it is in the source's ontology. A node's `denotes` is the source's own claim; only a reviewed link connects a source's term to a shared one.
 
 ## What the division adds
 
@@ -41,6 +41,8 @@ These terms are in the namespace `urn:division-ontology:term:`.
 
 Only cited lines are collected, not whole files. The build checks each blob id and line range against the whole file before it takes the lines. The blob id identifies the source's file, so use it to match a surviving copy of that file.
 
+When a new C4 binding cites lines in a source, the next sync collects them. Until then a snapshot reports the binding as stale. A retired source cannot gain new lines, so add its bindings before you retire it.
+
 The workspace is given a copy of each cited file with the uncited lines left empty. That copy is not the source file and does not match its blob id.
 
 ## Graph status
@@ -51,7 +53,7 @@ The workspace is given a copy of each cited file with the uncited lines left emp
 | `unavailable` | `graph-not-enabled` | The source has no knowledge graph turned on. |
 | `unavailable` | `graph-absent` | The graph is turned on, but its folder is empty or missing at this commit. |
 | `unavailable` | `graph-not-collected` | The source was last published before graphs were collected and has not been read since. |
-| `invalid` | `graph-invalid` | The graph failed validation. The detail says why. |
+| `invalid` | `graph-invalid` | The graph failed validation, or has an address or language tag that other RDF tools would refuse. The detail says what is wrong and where. |
 
 A missing or invalid graph never stops the source's ontology from being published. No older graph stands in for an invalid one. The next build after the graph is fixed collects it again.
 
@@ -66,6 +68,8 @@ Add the source's id to the `retired` list in `sources.json`, in a steward-review
 ```
 
 Keep a registered source's own entry and its links file. From the next build, the source is not read, and everything last published from it stays. The source must have been published at least once. To bring it back, remove its id from the list.
+
+Usage stays under its own consent. If you remove `publishUsage` from a retired source, or register a retired granted source without it, the source's usage records are withdrawn. They come back only when the source is un-retired and read again.
 
 ## Upgrading a division
 

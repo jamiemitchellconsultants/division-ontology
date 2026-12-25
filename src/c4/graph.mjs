@@ -1,6 +1,7 @@
 import {Parser, Store, DataFactory} from 'n3';
 import {createHash} from 'node:crypto';
-import {listAtCommit,readAtCommit} from './git.mjs';
+import {listAtCommit,readAtCommit,readBytesAtCommit} from './git.mjs';
+import {statementProblem} from '../valid-statements.mjs';
 const K='https://ontology-kit.dev/schema#', RDF='http://www.w3.org/1999/02/22-rdf-syntax-ns#', RDFS='http://www.w3.org/2000/01/rdf-schema#';
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 const EVIDENCE_ROLES = ['implementation', 'test', 'selected-document', 'ontology', 'deployment'];
@@ -25,17 +26,22 @@ export function coverageFor(graph,path) {
 const unavailable=reason=>({status:'unavailable',reason,nodes:new Map(),assertions:new Map(),evidence:new Map(),coverage:[]});
 /** The Ontology Kit's line count: LF bytes, plus one when a non-empty file does not end in LF (ADR 0060). */
 export const kitLineCount=text=>text.split('\n').length-1+(text.length>0&&!text.endsWith('\n')?1:0);
-const blobOf=text=>{const bytes=Buffer.from(text); return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');};
-/** Reads one file at a commit once, with its blob id and line count; null when it is absent. */
+const blobOf=bytes=>createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+const utf8=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+function textOf(bytes) {try {return utf8.decode(bytes);} catch {return null;}}
+/** Reads one file at a commit once, with its blob id and line count; null when it is absent. text is null when it is not UTF-8. */
 export function pinnedReader(checkout,commit) {
   const reads=new Map();
   return path=>{
-    if(!reads.has(path)) {const text=readAtCommit(checkout,commit,path); reads.set(path,text===null?null:{text,blobId:blobOf(text),lineCount:kitLineCount(text)});}
+    if(!reads.has(path)) {const bytes=readBytesAtCommit(checkout,commit,path), text=bytes&&textOf(bytes); reads.set(path,bytes&&{text,blobId:blobOf(bytes),lineCount:text===null?0:kitLineCount(text)});}
     return reads.get(path);
   };
 }
-/** Loads a source's graph from an open checkout and verifies every citation against the whole file. */
-export function loadSourceGraph({checkout,commit,config,read=pinnedReader(checkout,commit)}) {
+/**
+ * Loads a source's graph from an open checkout and verifies every citation against the whole file. Relative addresses are
+ * resolved against baseIRI, the source's namespace, as they are in its ontology.
+ */
+export function loadSourceGraph({checkout,commit,config,baseIRI,read=pinnedReader(checkout,commit)}) {
   const cfg=config?.sourceGraph;
   if(!cfg?.enabled) return unavailable('Source graph not enabled');
   const entries=listAtCommit(checkout,commit,cfg.root);
@@ -43,7 +49,7 @@ export function loadSourceGraph({checkout,commit,config,read=pinnedReader(checko
   const names=entries.filter(f=>f.endsWith('.ttl') && !f.endsWith('/graph-schema.ttl'));
   if(!names.length) throw new Error('present source graph has no Turtle data');
   // Read outside the parse guard, so a git failure is never reported as invalid Turtle (feature #441, ADR 0062).
-  const files=names.map(file=>{const text=readAtCommit(checkout,commit,file); try {return {file,quads:new Parser().parse(text)};} catch(e) {throw new Error(`invalid Turtle in ${file}: ${e.message}`);} });
+  const files=names.map(file=>{const text=readAtCommit(checkout,commit,file); let quads; try {quads=new Parser({baseIRI}).parse(text);} catch(e) {throw new Error(`invalid Turtle in ${file}: ${e.message}`);} const problem=statementProblem(quads); if(problem) throw new Error(`${file}: ${problem}`); return {file,quads};});
   return {...interpretSourceGraph({quads:files.flatMap(f=>f.quads),evidenceSelectors:cfg.evidence,fileAt:read}),files};
 }
 /**
@@ -87,9 +93,10 @@ export function interpretSourceGraph({quads,evidenceSelectors,fileAt}) {
       roleIri === K + 'role-' + key || (schemaVersion === 1 && roleIri === K + key));
     if (!role) throw new Error(`evidence role selector mismatch on ${iri}: ${roleIri}`);
     const file=fileAt(path);
-    if(!file) throw new Error('evidence path missing');
-    if(file.blobId!==blobId) throw new Error('evidence blob mismatch');
-    if(!Number.isSafeInteger(startLine)||!Number.isSafeInteger(endLine)||startLine<1||endLine<startLine||endLine>file.lineCount) throw new Error('invalid evidence line range');
+    if(!file) throw new Error(`evidence path missing: ${path} on ${iri}`);
+    if(file.blobId!==blobId) throw new Error(`evidence blob mismatch: ${path} on ${iri}`);
+    if(file.text===null) throw new Error(`evidence file is not UTF-8 text: ${path} on ${iri}`);
+    if(!Number.isSafeInteger(startLine)||!Number.isSafeInteger(endLine)||startLine<1||endLine<startLine||endLine>file.lineCount) throw new Error(`invalid evidence line range: ${path} lines ${startLine}-${endLine} on ${iri}`);
     if(!Array.isArray(evidenceSelectors?.[role]) || !evidenceSelectors[role].some(selector=>matches(selector,path))) throw new Error(`evidence role selector mismatch on ${iri}: ${roleIri}`);
     // Evidence outside covered areas is kept, and reported as a gap (feature #478); conflicting coverage is refused.
     coverageFor(graph,path);

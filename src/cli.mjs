@@ -117,7 +117,7 @@ export async function runCli(argv, options = {}) {
       const { commit, directory: checkout } = resolved;
       const sourceLog = (line) => log(`${source.id}: ${line}`);
       const quads = readSourceOntology(source, checkout, commit);
-      const graph = collectSourceGraph({ id: source.id, origin: 'registered', checkout, commit, bindingEvidence, log: sourceLog });
+      const graph = collectSourceGraph({ id: source.id, origin: 'registered', namespace: source.namespace, checkout, commit, bindingEvidence, log: sourceLog });
       sources.push({ id: source.id, namespace: source.namespace, commit, quads, graph });
       const usage = projectSourceUsage({ collected: graph, consent: registeredConsent(source), log: sourceLog, usageKinds });
       usageEntries.push({ id: source.id, origin: 'registered', url: source.url, commit, stale: false, usage });

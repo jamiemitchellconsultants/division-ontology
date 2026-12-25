@@ -30,6 +30,7 @@ Add one generated file, `dist/graphs.nq`, beside `dist/combined.nq`. For each so
 ## Consequences
 
 - `dist/combined.nq` does not change, so existing queries and the linked-concept drift check see what they saw before.
+- N-Quads has no relative addresses, so those in a graph file are resolved against the source's namespace, as its ontology's are. A graph with an address or language tag that other RDF tools refuse is `invalid`, because one such statement would make the file unreadable for every source.
 - A user who wants graphs and vocabulary together loads both files. The documentation and its six queries do so.
 - `dist/graphs.nq` joins the fixed list of generated files, so writing, checking, syncing and fresh-build verification cover it with no new mechanism.
 - The page title and address can be read in `pageHeader` as the source wrote them. The division does not parse them, so there is one parser, in the workspace.

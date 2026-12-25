@@ -54,7 +54,7 @@ test('B18: a graph that is not enabled, absent or invalid becomes a status, and 
     [{ 'ontology.config.json': files['ontology.config.json'] }, 'unavailable', 'graph-absent', ''],
     [{ ...files, 'ontology.config.json': '{' }, 'invalid', 'graph-invalid', /^ontology\.config\.json: /],
     [{ ...files, 'graph/graph.ttl': 'not turtle' }, 'invalid', 'graph-invalid', /^invalid Turtle in graph\/graph\.ttl/],
-    [{ ...files, 'src/symbols.ts': 'changed\n' }, 'invalid', 'graph-invalid', 'evidence blob mismatch'],
+    [{ ...files, 'src/symbols.ts': 'changed\n' }, 'invalid', 'graph-invalid', /^evidence blob mismatch: src\/symbols\.ts on /],
   ];
   for (const [input, status, code, detail] of cases) {
     const log = [];
