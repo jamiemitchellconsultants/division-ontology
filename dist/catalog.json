@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "core": {
     "namespace": "https://github.com/jamiemitchellconsultants/division-ontology#",
-    "version": "0.8.0",
-    "conceptCount": 28
+    "version": "0.9.0",
+    "conceptCount": 31
   },
   "sources": [],
   "concepts": [
@@ -32,6 +32,24 @@
         "http://www.w3.org/2002/07/owl#Class"
       ],
       "definition": "An explicitly recorded association identifying a published relationship as a codification of a runtime relationship while preserving both records and their provenance. It is not an equivalence assertion between endpoint entities.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#CollectedGraph",
+      "label": "CollectedGraph",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "A division repository's copy of one source's knowledge graph, imported with the source's ontology at the commit the division's catalog pins. It holds every node, direct and inferred assertion, evidence record and coverage area the source's graph states, together with the lines each evidence record cites, and never the rest of a file. The source still owns its claims; collecting them creates no links or equivalences.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#CollectedGraphStatus",
+      "label": "CollectedGraphStatus",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "The state of one source's CollectedGraph in a division: available (the graph is collected), unavailable (the graph is not enabled or is absent at the pinned commit) or invalid (the graph fails validation). Whether the source is stale or a RetiredSource is shown separately.",
       "source": "division-core"
     },
     {
@@ -140,6 +158,15 @@
         "http://www.w3.org/2002/07/owl#Class"
       ],
       "definition": "A pull request to the division repository, usually from a supplier's fork, that adds a RelationshipEntry or changes one only in the ways allowed in place. Division stewards decide it: merged means accepted, closed without merging means rejected, open means pending.",
+      "source": "division-core"
+    },
+    {
+      "iri": "https://github.com/jamiemitchellconsultants/division-ontology#RetiredSource",
+      "label": "RetiredSource",
+      "types": [
+        "http://www.w3.org/2002/07/owl#Class"
+      ],
+      "definition": "A source that a division steward has marked as retired through a reviewed change. The division no longer reads its repository, and keeps its last imported ontology, any CollectedGraph and its reviewed links until a steward un-retires or removes it.",
       "source": "division-core"
     },
     {
