@@ -4,6 +4,7 @@ import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Writer, DataFactory } from 'n3';
+import { publishCollected } from '../collected.mjs';
 const { namedNode, literal, quad } = DataFactory;
 const K = 'https://ontology-kit.dev/schema#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
@@ -207,6 +208,8 @@ export async function withConfluenceFixture(run) {
     put(divisionRoot, 'c4/mappings.json', JSON.stringify({ schemaVersion: 1, mappings: [] }));
     put(divisionRoot, 'c4/bindings.json', JSON.stringify({ schemaVersion: 1, bindings: [] }));
 
+    const checkouts = new Map([['fixture/policies', policies], ['fixture/operations', operations]]);
+    await publishCollected(divisionRoot, checkouts);
     const catalogCommit = commit(divisionRoot, 'catalog');
 
     const keys = {
@@ -228,7 +231,7 @@ export async function withConfluenceFixture(run) {
       divisionRoot,
       catalogCommit,
       registryCommit: catalogCommit,
-      checkouts: new Map([['fixture/policies', policies], ['fixture/operations', operations]]),
+      checkouts,
       keys,
       outputDir: join(root, 'output'),
       common,

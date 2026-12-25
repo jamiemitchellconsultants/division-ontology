@@ -1,8 +1,8 @@
 # C4 container view
 
-Catalog commit: `7ba227f2b0cec4fd10747b14f9a377310b51c3da`
-Registry commit: `7442de3a6a7929f51124be38bff0f7709207a9ef`
-View digest: 03d44665bef7c2a0d3b32998620236f4edaff2f01966928f16e3f405b927ac6c
+Catalog commit: `b8b2ea4924ce54b2325b460fa8cbc19189063502`
+Registry commit: `62a8a3e59b073bb8ed2675265910990f71ef8036`
+View digest: c24c0033febc5cf49fad0e732c1854f9e804143160986cf38c3772aa267ff578
 
 ```mermaid
 flowchart LR

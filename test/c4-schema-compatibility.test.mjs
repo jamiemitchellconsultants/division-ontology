@@ -102,7 +102,6 @@ for (const [name, transform, error] of [
   ['unsafe evidence path', text => text.replace(pathPredicate + ' "src/app.ts"', pathPredicate + ' "../elsewhere.ts"'), /unsafe repository path/i],
   ['missing evidence file', text => text.replace(pathPredicate + ' "src/app.ts"', pathPredicate + ' "src/missing.ts"'), /evidence path missing/i],
   ['invalid line range', text => text.replace('<' + kit + 'endLine> "1"', '<' + kit + 'endLine> "2"'), /evidence line range/i],
-  ['uncovered evidence', text => text.replace('<' + kit + 'pathSelector> "src/**"', '<' + kit + 'pathSelector> "covered/**"'), /evidence path is not covered/i],
 ]) {
   test('rejects ' + name + ' with otherwise valid input', () => withPilotFixture(f => {
     const input = changed(f, transform);

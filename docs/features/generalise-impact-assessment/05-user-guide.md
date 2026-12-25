@@ -7,7 +7,7 @@ sources: [01-vision.md, 02-behaviours.md, 03-architecture.md]
 
 # Assess the impact of a change
 
-Use **Impact** in the workspace to find what a policy, process or system change could affect. Architects can also work from pinned source checkouts using the command line. Readers can search, trace, draft, preview, download and open shared assessments. Saving, editing and starting from an earlier saved assessment require `ManageKnowledgeGraph`.
+Use **Impact** in the workspace to find what a policy, process or system change could affect. Architects can also work from a clone of the division repository using the command line. Readers can search, trace, draft, preview, download and open shared assessments. Saving, editing and starting from an earlier saved assessment require `ManageKnowledgeGraph`.
 
 ## Find leads
 
@@ -49,7 +49,7 @@ After a new snapshot is activated, an earlier assessment opens with a banner and
 
 ## Use the command line and C4 views
 
-Use Node and the SDK pinned in [`runtime/global.json`](../../../runtime/global.json). Keep each source checkout clean and at its recorded commit. Commands take `--catalog-commit`, `--registry-commit`, one `--checkout source-id=path` per pinned source and an `--output` path outside every repository. The first call builds the CLI under `.cache/impact-cli/`. The cache key follows the engine sources.
+Use Node and the SDK pinned in [`runtime/global.json`](../../../runtime/global.json). Commands take `--catalog-commit`, `--registry-commit` and an `--output` path outside every repository. To cite code you inspected, also pass `--checkout source-id=path` for that source only: a clean checkout at its recorded commit. The first call builds the CLI under `.cache/impact-cli/`. The cache key follows the engine sources.
 
 | Task | Command and additional arguments |
 | --- | --- |

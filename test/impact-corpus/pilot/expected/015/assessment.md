@@ -3,8 +3,8 @@
 Change Alpha API 
 
 Architect: Architect A
-Snapshot: e63348017b778e678b0c349160b8ec2bbc659ff5
-Assessment digest: 107de59f11e60f2cc46e8e8449193671e18e607a0f433f3d8aa1a25171fb6d90
+Snapshot: d4f504885676dbf2882ab6967eb11aab4ac1a870
+Assessment digest: c56d8c26084cf900e5ccbcbc01a333a42e121d2c310e358fa2814f5d717ce530
 
 ## Confirmed leads
 - fixture/Alpha: https://alpha.example/#system

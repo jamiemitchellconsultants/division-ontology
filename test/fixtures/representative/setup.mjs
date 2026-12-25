@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { Writer, DataFactory } from 'n3';
 import { runCli } from '../../../src/cli.mjs';
-import { DEMO_PROFILE, PROFILES, demoSystems, demoOntology, writeDemoSource } from './demo-profile.mjs';
+import { DEMO_PROFILE, LINKED_ORDERS, LINKED_PROFILE, ORDER_NODES, PROFILES, demoSystems, demoOntology, writeDemoSource } from './demo-profile.mjs';
 
 const { namedNode, literal, quad } = DataFactory;
 const K = 'https://ontology-kit.dev/schema#', RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#', RDFS = 'http://www.w3.org/2000/01/rdf-schema#', XSD = 'http://www.w3.org/2001/XMLSchema#';
@@ -37,7 +37,7 @@ function graph(root, d, demo = false) {
 }
 export async function setup(directory, { profile = 'standard' } = {}) {
   if(!PROFILES.includes(profile)) throw new Error(`Unknown fixture profile ${profile}; use ${PROFILES.join(' or ')}`);
-  const demo=profile===DEMO_PROFILE;
+  const linked=profile===LINKED_PROFILE, demo=linked || profile===DEMO_PROFILE;
   const root=resolve(directory); mkdirSync(root); put(root,'.fixture-marker',marker);
   try {
     const divisionRoot=join(root,'division'), sources=[], checkouts=new Map(), data=[], demoMappings=[], demoBindings=[];
@@ -48,8 +48,9 @@ export async function setup(directory, { profile = 'standard' } = {}) {
       put(path,'docs/ontology.ttl',demo?demoOntology(demoSystems.get(d.name),namespace):`@prefix : <${namespace}> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n${classes}\n`);
       const info=graph(path,d,demo);
       if(demo) { const extra=writeDemoSource(path,demoSystems.get(d.name),{id,base:info.base}); demoMappings.push(...extra.mappings); demoBindings.push(...extra.bindings); }
+      if(linked) put(path,'graph/terms.ttl',`<${info.base}${ORDER_NODES.get(d.name)}> <${K}denotes> <${namespace}Order> .\n`);
       commit(path); data.push({...d,id,...info}); checkouts.set(id,path);
-      sources.push({id,url,ref:'main',ontologyPath:'docs/ontology.ttl',namespace});
+      sources.push({id,url,ref:'main',ontologyPath:'docs/ontology.ttl',namespace,...(linked && LINKED_ORDERS.includes(d.name)?{linksPath:`links/${d.name}.json`}:{})});
     }
     init(divisionRoot,'https://github.com/fixture/division.git');
     // The C4 impact corpus (B37) records this division's commits, so its tree stays as it was before
@@ -58,6 +59,7 @@ export async function setup(directory, { profile = 'standard' } = {}) {
     put(divisionRoot,'core/ontology.ttl','@prefix : <https://github.com/jamiemitchellconsultants/division-ontology#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n:BusinessOrder a owl:Class; rdfs:label "BusinessOrder"; rdfs:comment "A request for goods made by a customer." .\n');
     put(divisionRoot,'division.json',JSON.stringify({namespace:'https://github.com/jamiemitchellconsultants/division-ontology#',stewards:['steward-one']},null,2)+'\n');
     put(divisionRoot,'sources.json',JSON.stringify({sources},null,2)+'\n');
+    if(linked) for(const name of LINKED_ORDERS) put(divisionRoot,`links/${name}.json`,JSON.stringify({source:`fixture/${name}`,links:[{local:`https://example.test/${name}/ontology#Order`,shared:'https://github.com/jamiemitchellconsultants/division-ontology#BusinessOrder',relation:'specializes'}]},null,2)+'\n');
     const mappings=[], bindings=[];
     for(const d of data) {
       const key=name=>({sourceId:d.id,nodeIri:d.base+name});
@@ -84,6 +86,6 @@ export function teardown(directory) {
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [action,directory,...extra]=process.argv.slice(2);
   const profile=extra.length===2 && extra[0]==='--profile' && action==='setup' ? extra[1] : undefined;
-  if(!['setup','teardown'].includes(action) || !directory || (extra.length && !profile)) { console.error('Usage: node test/fixtures/representative/setup.mjs setup /absolute/new-directory [--profile standard|demo]\n       node test/fixtures/representative/setup.mjs teardown /absolute/directory'); process.exitCode=1; }
+  if(!['setup','teardown'].includes(action) || !directory || (extra.length && !profile)) { console.error('Usage: node test/fixtures/representative/setup.mjs setup /absolute/new-directory [--profile standard|demo|linked]\n       node test/fixtures/representative/setup.mjs teardown /absolute/directory'); process.exitCode=1; }
   else try { if(!directory.startsWith('/')) throw new Error('Provide an absolute directory path'); if(action==='setup') { const f=await setup(directory,{profile}); console.log(`Synthetic fixture created at ${f.root}\nCatalog and registry commit: ${f.commit}\nSee fixture.json for checkout paths.`); } else { teardown(directory); console.log('Synthetic fixture removed.'); } } catch(error) { console.error(error.message); process.exitCode=1; }
 }

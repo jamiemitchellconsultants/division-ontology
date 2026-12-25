@@ -29,6 +29,7 @@ export function createFixtureDivision() {
   const repos = new Map();
   const granted = new Set();
   const registered = new Map();
+  const retired = new Set();
   let selection = 'selected';
   let listingFailure = null;
 
@@ -41,6 +42,7 @@ export function createFixtureDivision() {
       const extra = registered.get(id);
       return { id, url: repo.dir, ref: repo.branch, ontologyPath: 'docs/ontology.ttl', namespace: repo.namespace, ...extra };
     }),
+    ...(retired.size ? { retired: [...retired] } : {}),
   }));
   writeManifest();
 
@@ -79,13 +81,16 @@ export function createFixtureDivision() {
     head: (id) => git(repos.get(id).dir, 'rev-parse', 'HEAD'),
     // extra fields, such as { publishUsage: true }, are written on the sources.json entry as given.
     register(id, extra = {}) { registered.set(id, extra); writeManifest(); },
+    retire(id) { retired.add(id); writeManifest(); },
+    unretire(id) { retired.delete(id); writeManifest(); },
     grant(id) { granted.add(id); },
     revoke(id) { granted.delete(id); },
     setSelection(value) { selection = value; },
     failListing(message) { listingFailure = message; },
     urlFor: (id) => repos.get(id).dir,
     overrides: () => new Map([...repos].map(([id, { dir }]) => [id, dir])),
-    checkoutArgs: () => [...new Set([...registered.keys(), ...granted])].sort().flatMap((id) => ['--checkout', `${id}=${repos.get(id).dir}`]),
+    deleteSource(id) { rmSync(repos.get(id).dir, { recursive: true }); },
+    checkoutArgs: () => [...new Set([...registered.keys(), ...granted])].filter((id) => !retired.has(id)).sort().flatMap((id) => ['--checkout', `${id}=${repos.get(id).dir}`]),
     run: (command, { root: target = root, log } = {}) => runCli([command, ...division.checkoutArgs()], { root: target, grantProvider: provider, urlFor: division.urlFor, log }),
     cloneRoot() {
       const copy = mkdtempSync(join(tmpdir(), 'division-onboarding-clone-'));

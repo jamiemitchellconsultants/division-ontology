@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { recordScenario } from './capture.mjs';
 import { buildImpactBundle } from '../../src/c4/impact-bundle.mjs';
 import { readAtCommit } from '../../src/c4/git.mjs';
+import { readInspectedFiles } from '../../src/c4/inspected.mjs';
 import { loadSnapshot } from '../../src/c4/snapshot.mjs';
 import { loadRegistries } from '../../src/c4/registry.mjs';
 import { loadMasterList } from '../../src/c4/master-list.mjs';
@@ -23,10 +24,10 @@ function loadFromRealArgs(argv, options) {
       checkouts.set(id, path);
     }
   }
-  const snapshot = loadSnapshot({ divisionRoot: options.cwd, catalogCommit, checkouts });
+  const snapshot = loadSnapshot({ divisionRoot: options.cwd, catalogCommit });
   const registry = loadRegistries({ divisionRoot: options.cwd, registryCommit, snapshot });
   const masterList = loadMasterList({ divisionRoot: options.cwd, catalogCommit });
-  return { snapshot, registry, masterList };
+  return { snapshot, registry, masterList, checkouts };
 }
 
 // The same extra files the CLI front end bundles: the supplement, and inspected items of each view input.
@@ -58,8 +59,8 @@ export async function exportBundles() {
         if (!engineCommands.has(argv[0])) return;
         if (step.exit !== 0) return;
         try {
-          const { snapshot, registry, masterList } = loadFromRealArgs(argv, options);
-          const extraFiles = collectExtraFiles(argv);
+          const { snapshot, registry, masterList, checkouts } = loadFromRealArgs(argv, options);
+          const extraFiles = readInspectedFiles({ snapshot, checkouts, wanted: collectExtraFiles(argv) });
           const catalogCommit = argv[argv.indexOf('--catalog-commit') + 1];
           const catalogBytes = readAtCommit(options.cwd, catalogCommit, 'dist/catalog.json');
           const bundle = buildImpactBundle({ snapshot, registry, masterList, catalogBytes, extraFiles });

@@ -4,6 +4,7 @@ import {resolve,join,relative,isAbsolute,dirname,basename} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {loadSnapshot} from './snapshot.mjs';
+import {readInspectedFiles} from './inspected.mjs';
 import {loadRegistries} from './registry.mjs';
 import {loadMasterList} from './master-list.mjs';
 import {buildImpactBundle,writeImpactBundle} from './impact-bundle.mjs';
@@ -27,7 +28,7 @@ export async function runC4Cli(argv,{cwd=process.cwd(),stdout=process.stdout,std
   for(const c of v.checkout??[]) {const [id,path]=pair(c);if(checkouts.has(id)||!isAbsolute(path)) throw new Error('invalid checkout');checkouts.set(id,path);}
   const output=canonicalPath(resolve(cwd,v.output));
   for(const root of [resolve(cwd),...checkouts.values()]) {const rel=relative(canonicalPath(root),output);if(!rel || (!rel.startsWith('..')&&!isAbsolute(rel))) throw new Error('output must be outside repositories');}
-  const snapshot=loadSnapshot({divisionRoot:cwd,catalogCommit:v['catalog-commit'],checkouts});
+  const snapshot=loadSnapshot({divisionRoot:cwd,catalogCommit:v['catalog-commit']});
   const registry=loadRegistries({divisionRoot:cwd,registryCommit:v['registry-commit'],snapshot});
   const masterList=loadMasterList({divisionRoot:cwd,catalogCommit:v['catalog-commit']});
 
@@ -62,7 +63,7 @@ export async function runC4Cli(argv,{cwd=process.cwd(),stdout=process.stdout,std
 
   // Build and write impact bundle
   const catalogBytes=pinnedBytes(cwd,v['catalog-commit'],'dist/catalog.json');
-  const bundle=buildImpactBundle({snapshot,registry,masterList,catalogBytes,extraFiles});
+  const bundle=buildImpactBundle({snapshot,registry,masterList,catalogBytes,extraFiles:readInspectedFiles({snapshot,checkouts,wanted:extraFiles})});
   writeImpactBundle(bundle,join(staging,'bundle'));
 
   // Build tool flags: command-specific flags with absolute paths, no Node-only flags

@@ -79,7 +79,7 @@ const fixtureEntry = (name, impact, extra = {}) => ({ name, iri: DIV + name, def
 const gaps = (result, code) => result.gaps.filter((gap) => gap.code === code);
 const steps = (result) => result.paths.flatMap((path) => path.steps).filter((step) => step.type === 'assertion');
 
-function fixtureDivision(f, { list, alphaDeclaration, granted } = {}) {
+async function fixtureDivision(f, { list, alphaDeclaration, granted } = {}) {
   f.writeDivision('division.json', JSON.stringify({ namespace: DIV, stewards: ['steward-one'] }));
   const manifest = JSON.parse(f.readDivision('sources.json'));
   manifest.sources = manifest.sources.filter((s) => s.id !== 'fixture/Beta' || granted === undefined)
@@ -93,7 +93,7 @@ function fixtureDivision(f, { list, alphaDeclaration, granted } = {}) {
     catalog.sources = catalog.sources.map((s) => (s.id === 'fixture/Beta' ? { ...s, origin: 'granted', commit } : s));
     f.writeDivision('dist/catalog.json', JSON.stringify(catalog));
   }
-  return f.commitDivision('fixture division');
+  return f.publishDivision('fixture division');
 }
 
 // ---------- Outcome 1: consumers can find, pin and read the list ----------
@@ -118,7 +118,7 @@ test('B2: the format documentation covers every field, the rules and the version
 test('B3: the impact command reads the published list at the catalog commit and identifies it', async () => withPilotFixture(async (f) => {
   const none = await paths(f, f.catalogCommit);
   assert.equal(gaps(none, 'no-relationship-master-list').length, 1, 'with no list the previous behaviour applies');
-  const commit = fixtureDivision(f, { list: [fixtureEntry('contains', 'subject-to-object', { alternativeIris: [KIT + 'contains'] }), fixtureEntry('communicates-with', 'both', { alternativeIris: [KIT + 'communicates-with'] })] });
+  const commit = await fixtureDivision(f, { list: [fixtureEntry('contains', 'subject-to-object', { alternativeIris: [KIT + 'contains'] }), fixtureEntry('communicates-with', 'both', { alternativeIris: [KIT + 'communicates-with'] })] });
   const listed = await paths(f, commit);
   assert.deepEqual(listed.masterList, { status: 'listed', catalogCommit: commit, sha256: createHash('sha256').update(f.readDivision(LIST)).digest('hex') });
   f.writeDivision(LIST, JSON.stringify({ schemaVersion: 1, relationships: [{ iri: DIV + 'x', impact: 'sometimes' }] }));
@@ -145,16 +145,16 @@ test('B4: the lists and declarations never change the generated catalog', async 
 
 test('B5: a claim resolves by IRI, alternative IRI or declared exact name, and nothing else', async () => withPilotFixture(async (f) => {
   const unlisted = (result) => gaps(result, 'unlisted-relationship').map((g) => g.relationship);
-  const alternative = await paths(f, fixtureDivision(f, { list: [fixtureEntry('contains', 'subject-to-object', { alternativeIris: [KIT + 'contains'] })] }));
+  const alternative = await paths(f, await fixtureDivision(f, { list: [fixtureEntry('contains', 'subject-to-object', { alternativeIris: [KIT + 'contains'] })] }));
   assert.ok(steps(alternative).length > 0 && !unlisted(alternative).includes(KIT + 'contains'), 'alternative IRI resolves');
   const names = [fixtureEntry('contains', 'subject-to-object'), fixtureEntry('communicates-with', 'none')];
-  const declared = await paths(f, fixtureDivision(f, { list: names, alphaDeclaration: [{ division: DIV, namespace: KIT }] }));
+  const declared = await paths(f, await fixtureDivision(f, { list: names, alphaDeclaration: [{ division: DIV, namespace: KIT }] }));
   assert.deepEqual(unlisted(declared), [], 'declared namespace plus exact name resolves');
-  const undeclared = await paths(f, fixtureDivision(f, { list: names, alphaDeclaration: null }));
+  const undeclared = await paths(f, await fixtureDivision(f, { list: names, alphaDeclaration: null }));
   assert.ok(unlisted(undeclared).includes(KIT + 'contains'), 'a matching name alone never resolves');
-  const otherDivision = await paths(f, fixtureDivision(f, { list: names, alphaDeclaration: [{ division: 'https://other.test/division#', namespace: KIT }] }));
+  const otherDivision = await paths(f, await fixtureDivision(f, { list: names, alphaDeclaration: [{ division: 'https://other.test/division#', namespace: KIT }] }));
   assert.ok(unlisted(otherDivision).includes(KIT + 'contains'), 'a declaration for another division does not count');
-  const wrongCase = await paths(f, fixtureDivision(f, { list: [fixtureEntry('Contains', 'subject-to-object')], alphaDeclaration: [{ division: DIV, namespace: KIT }] }));
+  const wrongCase = await paths(f, await fixtureDivision(f, { list: [fixtureEntry('Contains', 'subject-to-object')], alphaDeclaration: [{ division: DIV, namespace: KIT }] }));
   assert.ok(unlisted(wrongCase).includes(KIT + 'contains'), 'names match case-sensitively');
 }));
 
@@ -168,9 +168,9 @@ test('B6: declarations are validated, and an invalid one is reported and ignored
   });
   await withPilotFixture(async (f) => {
     const list = [fixtureEntry('contains', 'subject-to-object'), fixtureEntry('communicates-with', 'both')];
-    const valid = await paths(f, fixtureDivision(f, { list, granted: JSON.stringify({ schemaVersion: 1, relationshipNames: [{ division: DIV, namespace: KIT }] }) }));
+    const valid = await paths(f, await fixtureDivision(f, { list, granted: JSON.stringify({ schemaVersion: 1, relationshipNames: [{ division: DIV, namespace: KIT }] }) }));
     assert.deepEqual(gaps(valid, 'invalid-relationship-declaration'), []);
-    const invalid = await paths(f, fixtureDivision(f, { list, granted: '{ not json' }));
+    const invalid = await paths(f, await fixtureDivision(f, { list, granted: '{ not json' }));
     assert.deepEqual(gaps(invalid, 'invalid-relationship-declaration').map((g) => g.sourceId), ['fixture/Beta']);
   });
 });
@@ -321,7 +321,7 @@ test('B19: deletion, reuse of a retired name or IRI, and bad replacements are re
 });
 
 test('B20: a retired relationship is still followed, with one retired-relationship gap', async () => withPilotFixture(async (f) => {
-  const commit = fixtureDivision(f, { list: [
+  const commit = await fixtureDivision(f, { list: [
     fixtureEntry('contains', 'subject-to-object', { status: 'retired', alternativeIris: [KIT + 'contains'], replacedBy: 'has-part' }),
     fixtureEntry('has-part', 'subject-to-object'),
     fixtureEntry('communicates-with', 'none', { alternativeIris: [KIT + 'communicates-with'] })] });
@@ -353,7 +353,7 @@ test('B22: the test list is never packaged as the division list', async () => wi
   f.writeDivision(TEST_LIST, read(TEST_LIST));
   const testOnly = await paths(f, f.commitDivision('test list only'));
   assert.equal(gaps(testOnly, 'no-relationship-master-list').length, 1);
-  const both = await paths(f, fixtureDivision(f, { list: [fixtureEntry('contains', 'both', { alternativeIris: [KIT + 'contains'] })] }));
+  const both = await paths(f, await fixtureDivision(f, { list: [fixtureEntry('contains', 'both', { alternativeIris: [KIT + 'contains'] })] }));
   assert.equal(both.masterList.sha256, createHash('sha256').update(f.readDivision(LIST)).digest('hex'));
 }));
 

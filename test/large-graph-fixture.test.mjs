@@ -16,27 +16,27 @@ async function generate(t, seed = '17') {
   assert.match(id, /^[0-9a-f]{64}$/);
   const manifest = await readFile(join(root, 'bundle', 'manifests', id + '.json'), 'utf8');
   const files = JSON.parse(manifest).files;
-  const turtle = files.find(f => f.role === 'graphTurtle');
+  const graph = files.find(f => f.role === 'impactInput');
   const projection = files.find(f => f.role === 'projection');
-  assert.ok(turtle && projection);
+  assert.ok(graph && projection);
   return {
     id, manifest,
-    turtle: await readFile(join(root, 'bundle', 'blobs', turtle.sha256), 'utf8'),
+    graph: await readFile(join(root, 'bundle', 'blobs', graph.sha256), 'utf8'),
     projection: JSON.parse(await readFile(join(root, 'bundle', 'blobs', projection.sha256), 'utf8'))
   };
 }
 
-test('two independent checkouts produce identical landscape manifests and Turtle', async t => {
+test('two independent checkouts produce identical landscape manifests and graphs', async t => {
   const first = await generate(t);
   const second = await generate(t);
-  assert.deepEqual({ id: first.id, manifest: first.manifest, turtle: first.turtle },
-    { id: second.id, manifest: second.manifest, turtle: second.turtle });
+  assert.deepEqual({ id: first.id, manifest: first.manifest, graph: first.graph },
+    { id: second.id, manifest: second.manifest, graph: second.graph });
 });
 
 test('a different seed changes the fixture bytes', async t => {
   const a = await generate(t, '17');
   const b = await generate(t, '18');
-  assert.notEqual(a.turtle, b.turtle);
+  assert.notEqual(a.graph, b.graph);
   assert.notEqual(a.id, b.id);
 });
 

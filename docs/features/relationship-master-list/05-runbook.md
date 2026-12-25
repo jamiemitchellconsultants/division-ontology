@@ -47,7 +47,7 @@ Publishing is merging. A change to `relationships/master-list.json` or `relation
 | Read the list at a commit | `gh api -H 'Accept: application/vnd.github.raw+json' 'repos/<owner>/<repo>/contents/relationships/master-list.json?ref=<commit>'` | The same bytes every time; not found means "no list" |
 | Review a proposal | Read the pull request's "Relationship proposal" section and the `merge-policy` job summary, then approve or close with a reason, following `GOVERNANCE.md` | `merge-policy` passes only with a current steward approval and no problems |
 | Retire an entry | Set `"status": "retired"`, optionally `replacedBy` and `retirementReason`; change nothing else | The check passes; readers at earlier commits still see it current |
-| Trace impact with the list | `npm run c4 -- paths --catalog-commit <sha> --registry-commit <sha> --checkout <id>=<path> --output <dir> --start <id>=<node>` | `paths.json` carries `masterList` (commit and SHA-256), and gaps such as `unlisted-relationship`, `retired-relationship` and `invalid-relationship-declaration` |
+| Trace impact with the list | `npm run c4 -- paths --catalog-commit <sha> --registry-commit <sha> --output <dir> --start <id>=<node>` | `paths.json` carries `masterList` (commit and SHA-256), and gaps such as `unlisted-relationship`, `retired-relationship` and `invalid-relationship-declaration` |
 
 **Health checks.**
 

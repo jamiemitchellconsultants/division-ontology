@@ -22,7 +22,7 @@ const files = dir => readdirSync(dir).flatMap(name => {
   return statSync(path).isDirectory() ? files(path) : [path];
 });
 
-test('the published catalog never carries cited page text (B29)', async () => {
+test('cited page text is published only in dist/graphs.nq (B29, amended by publish-full-source-graphs#B2)', async () => {
   pinGitEnvironment();
   await withConfluenceFixture(async f => {
     // The catalog build needs each source's ontology and a division core, which the impact fixture omits.
@@ -49,7 +49,8 @@ test('the published catalog never carries cited page text (B29)', async () => {
       'the catalog was built from the fixture sources');
     for (const path of published) {
       const text = readFileSync(path, 'utf8');
-      for (const line of PAGE_TEXT) assert.ok(!text.includes(line), `${path} contains cited page text: ${line}`);
+      const collected = path.endsWith('graphs.nq');
+      for (const line of PAGE_TEXT) assert.equal(text.includes(line), collected, `${path}: ${line}`);
     }
   });
 });

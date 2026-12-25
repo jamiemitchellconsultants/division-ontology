@@ -31,6 +31,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.10.2",
+    "oxigraph": "0.5.14",
     "playwright": "1.63.0",
     "yaml": "2.8.1"
   }

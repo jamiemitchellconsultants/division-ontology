@@ -6,6 +6,7 @@ import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Writer, DataFactory } from 'n3';
+import { publishCollected } from '../collected.mjs';
 const { namedNode, literal, quad } = DataFactory;
 const K = 'https://ontology-kit.dev/schema#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
@@ -94,7 +95,12 @@ export async function withMeaningFixture(run) {
       { source: 'fixture/ledger', local: ledgerTerm, shared: CORE_CLAIM, relation: 'exact' }];
     const catalog = linked => JSON.stringify({ schemaVersion: 1, sources: sources.map(([id, commit]) => ({ id, commit })),
       concepts, relations: [], links: linked });
-    put(divisionRoot, 'dist/catalog.json', catalog(links));
+    const checkouts = new Map([['fixture/claims', claims], ['fixture/ledger', ledger]]);
+    const publish = async linked => {
+      put(divisionRoot, 'dist/catalog.json', catalog(linked));
+      await publishCollected(divisionRoot, checkouts);
+    };
+    await publish(links);
     put(divisionRoot, 'c4/mappings.json', JSON.stringify({ schemaVersion: 1, mappings: [] }));
     put(divisionRoot, 'c4/bindings.json', JSON.stringify({ schemaVersion: 1, bindings: [] }));
     put(divisionRoot, 'relationships/master-list.json', JSON.stringify({ schemaVersion: 1, relationships: [
@@ -104,20 +110,19 @@ export async function withMeaningFixture(run) {
       { iri: REL + 'mentions', impact: 'none' }] }, null, 2) + '\n');
     const catalogCommit = commit(divisionRoot, 'catalog with master list');
 
-    put(divisionRoot, 'dist/catalog.json', catalog(links.filter(l => l.source !== 'fixture/claims')));
+    await publish(links.filter(l => l.source !== 'fixture/claims'));
     const unlinkedCommit = commit(divisionRoot, 'remove the claims link');
 
     put(divisionRoot, 'relationships/master-list.json', '{"schemaVersion":1,"relationships":[{"iri":"x","impact":"sometimes"}]}\n');
     const corruptCommit = commit(divisionRoot, 'corrupt the master list');
 
     git(divisionRoot, 'restore', '--source', catalogCommit, '--', 'relationships/master-list.json');
-    put(divisionRoot, 'dist/catalog.json', catalog(links.map(link =>
-      link.source === 'fixture/ledger' ? { ...link, relation: 'specializes' } : link)));
+    await publish(links.map(link => link.source === 'fixture/ledger' ? { ...link, relation: 'specializes' } : link));
     const specializedCommit = commit(divisionRoot, 'link the ledger as a specialization');
 
     await run({
       divisionRoot, catalogCommit, registryCommit: catalogCommit, unlinkedCommit, specializedCommit, corruptCommit,
-      checkouts: new Map([['fixture/claims', claims], ['fixture/ledger', ledger]]),
+      checkouts,
       keys: {
         claim: { sourceId: 'fixture/claims', nodeIri: C + 'claim' },
         case: { sourceId: 'fixture/claims', nodeIri: C + 'case' },

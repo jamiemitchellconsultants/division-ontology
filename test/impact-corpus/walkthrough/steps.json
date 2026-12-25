@@ -7,9 +7,9 @@
       "--focus",
       "fixture/ecommerce=https://example.test/ecommerce/graph#system",
       "--catalog-commit",
-      "7442de3a6a7929f51124be38bff0f7709207a9ef",
+      "62a8a3e59b073bb8ed2675265910990f71ef8036",
       "--registry-commit",
-      "7442de3a6a7929f51124be38bff0f7709207a9ef",
+      "62a8a3e59b073bb8ed2675265910990f71ef8036",
       "--checkout",
       "$checkout:fixture/ecommerce",
       "--checkout",
@@ -25,7 +25,7 @@
       "view-context.json",
       "view-context.md"
     ],
-    "manifest": "5a3935d929c565fc412cb3a207fb8032cbba7cf346f46c225d7a689c7bba223f"
+    "manifest": "72980e2ea0c5aa56cb9884c7ea545b2363e55da87e3a0b8cd8c2b92bc3f81731"
   },
   {
     "argv": [
@@ -35,9 +35,9 @@
       "--focus",
       "fixture/ecommerce=https://example.test/ecommerce/graph#system",
       "--catalog-commit",
-      "7442de3a6a7929f51124be38bff0f7709207a9ef",
+      "62a8a3e59b073bb8ed2675265910990f71ef8036",
       "--registry-commit",
-      "7442de3a6a7929f51124be38bff0f7709207a9ef",
+      "62a8a3e59b073bb8ed2675265910990f71ef8036",
       "--checkout",
       "$checkout:fixture/ecommerce",
       "--checkout",
@@ -53,7 +53,7 @@
       "view-container.json",
       "view-container.md"
     ],
-    "manifest": "5a3935d929c565fc412cb3a207fb8032cbba7cf346f46c225d7a689c7bba223f"
+    "manifest": "72980e2ea0c5aa56cb9884c7ea545b2363e55da87e3a0b8cd8c2b92bc3f81731"
   },
   {
     "argv": [
@@ -63,9 +63,9 @@
       "--focus",
       "fixture/ecommerce=https://example.test/ecommerce/graph#container",
       "--catalog-commit",
-      "7442de3a6a7929f51124be38bff0f7709207a9ef",
+      "62a8a3e59b073bb8ed2675265910990f71ef8036",
       "--registry-commit",
-      "7442de3a6a7929f51124be38bff0f7709207a9ef",
+      "62a8a3e59b073bb8ed2675265910990f71ef8036",
       "--checkout",
       "$checkout:fixture/ecommerce",
       "--checkout",
@@ -81,7 +81,7 @@
       "view-component.json",
       "view-component.md"
     ],
-    "manifest": "5a3935d929c565fc412cb3a207fb8032cbba7cf346f46c225d7a689c7bba223f"
+    "manifest": "72980e2ea0c5aa56cb9884c7ea545b2363e55da87e3a0b8cd8c2b92bc3f81731"
   },
   {
     "argv": [
@@ -91,9 +91,9 @@
       "--focus",
       "fixture/ecommerce=https://example.test/ecommerce/graph#component",
       "--catalog-commit",
-      "7442de3a6a7929f51124be38bff0f7709207a9ef",
+      "62a8a3e59b073bb8ed2675265910990f71ef8036",
       "--registry-commit",
-      "7442de3a6a7929f51124be38bff0f7709207a9ef",
+      "62a8a3e59b073bb8ed2675265910990f71ef8036",
       "--checkout",
       "$checkout:fixture/ecommerce",
       "--checkout",
@@ -109,15 +109,15 @@
       "view-code.json",
       "view-code.md"
     ],
-    "manifest": "5a3935d929c565fc412cb3a207fb8032cbba7cf346f46c225d7a689c7bba223f"
+    "manifest": "72980e2ea0c5aa56cb9884c7ea545b2363e55da87e3a0b8cd8c2b92bc3f81731"
   },
   {
     "argv": [
       "view",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -135,15 +135,15 @@
       "view-code.json",
       "view-code.md"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
       "view",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -163,7 +163,7 @@
       "view-code.json",
       "view-code.md"
     ],
-    "manifest": "0c7838b7bdb223fa78afb33675c65dc7195e4713eade663851c974927a9511d4"
+    "manifest": "5b51d94c1946628cce2a61e0503ee0dbd2ee03132912eb0bc567f1bf3107e4e2"
   },
   {
     "argv": [
@@ -173,9 +173,9 @@
       "--focus",
       "fixture/ecommerce=https://example.test/ecommerce/graph#system",
       "--catalog-commit",
-      "7442de3a6a7929f51124be38bff0f7709207a9ef",
+      "62a8a3e59b073bb8ed2675265910990f71ef8036",
       "--registry-commit",
-      "7442de3a6a7929f51124be38bff0f7709207a9ef",
+      "62a8a3e59b073bb8ed2675265910990f71ef8036",
       "--checkout",
       "$checkout:fixture/ecommerce",
       "--checkout",
@@ -191,7 +191,7 @@
       "view-container.json",
       "view-container.md"
     ],
-    "manifest": "5a3935d929c565fc412cb3a207fb8032cbba7cf346f46c225d7a689c7bba223f"
+    "manifest": "72980e2ea0c5aa56cb9884c7ea545b2363e55da87e3a0b8cd8c2b92bc3f81731"
   },
   {
     "argv": [
@@ -201,9 +201,9 @@
       "--focus",
       "fixture/ecommerce=https://example.test/ecommerce/graph#system",
       "--catalog-commit",
-      "7ba227f2b0cec4fd10747b14f9a377310b51c3da",
+      "b8b2ea4924ce54b2325b460fa8cbc19189063502",
       "--registry-commit",
-      "7442de3a6a7929f51124be38bff0f7709207a9ef",
+      "62a8a3e59b073bb8ed2675265910990f71ef8036",
       "--checkout",
       "$checkout:fixture/ecommerce",
       "--checkout",
@@ -219,7 +219,7 @@
       "view-container.json",
       "view-container.md"
     ],
-    "manifest": "e2b31215000836d909c9699c063da58a681cd29da5b92b08053cb676c7945473"
+    "manifest": "7b7efbef21f2ee3b901d7e0c466fc8cb35b2e61e139da51c3c592bcbfe99bb95"
   },
   {
     "argv": [
@@ -229,9 +229,9 @@
       "--focus",
       "fixture/accounting=https://example.test/accounting/graph#system",
       "--catalog-commit",
-      "7442de3a6a7929f51124be38bff0f7709207a9ef",
+      "62a8a3e59b073bb8ed2675265910990f71ef8036",
       "--registry-commit",
-      "7442de3a6a7929f51124be38bff0f7709207a9ef",
+      "62a8a3e59b073bb8ed2675265910990f71ef8036",
       "--checkout",
       "$checkout:fixture/ecommerce",
       "--checkout",
@@ -247,6 +247,6 @@
       "view-context.json",
       "view-context.md"
     ],
-    "manifest": "5a3935d929c565fc412cb3a207fb8032cbba7cf346f46c225d7a689c7bba223f"
+    "manifest": "72980e2ea0c5aa56cb9884c7ea545b2363e55da87e3a0b8cd8c2b92bc3f81731"
   }
 ]

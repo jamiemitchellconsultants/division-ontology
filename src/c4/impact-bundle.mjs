@@ -1,9 +1,9 @@
 // Writes a verified bundle for the .NET impact engine (ADR 0029).
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync, lstatSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { hash, jsonBytes, pinnedBytes } from '../workspace/bundle.mjs';
+import { hash, jsonBytes } from '../workspace/bundle.mjs';
 import { buildImpactInput, impactInputBytes } from './impact-input.mjs';
-import { listAtCommit, readAtCommit } from './git.mjs';
+import { citedExtract } from './extract.mjs';
 import { MASTER_LIST_PATH } from './master-list.mjs';
 
 const digestPattern = /^[0-9a-f]{64}$/;
@@ -26,12 +26,8 @@ export function buildImpactBundle({ snapshot, registry, masterList = null, catal
 
   // evidence files from each source
   for (const source of snapshot.sources.values()) {
-    const { id, commit, checkout, config, graphState: g } = source;
-    if (g.status !== 'available') continue;
-    for (const evidence of g.evidence.values()) {
-      // Evidence records often share a file; its pinned bytes are the same, so read it once.
-      if (files.has(JSON.stringify(['graphEvidence', id, evidence.path]))) continue;
-      include('graphEvidence', id, evidence.path, pinnedBytes(checkout, commit, evidence.path));
+    for (const path of new Set([...source.graphState.evidence.values()].map(evidence => evidence.path))) {
+      include('graphEvidence', source.id, path, citedExtract(source, path));
     }
   }
 
@@ -40,21 +36,13 @@ export function buildImpactBundle({ snapshot, registry, masterList = null, catal
     for (const binding of registry.bindings) {
       const source = snapshot.sources.get(binding.identityEvidence.sourceId);
       if (source) {
-        include('graphEvidence', source.id, binding.identityEvidence.path,
-          pinnedBytes(source.checkout, source.commit, binding.identityEvidence.path));
+        include('graphEvidence', source.id, binding.identityEvidence.path, citedExtract(source, binding.identityEvidence.path));
       }
     }
   }
 
-  // extra files (inspectedSource)
-  for (const { sourceId, path } of extraFiles) {
-    const source = snapshot.sources.get(sourceId);
-    if (!source) continue;
-    const content = readAtCommit(source.checkout, source.commit, path);
-    if (content !== null) {
-      include('inspectedSource', sourceId, path, Buffer.from(content, 'utf8'));
-    }
-  }
+  // whole files an architect inspected in a source checkout
+  for (const { sourceId, path, bytes } of extraFiles) include('inspectedSource', sourceId, path, bytes);
 
   // manifest
   const sources = [...snapshot.sources.values()].map(({ id, commit, graphState: g }) => ({

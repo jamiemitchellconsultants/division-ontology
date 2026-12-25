@@ -4,8 +4,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildCatalog, loadLinks } from './catalog.mjs';
+import { GRAPHS_FILE, renderGraphs } from './collected-graph-format.mjs';
+import { collectSourceGraph, readBindingEvidence } from './collected-graphs.mjs';
 import { parseTurtle, readSourceOntology } from './rdf.mjs';
-import { loadSources, resolveSource } from './sources.mjs';
+import { loadRetired, loadSources, resolveSource } from './sources.mjs';
 import { loadDivision } from './division.mjs';
 import { checkOutputs, renderOutputs, writeOutputs } from './output.mjs';
 import { classifyGrantedSources, readPublishedState } from './import-status.mjs';
@@ -13,7 +15,7 @@ import { discoverGrants, githubGrantProvider } from './grants.mjs';
 import { importGrantedSources } from './granted-sources.mjs';
 import { checkRelationships, formatProblem } from './relationships.mjs';
 import { readAtCommit } from './c4/git.mjs';
-import { USAGE_FILE, USAGE_KINDS, renderUsage } from './usage-format.mjs';
+import { USAGE_FILE, USAGE_KINDS, notPublished, renderUsage } from './usage-format.mjs';
 import { carryStaleUsage, kindsOutsideKit, projectSourceUsage, readPublishedUsage, registeredConsent } from './usage.mjs';
 
 const relationshipsUsage = 'usage: node src/cli.mjs relationships check [--base <ref>]';
@@ -66,7 +68,14 @@ export async function runCli(argv, options = {}) {
   const { namespace, usageKinds = USAGE_KINDS } = loadDivision(root);
   const configuredSources = loadSources(join(root, 'sources.json'));
   const registeredIds = new Set(configuredSources.map((source) => source.id));
+  const retiredIds = loadRetired(join(root, 'sources.json'));
   const published = readPublishedState(root);
+  const retiredState = readPublishedState(root, (source) => retiredIds.has(source.id));
+  for (const id of retiredIds) {
+    if (!retiredState.has(id)) throw new Error(`${id}: a source with no published version cannot be retired`);
+    if (retiredState.get(id).origin !== 'granted' && !registeredIds.has(id)) throw new Error(`${id}: a retired registered source keeps its sources.json entry`);
+    published.delete(id);
+  }
   const publishedUsage = readPublishedUsage(root);
   const log = options.log ?? ((line) => console.error(`division ontology: ${line}`));
   const grantProvider = 'grantProvider' in options ? options.grantProvider : defaultProvider(env);
@@ -74,36 +83,58 @@ export async function runCli(argv, options = {}) {
     throw new Error('the committed catalog holds granted sources but no source-read App is configured');
   }
   const discovery = grantProvider ? await discoverGrants(grantProvider, { registeredIds, excludeRepository: env.GITHUB_REPOSITORY }) : { selection: 'selected', repositories: [] };
+  discovery.repositories = discovery.repositories.filter((repository) => !retiredIds.has(repository.id));
   const discovered = new Set(discovery.repositories.map((repository) => repository.id));
-  for (const id of overrides.keys()) if (!registeredIds.has(id) && !discovered.has(id)) throw new Error(`checkout override ${id} is not in sources.json`);
+  for (const id of overrides.keys()) if (!registeredIds.has(id) && !retiredIds.has(id) && !discovered.has(id)) throw new Error(`checkout override ${id} is not in sources.json`);
   const coreQuads = parseTurtle(readFileSync(join(root, 'core/ontology.ttl'), 'utf8'), namespace);
   const sources = [];
   const links = [];
   const usageEntries = [];
   for (const kind of kindsOutsideKit(usageKinds)) log(`usage kinds: ${kind} is not an Ontology Kit kind`);
+  const bindingEvidence = readBindingEvidence(root, log);
+  const addLinks = (source) => {
+    if (!source.linksPath) return;
+    const sourceLinks = loadLinks(join(root, source.linksPath));
+    if (sourceLinks.some((link) => link.source !== source.id)) throw new Error(`${source.linksPath}: source does not match ${source.id}`);
+    links.push(...sourceLinks);
+  };
+  const retiredRows = [];
+  for (const [id, { commit, namespace: held, quads, graph }] of retiredState) {
+    const source = configuredSources.find((item) => item.id === id), origin = source ? 'registered' : 'granted';
+    sources.push({ id, namespace: held, commit, quads, graph, origin, retired: true });
+    // A registered source's consent is in sources.json, so a steward can still withdraw it.
+    const consent = source ? registeredConsent(source) : { ok: true };
+    for (const warning of consent.warnings ?? []) log(`${id}: ${warning}`);
+    const usage = consent.ok ? carryStaleUsage(publishedUsage, id, commit) : notPublished(consent.reason);
+    usageEntries.push({ id, origin, url: source?.url ?? `https://github.com/${id}`, commit, stale: false, usage });
+    if (source) addLinks(source);
+    else retiredRows.push({ source: id, status: 'retired', attemptedCommit: null, publishedCommit: commit });
+  }
   for (const source of configuredSources) {
+    if (retiredIds.has(source.id)) continue;
     const resolved = resolveSource(source, overrides);
     try {
-      sources.push({ id: source.id, namespace: source.namespace, commit: resolved.commit, quads: readSourceOntology(source, resolved.directory, resolved.commit) });
-      const usage = projectSourceUsage({ checkout: resolved.directory, commit: resolved.commit, consent: registeredConsent(source), log: (line) => log(`${source.id}: ${line}`), usageKinds });
-      usageEntries.push({ id: source.id, origin: 'registered', url: source.url, commit: resolved.commit, stale: false, usage });
-      if (source.linksPath) {
-        const sourceLinks = loadLinks(join(root, source.linksPath));
-        if (sourceLinks.some((link) => link.source !== source.id)) throw new Error(`${source.linksPath}: source does not match ${source.id}`);
-        links.push(...sourceLinks);
-      }
+      const { commit, directory: checkout } = resolved;
+      const sourceLog = (line) => log(`${source.id}: ${line}`);
+      const quads = readSourceOntology(source, checkout, commit);
+      const graph = collectSourceGraph({ id: source.id, origin: 'registered', namespace: source.namespace, checkout, commit, bindingEvidence, log: sourceLog });
+      sources.push({ id: source.id, namespace: source.namespace, commit, quads, graph });
+      const usage = projectSourceUsage({ collected: graph, consent: registeredConsent(source), log: sourceLog, usageKinds });
+      usageEntries.push({ id: source.id, origin: 'registered', url: source.url, commit, stale: false, usage });
+      addLinks(source);
     } finally { resolved.cleanup(); }
   }
-  const reservedNamespaces = new Map([[namespace, 'division core'], ...configuredSources.map((source) => [source.namespace, source.id])]);
-  const outcomes = importGrantedSources({ repositories: discovery.repositories, published, urlFor: options.urlFor, checkoutOverrides: overrides, log, divisionNamespace: namespace, usageKinds });
+  const reservedNamespaces = new Map([[namespace, 'division core'], ...configuredSources.map((source) => [source.namespace, source.id]), ...[...retiredState].map(([id, state]) => [state.namespace, id])]);
+  const outcomes = importGrantedSources({ repositories: discovery.repositories, published, urlFor: options.urlFor, checkoutOverrides: overrides, log, divisionNamespace: namespace, usageKinds, bindingEvidence });
   const granted = classifyGrantedSources({ discovery, outcomes, published, registeredIds, reservedNamespaces });
-  const { catalog, quads } = buildCatalog({ coreQuads, sources: [...sources, ...granted.sources], links, coreNamespace: namespace, importStatus: granted.rows });
+  const { catalog, quads } = buildCatalog({ coreQuads, sources: [...sources, ...granted.sources], links, coreNamespace: namespace, importStatus: [...granted.rows, ...retiredRows].sort((a, b) => (a.source < b.source ? -1 : 1)) });
   const importedUsage = new Map(outcomes.map((outcome) => [outcome.id, outcome.usage]));
   for (const source of granted.sources) {
     const usage = source.stale ? carryStaleUsage(publishedUsage, source.id, source.commit) : importedUsage.get(source.id);
     usageEntries.push({ id: source.id, origin: 'granted', url: `https://github.com/${source.id}`, commit: source.commit, stale: source.stale, usage });
   }
   const outputs = await renderOutputs(catalog, quads);
+  outputs[GRAPHS_FILE] = await renderGraphs([...sources, ...granted.sources].map(({ id, commit, graph }) => ({ id, commit, statements: graph.statements, cited: graph.cited })));
   outputs[USAGE_FILE] = renderUsage({ namespace, catalogJson: outputs['catalog.json'], sources: usageEntries });
   if (command === 'check') {
     checkOutputs(root, outputs);
