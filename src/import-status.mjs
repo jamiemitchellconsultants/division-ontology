@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Parser } from 'n3';
 import { GRAPHS_FILE, NOT_COLLECTED, collectedStatements, parseGraphs } from './collected-graph-format.mjs';
 
-export const STATUSES = ['current', 'invalid', 'not configured', 'access removed'];
+export const STATUSES = ['current', 'invalid', 'not configured', 'access removed', 'retired'];
 export const REASON_CODES = ['config-missing', 'config-invalid', 'ontology-unreadable', 'ontology-invalid-turtle',
   'concept-outside-namespace', 'no-concepts', 'namespace-conflict', 'access-removed'];
 
@@ -98,23 +98,24 @@ export function classifyGrantedSources({ discovery, outcomes, published, registe
   return { rows, sources };
 }
 
-// The committed dist/ is a build input: it holds the last published version of every granted source (ADR 0011).
-export function readPublishedState(root) {
+// The committed dist/ is a build input: it holds the last published version of every granted source (ADR 0011),
+// and of every retired one (ADR 0068). By default only granted sources are read.
+export function readPublishedState(root, wanted = (source) => source.origin === 'granted') {
   const catalogPath = join(root, 'dist/catalog.json');
   const published = new Map();
   if (!existsSync(catalogPath)) return published;
-  const granted = JSON.parse(readFileSync(catalogPath, 'utf8')).sources.filter((source) => source.origin === 'granted');
-  if (!granted.length) return published;
+  const sources = JSON.parse(readFileSync(catalogPath, 'utf8')).sources.filter(wanted);
+  if (!sources.length) return published;
   const all = new Parser({ format: 'N-Quads', blankNodePrefix: '' }).parse(readFileSync(join(root, 'dist/combined.nq'), 'utf8'));
   const graphsPath = join(root, 'dist', GRAPHS_FILE);
   const graphs = parseGraphs(existsSync(graphsPath) ? readFileSync(graphsPath, 'utf8') : '');
-  for (const { id, commit, namespace, graph: state = NOT_COLLECTED } of granted) {
+  for (const { id, commit, namespace, origin, graph: state = NOT_COLLECTED } of sources) {
     const graph = `urn:division-ontology:source:${encodeURIComponent(id)}:${commit}`;
     const quads = all.filter((item) => item.graph.value === graph);
     if (!quads.length) throw new Error(`${id}: published graph is missing from dist/combined.nq`);
     const collected = collectedStatements(graphs, id, commit);
     if (state.status === 'available' && !collected) throw new Error(`${id}: published source graph is missing from dist/${GRAPHS_FILE}`);
-    published.set(id, { commit, namespace, quads, graph: { state, statements: [], cited: [], ...collected } });
+    published.set(id, { commit, namespace, origin, quads, graph: { state, statements: [], cited: [], ...collected } });
   }
   return published;
 }

@@ -30,6 +30,10 @@ Build and check against clean source checkouts. Authored changes to the core, so
 
 The catalog records source commits so readers can judge freshness. The division publishes every concept and description of each registered or granted source, its knowledge graph and the lines that graph cites, to everyone who can read this repository, which is everyone when the repository is public. A private source may join only when its owner accepts that its ontology, knowledge graph and cited lines become readable by everyone who can read this repository. [Source graphs in the division repository](docs/source-graphs.md) says what is collected. New private sources need an administrator to expand the reader App installation; source registration never gives the agent repository access by itself.
 
+## Retired sources
+
+A steward retires a source by adding its id to the `retired` list in `sources.json`, and brings it back by removing the id. Both are changes to `sources.json`, so they merge only with current steward approval. The build never reads a retired source. It keeps the source's last published ontology, knowledge graph, cited lines, reviewed links and usage. [Source graphs in the division repository](docs/source-graphs.md#retiring-a-source) gives the steps.
+
 ## Usage
 
 `dist/usage.json` is the division's UsageProjection: the systems, components, dependencies, deployment resources and decisions that each consenting source's knowledge graph says it uses, with the evidence lines behind each one. [The usage projection format](docs/usage-projection.md) describes it. It is a generated file, built, checked and proposed with the catalog, and never edited by hand.

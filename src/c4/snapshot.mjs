@@ -60,7 +60,7 @@ export function loadSnapshot({divisionRoot,catalogCommit}) {
     if (source.graph.status==='available' && !collected) throw new Error(`${source.id}: collected graph is missing from dist/${GRAPHS_FILE}`);
     const cited=readCited(collected?.cited??[]);
     const relationshipNames=relationshipNamesFor({source,configEntry,declaration:cited.relationshipNames,catalog,divisionNamespace});
-    sources.set(source.id,{id:source.id,commit:source.commit,url:configEntry.url,config:cited.evidenceSelectors?{sourceGraph:{evidence:cited.evidenceSelectors}}:{},relationshipNames,cited,graphState:graphStateFor(source,collected?.statements??[],cited)});
+    sources.set(source.id,{id:source.id,commit:source.commit,retired:source.retired===true,url:configEntry.url,config:cited.evidenceSelectors?{sourceGraph:{evidence:cited.evidenceSelectors}}:{},relationshipNames,cited,graphState:graphStateFor(source,collected?.statements??[],cited)});
   }
   return {id:{catalogCommit,catalogSha256:createHash('sha256').update(raw).digest('hex'),sources:entries.map(({id,commit})=>({id,commit}))},catalog,sources};
 }

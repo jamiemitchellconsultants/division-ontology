@@ -147,6 +147,7 @@ export function coverageGaps(snapshot) {
  const gaps=[];
  for(const source of snapshot.sources.values()) {
   const graph=source.graphState;
+  if(source.retired) gaps.push({code:'source-retired',sourceId:source.id,reason:`Source is retired; its data is as last imported at commit ${source.commit}`});
   if(graph?.status!=='available') {gaps.push({code:'graph-unavailable',sourceId:source.id,reason:graph?.reason??'Graph unavailable'});continue;}
   for(const c of graph.coverage ?? []) if(c.status!=='covered') gaps.push({code:'coverage-'+c.status,sourceId:source.id,coverageIri:c.iri,selector:c.selector,reason:c.reason});
   gaps.push(...uncoveredEvidence(source.id,graph));

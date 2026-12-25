@@ -17,6 +17,7 @@ test('B8: the guide names every named graph, division term, status and reason', 
 test('B8, B15: the steward and agent documents lead to the guide and say what registering publishes', () => {
   for (const path of ['README.md', 'GOVERNANCE.md']) assert.match(read(path), /docs\/source-graphs\.md/, path);
   assert.match(read('docs/agents-start-here.md'), /source-graphs\.md/);
+  assert.match(read('GOVERNANCE.md'), /## Retired sources[\s\S]*steward approval/);
   for (const path of ['AGENTS.md', 'GOVERNANCE.md', 'README.md']) assert.match(read(path), /knowledge graph[\s\S]{0,30}lines that graph cites/, path);
 });
 

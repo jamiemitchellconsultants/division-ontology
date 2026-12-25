@@ -55,7 +55,17 @@ The workspace is given a copy of each cited file with the uncited lines left emp
 
 A missing or invalid graph never stops the source's ontology from being published. No older graph stands in for an invalid one. The next build after the graph is fixed collects it again.
 
-A `stale` source is a granted source whose last import failed or whose access was removed. It keeps its last published ontology, graph and cited lines.
+A `stale` source is a granted source whose last import failed or whose access was removed. A `retired` source is one a steward has retired. Both keep their last published ontology, graph and cited lines.
+
+## Retiring a source
+
+Add the source's id to the `retired` list in `sources.json`, in a steward-reviewed pull request:
+
+```json
+{ "sources": [], "retired": ["owner/name"] }
+```
+
+Keep a registered source's own entry and its links file. From the next build, the source is not read, and everything last published from it stays. The source must have been published at least once. To bring it back, remove its id from the list.
 
 ## Upgrading a division
 
