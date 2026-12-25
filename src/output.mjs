@@ -37,7 +37,8 @@ function markdown(catalog) {
   return `${lines.join('\n')}\n`;
 }
 
-function nquads(quads) {
+/** Serialises quads as N-Quads in one fixed order. */
+export function nquads(quads) {
   const writer = new Writer({ format: 'N-Quads' });
   const key = (item) => JSON.stringify([item.graph.termType, item.graph.id, item.subject.termType, item.subject.id, item.predicate.id, item.object.termType, item.object.id]);
   const ordered = [...quads].sort((a, b) => byCodepoint(key(a), key(b)));
