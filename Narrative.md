@@ -163,6 +163,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [153](#entry-docs-feature-architecture-for-publishing-full-source-graphs-478) | 2026-12-25 | docs(feature): architecture for publishing full source graphs (#478) | product | - [ADR 0065](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/publish-full-source-graphs/architect/docs/adr/0065-collect-source-graphs-and-cited-lines-in-dist-graphs-nq.md): collect graphs and cited lines in a… |
 | [154](#entry-docs-feature-plan-for-publishing-full-source-graphs-478) | 2026-12-25 | docs(feature): plan for publishing full source graphs (#478) | product | - Snapshots come second, straight after collection, because they carry the most risk. Fixture commits change once, in I1, so the recorded C4 results must then stay byte-identical through I2. |
 | [155](#entry-feat-publish-full-source-graphs-478) | 2026-12-25 | feat: publish full source graphs (#478) | product | - The four planned increments are delivered together, as the user asked: collection, snapshots from the clone, retirement, and documented questions. |
+| [156](#entry-test-feature-accept-publishing-full-source-graphs-478) | 2026-12-25 | test(feature): accept publishing full source graphs (#478) | product | - Full source graphs are accepted. James Mitchell approved the executable checks from their plain descriptions. |
 
 ---
 
@@ -4190,3 +4191,28 @@ The workspace could be published only by someone with a checkout of every source
 - Registering or granting a source now publishes its graph and cited lines as well as its ontology, and the governance and agent instructions say so.
 - `oxigraph` is a new development dependency, used only by tests.
 - A graph accepted before may now show as invalid if other RDF tools could not have read it.
+
+---
+
+<a id="entry-test-feature-accept-publishing-full-source-graphs-478"></a>
+
+## Entry 156 — 2026-12-25 — test(feature): accept publishing full source graphs (#478)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The feature was built and merged in #497. Earlier features ran their deployed acceptance on this public template, which has no sources, so for this one that would have shown almost nothing. No real division copy was available.
+
+## Decision
+
+- Full source graphs are accepted. James Mitchell approved the executable checks from their plain descriptions.
+- Deployed acceptance used a temporary private division and three temporary private sources with invented data, not the template.
+- That run is kept as a repeatable script. It deletes only repositories it created, and only when told to.
+- Automatic merging and App-granted sources are accepted on the evidence of the local checks, because the temporary division had no GitHub Apps.
+
+## Consequences
+
+- A steward can check any upgraded division with one read-only command.
+- The first division with both GitHub Apps should run that command after its first sync, because that is the first time automatic merging of graphs happens on GitHub.
+- The workspace gap check now covers a retired source whose repository is gone.
