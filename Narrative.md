@@ -158,6 +158,11 @@ This document records what was asked, what was decided, why, and what followed.
 | [148](#entry-feat-usage-projection-increment-4-trusted-user-relaxations-446) | 2026-12-21 | feat: usage projection increment 4, trusted-user relaxations (#446) | product | Filter uncovered evidence through a loader option only the projector uses, so the projection publishes what is verified and covered while C4 views keep their stricter rule. |
 | [149](#entry-user-usage-projection-runbook-guide-and-acceptance-441) | 2026-12-21 | User: usage projection runbook, guide and acceptance (#441) | product | Acceptance follows the relationship master list precedent: every walkthrough step with an expected result is automated, in one local check per behaviour and quality attribute and a read-only deployed script. |
 | [150](#entry-docs-feature-vision-for-publishing-full-source-graphs-478) | 2026-12-25 | docs(feature): vision for publishing full source graphs (#478) | product | The built repository will collect the full graph of each source whose owner agrees, including inferred claims, coverage and the text the claims cite, and will be enough on its own to query and to deploy the workspace from. |
+| [151](#entry-docs-feature-amend-vision-to-import-graphs-like-ontologies-478) | 2026-12-25 | docs(feature): amend vision to import graphs like ontologies (#478) | product | This corrects `docs-feature-vision-for-publishing-full-source-graphs-478`. |
+| [152](#entry-docs-feature-behaviours-for-publishing-full-source-graphs-478) | 2026-12-25 | docs(feature): behaviours for publishing full source graphs (#478) | product | A graph arrives with its source's ontology, at the same commit and with no extra setting, and changes merge automatically. Only the lines that claims cite are collected, with the title and address of exported pages. |
+| [153](#entry-docs-feature-architecture-for-publishing-full-source-graphs-478) | 2026-12-25 | docs(feature): architecture for publishing full source graphs (#478) | product | - [ADR 0065](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/publish-full-source-graphs/architect/docs/adr/0065-collect-source-graphs-and-cited-lines-in-dist-graphs-nq.md): collect graphs and cited lines in a… |
+| [154](#entry-docs-feature-plan-for-publishing-full-source-graphs-478) | 2026-12-25 | docs(feature): plan for publishing full source graphs (#478) | product | - Snapshots come second, straight after collection, because they carry the most risk. Fixture commits change once, in I1, so the recorded C4 results must then stay byte-identical through I2. |
+| [155](#entry-feat-publish-full-source-graphs-478) | 2026-12-25 | feat: publish full source graphs (#478) | product | - The four planned increments are delivered together, as the user asked: collection, snapshots from the clone, retirement, and documented questions. |
 
 ---
 
@@ -4064,3 +4069,124 @@ The built repository will collect the full graph of each source whose owner agre
 ## Consequences
 
 Source text enters the built repository and stays in its Git history after an owner withdraws, so the existing usage consent cannot stand in for this agreement. ADR 0030, which keeps page text inside the signed-in workspace, will need revisiting. The built repository grows with every collected version, within GitHub's file and repository limits, and no large or Confluence graph has been measured yet. Left open for later phases: merge approval for graph changes, evidence outside covered areas, stale granted sources, size budgets and file layout, and whether the C4 command line also stops needing checkouts (#477).
+
+---
+
+<a id="entry-docs-feature-amend-vision-to-import-graphs-like-ontologies-478"></a>
+
+## Entry 151 — 2026-12-25 — docs(feature): amend vision to import graphs like ontologies (#478)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The accepted vision (`docs-feature-vision-for-publishing-full-source-graphs-478`, PR #485) asked for a separate owner agreement before a graph is collected, a withdrawal process, and attention to hosting size limits. The first draft of the behaviours showed the cost: about 12 of its 29 behaviours added governance or limits that ontology import does not have. The product owner then said that the team responsible for a built division repository will probably also own the contributing repositories, that source data is patchy, and that data sovereignty and lifecycle should not be emphasised.
+
+## Decision
+
+This corrects `docs-feature-vision-for-publishing-full-source-graphs-478`. A source's graph is imported the way its ontology is imported today: registering or granting the source is enough, and the graph and the lines it cites follow when the source has one. Whole files are not collected. There is no separate graph agreement or withdrawal. Retirement is kept, but small: a steward marks a source as retired, and its last imported data stays. Size limits are out of scope until there is enough data to justify changing how it is stored. The rest of the vision stands: the full graph, answers from a clone, and a workspace built from the division repository alone.
+
+## Consequences
+
+The feature becomes mostly an extension of the existing import, with fewer behaviours to build. Existing divisions will start collecting graphs and cited lines at their first sync after upgrading, without a further setting. UsageConsent still governs `dist/usage.json`, although the same claims will also be in the collected graph. If a division ever takes in sources from owners who need more control, that will need a new decision.
+
+---
+
+<a id="entry-docs-feature-behaviours-for-publishing-full-source-graphs-478"></a>
+
+## Entry 152 — 2026-12-25 — docs(feature): behaviours for publishing full source graphs (#478)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The amended vision asks for each source's full graph to be imported the way its ontology is, and for the division repository to be enough to query and to deploy the workspace from. Three existing rules stood in the way. One citation outside a source's covered areas stops a whole workspace snapshot. A registered source that has gone breaks the build until it is removed. The snapshot build needs a checkout of every source. The demo sources also have no denotations or reviewed links, so they could not prove questions that join sources.
+
+## Decision
+
+A graph arrives with its source's ontology, at the same commit and with no extra setting, and changes merge automatically. Only the lines that claims cite are collected, with the title and address of exported pages. Evidence outside covered areas is kept and marked. A missing or broken graph is shown with its status and reason and never blocks an ontology, and no older graph stands in for a broken one. The workspace snapshot builds from the division repository alone. A steward can retire a source, which keeps its last imported data until a steward un-retires it. Six fixed questions, on a linked version of the demo sources, prove the result before and after a source is retired. Rejected: collecting whole cited files, as more than is needed; refusing or filtering graphs with uncovered evidence; keeping the last valid graph when a new one is broken; and showing graph counts and coverage in the catalog.
+
+## Consequences
+
+After import, the division repository can no longer recompute a cited file's fingerprint, because it holds only the cited lines. The import checks it, and it still identifies the file. The workspace snapshot carries whole files today, so that part of its format has to change. A careless commit can remove a source's graph from the current release until it is fixed. The C4 command line still needs source checkouts, so it cannot run on a division with a source that has gone (#477). Where graphs, cited text and retirement are recorded is left to the architect.
+
+---
+
+<a id="entry-docs-feature-architecture-for-publishing-full-source-graphs-478"></a>
+
+## Entry 153 — 2026-12-25 — docs(feature): architecture for publishing full source graphs (#478)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The behaviours ask for each source's full graph and the lines its claims cite to be in the division repository, and for workspace snapshots to be built from that repository alone. Today a snapshot needs a checkout of every source and carries each cited file whole. The runtime uses those files only to count lines, read cited lines by number, and read an exported page's title and address. The C4 command line shares the same loader and the same dependency (#477).
+
+## Decision
+
+- [ADR 0065](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/publish-full-source-graphs/architect/docs/adr/0065-collect-source-graphs-and-cited-lines-in-dist-graphs-nq.md): collect graphs and cited lines in a new generated file, `dist/graphs.nq`, and leave `dist/combined.nq` unchanged. Rejected: adding graphs to `combined.nq`, and one file per source.
+- [ADR 0066](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/publish-full-source-graphs/architect/docs/adr/0066-read-each-source-graph-once-while-its-checkout-is-open.md): read each graph once, from the same open checkout as the ontology, and share it with the usage projection. Content problems become status and never stop the build. Lines that C4 bindings cite are collected too.
+- [ADR 0067](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/publish-full-source-graphs/architect/docs/adr/0067-build-snapshots-from-the-division-repository-alone.md): build snapshots from the division repository alone. Bundles carry a copy of each cited file with its uncited lines empty, so the bundle format and the runtime stay as they are. The C4 command line uses the same loader. Rejected: a new bundle role, which would need runtime changes, and keeping checkouts as a fallback.
+- [ADR 0068](https://github.com/jamiemitchellconsultants/division-ontology/blob/feature/publish-full-source-graphs/architect/docs/adr/0068-retire-sources-by-a-list-in-sources-json.md): retire sources through a `retired` list in `sources.json`, which covers registered and granted sources under existing steward approval.
+
+## Consequences
+
+Deploying the workspace needs only a clone of the division repository, and no image, migration or infrastructure change. The approach was tried on two fixture divisions with the command-line impact engine: nine searches, traces and views gave identical results from whole files and from the emptied copies. The deployed workspace has not been tested with it yet. A division upgrades by merging the template change, letting one sync run, and then publishing a snapshot. Cited lines are now in the division repository as well as the signed-in workspace, which changes one consequence of ADR 0030. The C4 impact corpus has to be re-recorded once, because the catalog gains fields. C4 views and impact now accept graphs with evidence outside covered areas, and show it as a gap.
+
+---
+
+<a id="entry-docs-feature-plan-for-publishing-full-source-graphs-478"></a>
+
+## Entry 154 — 2026-12-25 — docs(feature): plan for publishing full source graphs (#478)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The architecture (ADRs 0065 to 0068) settles what to build. The plan had to choose an order that leaves the division working after every increment, and to prove that moving snapshots off source checkouts changes no result. Building the design in a scratch copy first showed several things that reading alone had missed.
+
+## Decision
+
+- Snapshots come second, straight after collection, because they carry the most risk. Fixture commits change once, in I1, so the recorded C4 results must then stay byte-identical through I2. A recording of today's demo snapshot is made before any other change, as a second proof.
+- Carrying a stale source's graph is in I1, because otherwise the first stale source would lose its graph.
+- The wording about what registering a source publishes ships in I1, with the first published graphs.
+- Impact assessment's rule that cited page text never reaches `dist/` is narrowed: it may appear in `dist/graphs.nq` and in no other published file.
+- An inspected file still needs its own source's checkout, slightly more often than ADR 0067 says (#494).
+- A steward can still withdraw a retired registered source's usage consent.
+- Each task runs its own tests. The full suite runs once at the end of each increment, and the increments are built one after the other in one run, as the user asked.
+
+## Consequences
+
+- The impact corpus is re-recorded once, in its own commit, with a script that proves only commits and digests changed.
+- `oxigraph` becomes a development dependency, used only by tests.
+- The C4 command line stops needing every source checkout (#477). That issue stays open until the build merges.
+- The workspace smoke test already fails on `main`, before and without this feature. It is tracked in #493, and the plan has its own check of a running workspace.
+
+---
+
+<a id="entry-feat-publish-full-source-graphs-478"></a>
+
+## Entry 155 — 2026-12-25 — feat: publish full source graphs (#478)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The workspace could be published only by someone with a checkout of every source, one source with a bad citation stopped the whole snapshot, and a source's knowledge disappeared with its repository. The accepted architecture (ADRs 0065 to 0068) collects graphs while each source is open and builds everything else from this repository. An independent review of the finished build found that one relative address in one source's graph could make the shared file unreadable for every source.
+
+## Decision
+
+- The four planned increments are delivered together, as the user asked: collection, snapshots from the clone, retirement, and documented questions.
+- A relative address in a graph resolves against the source's namespace, as the ontology import already does.
+- A graph with an address or language tag that other RDF tools refuse, or with an RDF 1.2 triple term, is `invalid` on its own, so it cannot damage the shared file.
+- The reason for an invalid graph names the file and the citation, because it is now published.
+- Cited page text may appear in `dist/graphs.nq` and in no other published file. This narrows the impact assessment rule that it never reaches `dist/`.
+- Usage withdrawn from a retired source returns only when the source is un-retired and read again.
+
+## Consequences
+
+- Whoever deploys the workspace needs only a clone of the division repository. `--checkout` is gone from the workspace commands.
+- A division commit from before this feature cannot be made into a snapshot. Its next sync has to run first.
+- Registering or granting a source now publishes its graph and cited lines as well as its ontology, and the governance and agent instructions say so.
+- `oxigraph` is a new development dependency, used only by tests.
+- A graph accepted before may now show as invalid if other RDF tools could not have read it.
