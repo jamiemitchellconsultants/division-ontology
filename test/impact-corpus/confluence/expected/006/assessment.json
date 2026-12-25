@@ -5,8 +5,8 @@
   "assessor": "",
   "pins": {
     "snapshotId": {
-      "catalogCommit": "13c91eac591164b5c6cb8b25c5cf940df293d47e",
-      "catalogSha256": "fc532b8afa036c400067de674d16066446567fe5ee89290faa7e0281b5727abe",
+      "catalogCommit": "cc8f445e00e8e0e006a8be375fdf16b7fd5fb7d3",
+      "catalogSha256": "61da40b072da9783275347242ba7f89e13983aff8d2a21a366147aa428e82931",
       "sources": [
         {
           "id": "fixture/operations",
@@ -22,7 +22,7 @@
       "status": "none"
     },
     "registry": {
-      "commit": "13c91eac591164b5c6cb8b25c5cf940df293d47e",
+      "commit": "cc8f445e00e8e0e006a8be375fdf16b7fd5fb7d3",
       "digests": {
         "mappings": "348327c19705e40b1fdb3036c5e5fc033cd278133cc7bbfbdac4961df2f5c2c9",
         "bindings": "8b9f67aab692f50b53b67407fc6197303537b8018395e13071524d599d7c8724"

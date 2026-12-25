@@ -5,8 +5,8 @@
   "assessor": "",
   "pins": {
     "snapshotId": {
-      "catalogCommit": "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
-      "catalogSha256": "c1619c89d9084c23942175747fbc8f621eca046e46ea58cd33f14ac2cea7bdce",
+      "catalogCommit": "08983bb41a280980983b6e42584115f0788d8f04",
+      "catalogSha256": "dbce4fa5428ffe5bcaaa29fbad3201be085bc06446801eca294fcc757d419b3c",
       "sources": [
         {
           "id": "fixture/claims",
@@ -20,11 +20,11 @@
     },
     "masterList": {
       "status": "listed",
-      "catalogCommit": "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+      "catalogCommit": "08983bb41a280980983b6e42584115f0788d8f04",
       "sha256": "649981f0d27e975b7c0d78aa09173d3685d6369b59e8507871815cc9c4d21b4d"
     },
     "registry": {
-      "commit": "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+      "commit": "08983bb41a280980983b6e42584115f0788d8f04",
       "digests": {
         "mappings": "348327c19705e40b1fdb3036c5e5fc033cd278133cc7bbfbdac4961df2f5c2c9",
         "bindings": "8b9f67aab692f50b53b67407fc6197303537b8018395e13071524d599d7c8724"

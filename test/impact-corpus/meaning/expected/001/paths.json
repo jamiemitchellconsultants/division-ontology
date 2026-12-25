@@ -1,7 +1,7 @@
 {
   "snapshotId": {
-    "catalogCommit": "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
-    "catalogSha256": "c1619c89d9084c23942175747fbc8f621eca046e46ea58cd33f14ac2cea7bdce",
+    "catalogCommit": "08983bb41a280980983b6e42584115f0788d8f04",
+    "catalogSha256": "dbce4fa5428ffe5bcaaa29fbad3201be085bc06446801eca294fcc757d419b3c",
     "sources": [
       {
         "id": "fixture/claims",
@@ -13,10 +13,10 @@
       }
     ]
   },
-  "registryCommit": "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+  "registryCommit": "08983bb41a280980983b6e42584115f0788d8f04",
   "masterList": {
     "status": "listed",
-    "catalogCommit": "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+    "catalogCommit": "08983bb41a280980983b6e42584115f0788d8f04",
     "sha256": "649981f0d27e975b7c0d78aa09173d3685d6369b59e8507871815cc9c4d21b4d"
   },
   "notFollowed": [
@@ -175,7 +175,7 @@
       ]
     },
     {
-      "id": "83ea5598ecf10927441bca8ab9bb3c40944b2e789224ff94b7f28d9a15ba35e5",
+      "id": "c1490a011ecfc1f16a808f79376c83d9bc5a19aa260621165bc0a51ab799e445",
       "steps": [
         {
           "type": "reviewedLinkCrossing",
@@ -202,12 +202,12 @@
               "relation": "exact"
             }
           ],
-          "catalogCommit": "2359dc06ecb6b24835b2e27619b813a71bb54b2f"
+          "catalogCommit": "08983bb41a280980983b6e42584115f0788d8f04"
         }
       ]
     },
     {
-      "id": "c4d4fb6c74a850ff7c5a4c9a687d4806c0affb21099b10728d99658340ea04a4",
+      "id": "9c63c00738769b9f8c2779fb47c2ef508dbeb7c238c41d6e45c42cec13260b54",
       "steps": [
         {
           "type": "reviewedLinkCrossing",
@@ -234,7 +234,7 @@
               "relation": "exact"
             }
           ],
-          "catalogCommit": "2359dc06ecb6b24835b2e27619b813a71bb54b2f"
+          "catalogCommit": "08983bb41a280980983b6e42584115f0788d8f04"
         },
         {
           "type": "assertion",

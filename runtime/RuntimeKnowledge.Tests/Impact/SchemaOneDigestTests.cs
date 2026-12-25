@@ -10,7 +10,7 @@ namespace RuntimeKnowledge.Tests.Impact;
 public sealed class SchemaOneDigestTests
 {
     // The digest the Node pilot printed for this record: sha256 of its canonical JSON and a newline.
-    private const string PilotDigest = "107de59f11e60f2cc46e8e8449193671e18e607a0f433f3d8aa1a25171fb6d90";
+    private const string PilotDigest = "c56d8c26084cf900e5ccbcbc01a333a42e121d2c310e358fa2814f5d717ce530";
 
     [Fact]
     public void A_schema_1_record_keeps_the_pilots_digest_in_render_and_feedback()        // B37 (PR #220 review 19)

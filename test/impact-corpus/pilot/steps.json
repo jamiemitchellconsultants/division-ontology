@@ -3,9 +3,9 @@
     "argv": [
       "search",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -20,15 +20,15 @@
     "files": [
       "candidates.json"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   },
   {
     "argv": [
       "search",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -43,15 +43,15 @@
     "files": [
       "candidates.json"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   },
   {
     "argv": [
       "search",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -66,15 +66,15 @@
     "files": [
       "candidates.json"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   },
   {
     "argv": [
       "paths",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -89,15 +89,15 @@
     "files": [
       "paths.json"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   },
   {
     "argv": [
       "paths",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -114,15 +114,15 @@
     "files": [
       "paths.json"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   },
   {
     "argv": [
       "paths",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -137,15 +137,15 @@
     "files": [
       "paths.json"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   },
   {
     "argv": [
       "view",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -163,15 +163,15 @@
       "view-context.json",
       "view-context.md"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   },
   {
     "argv": [
       "view",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -189,15 +189,15 @@
       "view-container.json",
       "view-container.md"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   },
   {
     "argv": [
       "view",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -215,15 +215,15 @@
       "view-component.json",
       "view-component.md"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   },
   {
     "argv": [
       "view",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -241,15 +241,15 @@
       "view-code.json",
       "view-code.md"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   },
   {
     "argv": [
       "view",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -267,15 +267,15 @@
       "view-container.json",
       "view-container.md"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   },
   {
     "argv": [
       "view",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -295,15 +295,15 @@
       "view-code.json",
       "view-code.md"
     ],
-    "manifest": "0c7838b7bdb223fa78afb33675c65dc7195e4713eade663851c974927a9511d4"
+    "manifest": "66d0ec907a0e702cc9325a80a89559e071fdb91f9fdb2f284c6b1d750bb5032b"
   },
   {
     "argv": [
       "assessment-init",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -320,15 +320,15 @@
     "files": [
       "assessment.json"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   },
   {
     "argv": [
       "assessment-render",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -343,15 +343,15 @@
     "files": [
       "assessment.md"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   },
   {
     "argv": [
       "feedback-render",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -368,15 +368,15 @@
     "files": [
       "feedback.md"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   },
   {
     "argv": [
       "assessment-render",
       "--catalog-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--registry-commit",
-      "e63348017b778e678b0c349160b8ec2bbc659ff5",
+      "d4f504885676dbf2882ab6967eb11aab4ac1a870",
       "--checkout",
       "$checkout:fixture/Alpha",
       "--checkout",
@@ -391,6 +391,6 @@
     "files": [
       "assessment.md"
     ],
-    "manifest": "55727934017e199531832324b45631940104a117e8b1ab32b87ca525f49b535a"
+    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
   }
 ]

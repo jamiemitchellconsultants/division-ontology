@@ -1,7 +1,7 @@
 {
   "snapshotId": {
-    "catalogCommit": "e63348017b778e678b0c349160b8ec2bbc659ff5",
-    "catalogSha256": "c90d3acfa72250b00fc49921e67e37ca60767fc63956931c1f09186fcc920d0d",
+    "catalogCommit": "d4f504885676dbf2882ab6967eb11aab4ac1a870",
+    "catalogSha256": "f1dcbfe4284a2806d5b672889f6a1431a81fc0bdf534bd04b38ea70982df6b35",
     "sources": [
       {
         "id": "fixture/Alpha",
@@ -13,7 +13,7 @@
       }
     ]
   },
-  "registryCommit": "e63348017b778e678b0c349160b8ec2bbc659ff5",
+  "registryCommit": "d4f504885676dbf2882ab6967eb11aab4ac1a870",
   "coverage": [
     {
       "sourceId": "fixture/Alpha",

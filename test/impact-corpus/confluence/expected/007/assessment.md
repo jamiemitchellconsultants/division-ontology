@@ -3,12 +3,12 @@
 Raise the expense approval threshold 
 
 Assessor: Analyst A
-Snapshot: 13c91eac591164b5c6cb8b25c5cf940df293d47e
+Snapshot: cc8f445e00e8e0e006a8be375fdf16b7fd5fb7d3
 Source fixture/operations: 0c986d6944c5abdbf0c45252e280731f2c2f19cd
 Source fixture/policies: f3477a0bf5dee574afb7248a6ac3bbe9e31f6326
 Relationship master list: none
-C4 registry: 13c91eac591164b5c6cb8b25c5cf940df293d47e (mappings sha256 348327c19705e40b1fdb3036c5e5fc033cd278133cc7bbfbdac4961df2f5c2c9, bindings sha256 8b9f67aab692f50b53b67407fc6197303537b8018395e13071524d599d7c8724)
-Assessment digest: 630bfc3ca6ace101b2cedddeb339d107b5eaa69ec70aa4294fcb31c829ce2879
+C4 registry: cc8f445e00e8e0e006a8be375fdf16b7fd5fb7d3 (mappings sha256 348327c19705e40b1fdb3036c5e5fc033cd278133cc7bbfbdac4961df2f5c2c9, bindings sha256 8b9f67aab692f50b53b67407fc6197303537b8018395e13071524d599d7c8724)
+Assessment digest: 8698f576e00148e3ab888283672ef31275e68fa1b7de1f5f8d97ea56b8408370
 
 ## Confirmed leads
 - fixture/policies: https://example.test/policies/graph#expense-policy — Expense policy

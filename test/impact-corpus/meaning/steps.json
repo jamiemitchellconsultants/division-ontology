@@ -3,9 +3,9 @@
     "argv": [
       "search",
       "--catalog-commit",
-      "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+      "08983bb41a280980983b6e42584115f0788d8f04",
       "--registry-commit",
-      "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+      "08983bb41a280980983b6e42584115f0788d8f04",
       "--checkout",
       "$checkout:fixture/claims",
       "--checkout",
@@ -20,15 +20,15 @@
     "files": [
       "candidates.json"
     ],
-    "manifest": "9be9fe05ea5d990f7786a317fecf0e04a8a66b81c5326f66294fa1ee58f79c3a"
+    "manifest": "33d8a7a702b7dbf59016c10c02285209e3b87b226180ac4054ee989864e5f4f4"
   },
   {
     "argv": [
       "paths",
       "--catalog-commit",
-      "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+      "08983bb41a280980983b6e42584115f0788d8f04",
       "--registry-commit",
-      "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+      "08983bb41a280980983b6e42584115f0788d8f04",
       "--checkout",
       "$checkout:fixture/claims",
       "--checkout",
@@ -43,15 +43,15 @@
     "files": [
       "paths.json"
     ],
-    "manifest": "9be9fe05ea5d990f7786a317fecf0e04a8a66b81c5326f66294fa1ee58f79c3a"
+    "manifest": "33d8a7a702b7dbf59016c10c02285209e3b87b226180ac4054ee989864e5f4f4"
   },
   {
     "argv": [
       "assessment-init",
       "--catalog-commit",
-      "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+      "08983bb41a280980983b6e42584115f0788d8f04",
       "--registry-commit",
-      "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+      "08983bb41a280980983b6e42584115f0788d8f04",
       "--checkout",
       "$checkout:fixture/claims",
       "--checkout",
@@ -68,15 +68,15 @@
     "files": [
       "assessment.json"
     ],
-    "manifest": "9be9fe05ea5d990f7786a317fecf0e04a8a66b81c5326f66294fa1ee58f79c3a"
+    "manifest": "33d8a7a702b7dbf59016c10c02285209e3b87b226180ac4054ee989864e5f4f4"
   },
   {
     "argv": [
       "assessment-render",
       "--catalog-commit",
-      "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+      "08983bb41a280980983b6e42584115f0788d8f04",
       "--registry-commit",
-      "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+      "08983bb41a280980983b6e42584115f0788d8f04",
       "--checkout",
       "$checkout:fixture/claims",
       "--checkout",
@@ -91,15 +91,15 @@
     "files": [
       "assessment.md"
     ],
-    "manifest": "9be9fe05ea5d990f7786a317fecf0e04a8a66b81c5326f66294fa1ee58f79c3a"
+    "manifest": "33d8a7a702b7dbf59016c10c02285209e3b87b226180ac4054ee989864e5f4f4"
   },
   {
     "argv": [
       "paths",
       "--catalog-commit",
-      "5ee008b53c367a315d3300e1b00a67f17bc00708",
+      "476e90bbc09f3317977e79c900debd92851c3061",
       "--registry-commit",
-      "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+      "08983bb41a280980983b6e42584115f0788d8f04",
       "--checkout",
       "$checkout:fixture/claims",
       "--checkout",
@@ -114,15 +114,15 @@
     "files": [
       "paths.json"
     ],
-    "manifest": "35333d2f76216861f52a1d3816dd24fe18768b1ebb68cbc2fa221717372c5b15"
+    "manifest": "1dc4576241ec650b7b6b0c8aa2abf2086d65c93abb2517451877cbfe85990819"
   },
   {
     "argv": [
       "paths",
       "--catalog-commit",
-      "e46a878e843311b045bb42b37472131b3dedb860",
+      "2b0b61c394ae8ae5c6d3f652a7cf32bb7223e9f9",
       "--registry-commit",
-      "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+      "08983bb41a280980983b6e42584115f0788d8f04",
       "--checkout",
       "$checkout:fixture/claims",
       "--checkout",

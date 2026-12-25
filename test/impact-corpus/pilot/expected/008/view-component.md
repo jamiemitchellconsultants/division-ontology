@@ -1,8 +1,8 @@
 # C4 component view
 
-Catalog commit: `e63348017b778e678b0c349160b8ec2bbc659ff5`
-Registry commit: `e63348017b778e678b0c349160b8ec2bbc659ff5`
-View digest: 840b723633454cbb2de62547222907e6d331aa3506c4de098c97ad91269b2750
+Catalog commit: `d4f504885676dbf2882ab6967eb11aab4ac1a870`
+Registry commit: `d4f504885676dbf2882ab6967eb11aab4ac1a870`
+View digest: f9e92056d30b011498e77ae48a7aa4ee382963e3e4c7cb5644a3362beeb86538
 
 ```mermaid
 flowchart LR

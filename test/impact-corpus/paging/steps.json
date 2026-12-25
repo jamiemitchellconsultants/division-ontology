@@ -3,9 +3,9 @@
     "argv": [
       "search",
       "--catalog-commit",
-      "3b10f42c582cfde494481f47f7236a868b18088b",
+      "7c20723119c3f8cdd50e0c5e191549254fe650e4",
       "--registry-commit",
-      "3b10f42c582cfde494481f47f7236a868b18088b",
+      "7c20723119c3f8cdd50e0c5e191549254fe650e4",
       "--checkout",
       "$checkout:fixture/paging",
       "--output",
@@ -18,6 +18,6 @@
     "files": [
       "candidates.json"
     ],
-    "manifest": "6150cf3fedbdf81fb4217265689944b9147eb0b98dfdf5b06473c40ba2f35d18"
+    "manifest": "6dc0b8542e6d77f52d51c6f359a00330eab5c985fe774591b959b93c4161ed3b"
   }
 ]
