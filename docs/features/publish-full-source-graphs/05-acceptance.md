@@ -119,7 +119,8 @@ The deployed check was also run on `f9f7314`, before `graphs.nq` was published. 
 
 Run on 25 December 2026 on `M5MBP.local` with Node v26.7.0, by Claude (automated).
 
-- **Acceptance checks:** all 23 pass. The repository suite passes, 677 tests in 92 files, and so do the four earlier acceptance suites, 106 checks. These ran before this phase was committed, so the formal run on a clean tree is still to do.
+- **Formal run:** `npm run --silent acceptance:graphs` at `a3945c1`, `Working tree: clean`. All 23 acceptance checks passed, and it ended with `PASS — repository tests and full source graphs B1–B19, Q1–Q3`.
+- **Earlier acceptance suites:** all four still pass, 106 checks.
 - **Workspace check:** pass. The page showed `evidence-uncovered`, `graph-unavailable` and `source-retired`, and the retired source's graph opened.
 - **`smoke.sh`:** pass on `a182aaa`, run by James Mitchell.
 
@@ -154,7 +155,7 @@ Run on 25 December 2026 on `M5MBP.local` with Node v26.7.0, by Claude (automated
 
 Run on 25 December 2026 from `M5MBP.local`, by Claude (automated), with James Mitchell's approval to create the repositories.
 
-**Environment.** Four temporary private repositories on GitHub under `jamiemitchellconsultants`, holding only the invented test data: `source-graphs-acceptance-division`, made from this template, and `-ecommerce`, `-warehouse` and `-accounting`. The division has no GitHub Apps, so `dist/` was built and merged by hand, as the [runbook](05-runbook.md#upgrade-a-division) describes for that case.
+**Environment.** Four temporary private repositories on GitHub under `jamiemitchellconsultants`, holding only the invented test data: `source-graphs-acceptance-division`, made from this template, and `-ecommerce`, `-warehouse` and `-accounting`. The run itself deleted Warehouse, and James Mitchell approved deleting the other three once the results were recorded. The division has no GitHub Apps, so `dist/` was built and merged by hand, as the [runbook](05-runbook.md#upgrade-a-division) describes for that case.
 
 `source-graphs-deployed-run.mjs run` passed every step:
 
