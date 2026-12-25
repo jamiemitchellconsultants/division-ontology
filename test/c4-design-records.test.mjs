@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { withPilotFixture } from './fixtures/c4/fixture-repos.mjs';
 import { loadSnapshot } from '../src/c4/snapshot.mjs';
+import { loadSourceGraph } from '../src/c4/graph.mjs';
 
 const source = 'fixture/Alpha';
 const kit = 'https://ontology-kit.dev/schema#';
@@ -55,11 +56,11 @@ function writeDesign(f, path, mutate = turtle => turtle) {
   return { pin: f.commitSource(source, 'Design graph'), blobId };
 }
 
-function catalogAt(f, pin) {
+async function catalogAt(f, pin) {
   const catalog = JSON.parse(f.readDivision('dist/catalog.json'));
   catalog.sources.find(row => row.id === source).commit = pin;
   f.writeDivision('dist/catalog.json', JSON.stringify(catalog));
-  return { ...f, catalogCommit: f.commitDivision('Pin C4 test source') };
+  return { ...f, catalogCommit: await f.publishDivision('Pin C4 test source') };
 }
 
 function replace(text, needle, value) {
@@ -84,9 +85,9 @@ function routes(graph, target) {
   return found.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 }
 
-test('preserves design provenance and both routes from the pinned config and graph', () => withPilotFixture(f => {
+test('preserves design provenance and both routes from the pinned config and graph', () => withPilotFixture(async f => {
   const { pin, blobId } = writeDesign(f, litePath);
-  const input = catalogAt(f, pin);
+  const input = await catalogAt(f, pin);
   const later = writeDesign(f, fullPath, text => replace(text, 'payments#B1 Confirm payment', 'payments#B1 Reworded payment'));
   assert.notEqual(later.pin, pin);
   const imported = loadSnapshot(input).sources.get(source);
@@ -141,6 +142,7 @@ for (const [name, needle, value, error] of [
 ]) {
   test('rejects ' + name, () => withPilotFixture(f => {
     const { pin } = writeDesign(f, litePath, text => replace(text, needle, value));
-    assert.throws(() => loadSnapshot(catalogAt(f, pin)), error);
+    const config = JSON.parse(f.readSource(source, 'ontology.config.json'));
+    assert.throws(() => loadSourceGraph({ checkout: f.checkouts.get(source), commit: pin, config }), error);
   }));
 }

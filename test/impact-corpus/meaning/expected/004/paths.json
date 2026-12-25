@@ -1,7 +1,7 @@
 {
   "snapshotId": {
-    "catalogCommit": "5ee008b53c367a315d3300e1b00a67f17bc00708",
-    "catalogSha256": "2d56ec0c1c0b145e41a447e939e4e099e6b9b7deb61c9eda015ad34b308283b7",
+    "catalogCommit": "476e90bbc09f3317977e79c900debd92851c3061",
+    "catalogSha256": "2499965e944ec8e7ad505304fbd6371ded8e8c15ee1e8f5614079d13ae017f04",
     "sources": [
       {
         "id": "fixture/claims",
@@ -13,10 +13,10 @@
       }
     ]
   },
-  "registryCommit": "2359dc06ecb6b24835b2e27619b813a71bb54b2f",
+  "registryCommit": "08983bb41a280980983b6e42584115f0788d8f04",
   "masterList": {
     "status": "listed",
-    "catalogCommit": "5ee008b53c367a315d3300e1b00a67f17bc00708",
+    "catalogCommit": "476e90bbc09f3317977e79c900debd92851c3061",
     "sha256": "649981f0d27e975b7c0d78aa09173d3685d6369b59e8507871815cc9c4d21b4d"
   },
   "notFollowed": [

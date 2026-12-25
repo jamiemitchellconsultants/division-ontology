@@ -1,7 +1,7 @@
 {
   "snapshotId": {
-    "catalogCommit": "7442de3a6a7929f51124be38bff0f7709207a9ef",
-    "catalogSha256": "2fc3c39350ea78f61dae69492a4cce25ceedbacbd30e782e0deb17884486cc45",
+    "catalogCommit": "62a8a3e59b073bb8ed2675265910990f71ef8036",
+    "catalogSha256": "0411b0fd483bdd35f408ee80064b170b18d6215da41990c29ac97a2d3644b665",
     "sources": [
       {
         "id": "fixture/accounting",
@@ -17,7 +17,7 @@
       }
     ]
   },
-  "registryCommit": "7442de3a6a7929f51124be38bff0f7709207a9ef",
+  "registryCommit": "62a8a3e59b073bb8ed2675265910990f71ef8036",
   "registryDigests": {
     "mappings": "b87d7fdd5be83580e08bd99d4738acd72c86aafd8f154caee8841c7710914ee3",
     "bindings": "a753a44dfc3e2f49aaa8d0ed059a5b82257771a41961a578ccf06fa8521232eb"

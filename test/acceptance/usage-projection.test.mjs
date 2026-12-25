@@ -164,11 +164,11 @@ test('B10: decisions are carried as records in every design status', async () =>
     }
   }));
 
-test('B11: usage is off by default and an unconsented graph is never read', async () => withSteward(
+test('B11: usage is off by default, and an unconsented graph is read only to collect it', async () => withSteward(
   { registered: [[REG, {}, notTurtle]], granted: [[GRANTED, notTurtle]] }, ({ entry, lines }) => {
     assert.deepEqual(pick(entry(REG)), { status: 'not-published', reason: 'consent-absent', stale: false });
     assert.deepEqual(pick(entry(GRANTED)), { status: 'not-published', reason: 'consent-absent', stale: false });
-    assert.deepEqual(lines, [], 'neither invalid graph was loaded');
+    assert.ok(lines.every((line) => /: graph-invalid: /.test(line)), 'only collection reports the graphs (publish-full-source-graphs#B18)');
   }));
 
 test('B12: a registered source opts in through its steward-reviewed registration, after owner confirmation', async () => {

@@ -31,7 +31,7 @@ test('a mapping with the wrong node kind is unresolved', async () => {
   const ttl=f.readSource(id,'graph/manifest.ttl').replace('ontology-kit.dev/schema#system>', 'ontology-kit.dev/schema#component>');
   f.writeSource(id,'graph/manifest.ttl',ttl); const sourceCommit=f.commitSource(id,'change kind');
   const catalog=JSON.parse(f.readDivision('dist/catalog.json')); catalog.sources[0].commit=sourceCommit;
-  f.writeDivision('dist/catalog.json',JSON.stringify(catalog)); const catalogCommit=f.commitDivision('new snapshot');
+  f.writeDivision('dist/catalog.json',JSON.stringify(catalog)); const catalogCommit=await f.publishDivision('new snapshot');
   const r=loadRegistries({...f,snapshot:loadSnapshot({...f,catalogCommit})});
   assert.equal(r.mappings.length,0); assert.ok(r.gaps.length);
  });

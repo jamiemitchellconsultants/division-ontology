@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { projectSourceUsage, registeredConsent } from '../src/usage.mjs';
+import { projectUsage } from './fixtures/usage/project.mjs';
 import { assembleProjection, validateProjection } from '../src/usage-format.mjs';
 import { G, KIT, SECRET_CONTENT, SECRET_DEFINITION, blobId, createGraphSource, kitLineCount, usageGraphFiles } from './fixtures/usage/source-graph.mjs';
 
@@ -10,7 +11,7 @@ let source;
 let usage;
 test.before(() => {
   source = createGraphSource(files);
-  usage = projectSourceUsage({ checkout: source.dir, commit: source.commit, consent: { ok: true } });
+  usage = projectUsage({ checkout: source.dir, commit: source.commit, consent: { ok: true } });
 });
 test.after(() => source.cleanup());
 
@@ -32,13 +33,13 @@ test('B25: any other registered value is consent-invalid, with a warning naming 
 
 test('B25: consent warnings go to the build log before the graph is considered', () => {
   const lines = [];
-  const result = projectSourceUsage({ checkout: '/nonexistent', commit: 'not-a-commit', consent: registeredConsent({ publishUsage: 'yes' }), log: (line) => lines.push(line) });
+  const result = projectSourceUsage({ collected: null, consent: registeredConsent({ publishUsage: 'yes' }), log: (line) => lines.push(line) });
   assert.equal(result.reason, 'consent-invalid');
   assert.deepEqual(lines, ['consent-invalid: publishUsage in sources.json must be true or false, not a string']);
 });
 
 test('B11: without consent the graph is not read', () => {
-  const result = projectSourceUsage({ checkout: '/nonexistent', commit: 'not-a-commit', consent: { ok: false, reason: 'consent-invalid' } });
+  const result = projectSourceUsage({ collected: null, consent: { ok: false, reason: 'consent-invalid' } });
   assert.deepEqual(result, { status: 'not-published', reason: 'consent-invalid', leftOut: null, nodes: [], records: [] });
 });
 

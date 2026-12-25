@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { listAtCommit, readAtCommit } from '../c4/git.mjs';
+import { citedExtract } from '../c4/extract.mjs';
+import { readAtCommit } from '../c4/git.mjs';
 import { coverageGaps } from '../c4/graph.mjs';
 import { loadRegistries } from '../c4/registry.mjs';
 import { loadSnapshot } from '../c4/snapshot.mjs';
@@ -133,8 +134,8 @@ function project(snapshot, registry) {
     gaps: gaps.sort((a, b) => compare(JSON.stringify(ordered(a)), JSON.stringify(ordered(b)))) };
 }
 
-export function buildBundle({ divisionRoot, catalogCommit, registryCommit = null, checkouts }) {
-  const snapshot = loadSnapshot({ divisionRoot, catalogCommit, checkouts });
+export function buildBundle({ divisionRoot, catalogCommit, registryCommit = null }) {
+  const snapshot = loadSnapshot({ divisionRoot, catalogCommit });
   if (snapshot.catalog.schemaVersion !== 1) throw new Error('unsupported catalog schema');
   const registry = registryCommit ? loadRegistries({ divisionRoot, registryCommit, snapshot }) : null;
   const files = new Map();
@@ -155,19 +156,11 @@ export function buildBundle({ divisionRoot, catalogCommit, registryCommit = null
   include('sourceInventory', 'division-core', 'sources.json', pinnedBytes(divisionRoot, catalogCommit, 'sources.json'));
   const sources = [];
   for (const source of snapshot.sources.values()) {
-    const { id, commit, checkout, config, graphState } = source;
+    const { id, commit, graphState } = source;
     const available = graphState.status === 'available';
     sources.push({ id, commit, graphSchemaVersion: available ? graphState.schemaVersion : null, graphStatus: graphState.status });
-    include('graphConfig', id, 'ontology.config.json', pinnedBytes(checkout, commit, 'ontology.config.json', false));
-    if (available) {
-      for (const path of listAtCommit(checkout, commit, config.sourceGraph.root)) {
-        if (path.endsWith('.ttl')) include('graphTurtle', id, path, pinnedBytes(checkout, commit, path));
-      }
-      for (const evidence of graphState.evidence.values()) {
-        // Evidence records often share a file; its pinned bytes are the same, so read it once.
-        if (files.has(JSON.stringify(['graphEvidence', id, evidence.path]))) continue;
-        include('graphEvidence', id, evidence.path, pinnedBytes(checkout, commit, evidence.path));
-      }
+    for (const path of new Set([...graphState.evidence.values()].map(evidence => evidence.path))) {
+      include('graphEvidence', id, path, citedExtract(source, path));
     }
   }
   if (registry) {
@@ -176,8 +169,7 @@ export function buildBundle({ divisionRoot, catalogCommit, registryCommit = null
     }
     for (const { identityEvidence } of registry.bindings) {
       const source = snapshot.sources.get(identityEvidence.sourceId);
-      include('graphEvidence', source.id, identityEvidence.path,
-        pinnedBytes(source.checkout, source.commit, identityEvidence.path));
+      include('graphEvidence', source.id, identityEvidence.path, citedExtract(source, identityEvidence.path));
     }
   }
   const masterList = loadMasterList({ divisionRoot, catalogCommit });

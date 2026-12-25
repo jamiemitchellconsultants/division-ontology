@@ -19,18 +19,35 @@ function sourceIdentity(url) {
   return `${parsed.hostname.toLowerCase()}/${parsed.pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '')}`;
 }
 
+const SOURCE_ID = /^[\w.-]+\/[\w.-]+$/;
+
+/**
+ * The sources a steward has retired (feature #478, ADR 0068): the build carries their published data and never reads them.
+ * @param {string} manifestPath The path of sources.json.
+ * @returns {Set<string>} Their ids; empty when the file has no retired list.
+ */
+export function loadRetired(manifestPath) {
+  const { retired = [] } = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  if (!Array.isArray(retired) || retired.some((id) => typeof id !== 'string' || !SOURCE_ID.test(id))) throw new Error('sources.json retired must be a list of owner/name ids');
+  const duplicate = retired.find((id, index) => retired.indexOf(id) !== index);
+  if (duplicate) throw new Error(`duplicate retired source ${duplicate}`);
+  return new Set(retired);
+}
+
 export function loadSources(manifestPath) {
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   if (!manifest || !Array.isArray(manifest.sources)) {
     throw new Error('sources.json requires a sources array');
   }
+  const retired = loadRetired(manifestPath);
   const seen = new Set();
   for (const source of manifest.sources) {
-    if (!source || typeof source.id !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(source.id)) throw new Error('source id must be owner/name');
+    if (!source || typeof source.id !== 'string' || !SOURCE_ID.test(source.id)) throw new Error('source id must be owner/name');
     if (seen.has(source.id)) throw new Error(`duplicate source ${source.id}`);
     seen.add(source.id);
     if (typeof source.url !== 'string' || !source.url) throw new Error(`${source.id}: url is required`);
-    const identity = sourceIdentity(source.url);
+    // A retired source's repository may be gone, so its url is not resolved.
+    const identity = retired.has(source.id) ? '' : sourceIdentity(source.url);
     if (identity.startsWith('github.com/') && identity.slice('github.com/'.length).toLowerCase() !== source.id.toLowerCase()) throw new Error(`${source.id}: url identifies a different GitHub repository`);
     if (typeof source.ref !== 'string' || !source.ref) throw new Error(`${source.id}: ref is required`);
     if (!safeRelativePath(source.ontologyPath)) throw new Error(`${source.id}: ontologyPath must stay inside the repository`);

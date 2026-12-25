@@ -18,11 +18,11 @@ async function build({ extra, files = usageGraphFiles() }) {
   return { division, usage, entry: usage.sources[0], lines };
 }
 
-test('B11: a registered source without publishUsage is not published and its graph is not read', async () => {
+test('B11: a registered source without publishUsage is not published, whatever its graph holds', async () => {
   const { division, entry, lines } = await build({ extra: {}, files: { ...usageGraphFiles(), 'graph/graph.ttl': '@prefix : <x> . this is not turtle' } });
   try {
     assert.deepEqual({ status: entry.status, reason: entry.reason, records: entry.records }, { status: 'not-published', reason: 'consent-absent', records: [] });
-    assert.deepEqual(lines, [], 'the invalid graph was never loaded');
+    assert.ok(lines.every((line) => line.startsWith(`${ID}: graph-invalid: `)), 'the graph is read for collection only');
   } finally { division.cleanup(); }
 });
 

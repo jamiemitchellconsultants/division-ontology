@@ -1,7 +1,7 @@
 {
   "snapshotId": {
-    "catalogCommit": "e63348017b778e678b0c349160b8ec2bbc659ff5",
-    "catalogSha256": "c90d3acfa72250b00fc49921e67e37ca60767fc63956931c1f09186fcc920d0d",
+    "catalogCommit": "d4f504885676dbf2882ab6967eb11aab4ac1a870",
+    "catalogSha256": "f1dcbfe4284a2806d5b672889f6a1431a81fc0bdf534bd04b38ea70982df6b35",
     "sources": [
       {
         "id": "fixture/Alpha",
@@ -13,7 +13,7 @@
       }
     ]
   },
-  "registryCommit": "e63348017b778e678b0c349160b8ec2bbc659ff5",
+  "registryCommit": "d4f504885676dbf2882ab6967eb11aab4ac1a870",
   "coverage": [
     {
       "sourceId": "fixture/Alpha",
@@ -255,7 +255,7 @@
       ]
     },
     {
-      "id": "6a3b6d22c4758fa1c70bd620e311afcdfb93ac0afeaefbdfc1721dd6360311ac",
+      "id": "c17b5d82b29837b53e7c8ba19ac6aff672721f366318f940c2a82a1869d47a6e",
       "steps": [
         {
           "type": "assertion",
@@ -296,7 +296,7 @@
             "sourceId": "fixture/Beta",
             "nodeIri": "https://beta.example/#system"
           },
-          "registryCommit": "e63348017b778e678b0c349160b8ec2bbc659ff5",
+          "registryCommit": "d4f504885676dbf2882ab6967eb11aab4ac1a870",
           "identityEvidence": {
             "sourceId": "fixture/Alpha",
             "path": "src/app.ts",
@@ -309,7 +309,7 @@
       ]
     },
     {
-      "id": "119423a800e69b4be4e220bdacbde959eebaa4c45cae8fedaba3263c3769fe36",
+      "id": "0992a5f54c5500fbb7d2214a5141a30c18ab269513fd0feb6a6dc4c1851148f9",
       "steps": [
         {
           "type": "assertion",
@@ -350,7 +350,7 @@
             "sourceId": "fixture/Beta",
             "nodeIri": "https://beta.example/#system"
           },
-          "registryCommit": "e63348017b778e678b0c349160b8ec2bbc659ff5",
+          "registryCommit": "d4f504885676dbf2882ab6967eb11aab4ac1a870",
           "identityEvidence": {
             "sourceId": "fixture/Alpha",
             "path": "src/app.ts",
@@ -392,7 +392,7 @@
       ]
     },
     {
-      "id": "c9c1fc55ee5b62a8c888762c22e5a213a7c9e3365371b639de0a5abe25a9a817",
+      "id": "32df921334c224c126315bfaaef368cc193e85570d9a4384bc28bf83ff8b60ea",
       "steps": [
         {
           "type": "assertion",
@@ -433,7 +433,7 @@
             "sourceId": "fixture/Beta",
             "nodeIri": "https://beta.example/#system"
           },
-          "registryCommit": "e63348017b778e678b0c349160b8ec2bbc659ff5",
+          "registryCommit": "d4f504885676dbf2882ab6967eb11aab4ac1a870",
           "identityEvidence": {
             "sourceId": "fixture/Alpha",
             "path": "src/app.ts",
@@ -504,7 +504,7 @@
       ]
     },
     {
-      "id": "8251c414b2fc6a367884ddd52cef06af2753dee967f4f354d8c732d4a9f5fa1f",
+      "id": "ef991e4afaeaabbdab1a74cac656aa6e8c5e9effb2d8d6027b01b80e69148726",
       "steps": [
         {
           "type": "assertion",
@@ -545,7 +545,7 @@
             "sourceId": "fixture/Beta",
             "nodeIri": "https://beta.example/#system"
           },
-          "registryCommit": "e63348017b778e678b0c349160b8ec2bbc659ff5",
+          "registryCommit": "d4f504885676dbf2882ab6967eb11aab4ac1a870",
           "identityEvidence": {
             "sourceId": "fixture/Alpha",
             "path": "src/app.ts",

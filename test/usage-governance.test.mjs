@@ -15,7 +15,7 @@ const source = (id, status, records = 0, stale = false) => ({ id, status, stale,
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
 test('dist/usage.json is one of the generated files', () => {
-  assert.deepEqual(GENERATED_FILES, ['catalog.json', 'catalog.md', 'combined.nq', 'usage.json']);
+  assert.deepEqual(GENERATED_FILES, ['catalog.json', 'catalog.md', 'combined.nq', 'graphs.nq', 'usage.json']);
   assert.ok(GENERATED_PATHS.includes('dist/usage.json'));
 });
 
@@ -61,7 +61,7 @@ test('the first, untracked dist/usage.json is proposed by the sync', async () =>
     git(root, 'init', '-q', '-b', 'main');
     git(root, 'add', '--', 'core', 'links', 'division.json', 'sources.json', 'dist/catalog.json', 'dist/catalog.md', 'dist/combined.nq');
     git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'before the feature');
-    assert.deepEqual(changedDistPaths(root), ['dist/usage.json']);
+    assert.deepEqual(changedDistPaths(root), ['dist/graphs.nq', 'dist/usage.json']);
     const bodyPath = join(root, '..', `${root.split('/').pop()}-body.md`);
     assert.equal(prepareRefreshBody(root, bodyPath), 'automatic');
     const body = readFileSync(bodyPath, 'utf8');

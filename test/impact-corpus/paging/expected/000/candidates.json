@@ -1,7 +1,7 @@
 {
   "snapshotId": {
-    "catalogCommit": "3b10f42c582cfde494481f47f7236a868b18088b",
-    "catalogSha256": "f2b9729553292c8f6097f3c7a9149bb503d73a5a9476d006a771170d3bb70240",
+    "catalogCommit": "7c20723119c3f8cdd50e0c5e191549254fe650e4",
+    "catalogSha256": "9530dd1f50fef7e75dfd02232a8b260e249a2ab8a0378700b7ca6b712044999b",
     "sources": [
       {
         "id": "fixture/paging",
@@ -9,7 +9,7 @@
       }
     ]
   },
-  "registryCommit": "3b10f42c582cfde494481f47f7236a868b18088b",
+  "registryCommit": "7c20723119c3f8cdd50e0c5e191549254fe650e4",
   "coverage": [
     {
       "sourceId": "fixture/paging",

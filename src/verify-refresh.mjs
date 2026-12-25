@@ -23,6 +23,8 @@ export async function verifyRefresh({ baseRoot, candidateDist, changedPaths, che
   try {
     cpSync(join(baseRoot, 'core'), join(temporary, 'core'), { recursive: true });
     cpSync(join(baseRoot, 'links'), join(temporary, 'links'), { recursive: true });
+    // C4 bindings are a build input: the build collects the lines they cite (ADR 0066).
+    if (existsSync(join(baseRoot, 'c4'))) cpSync(join(baseRoot, 'c4'), join(temporary, 'c4'), { recursive: true });
     cpSync(join(baseRoot, 'sources.json'), join(temporary, 'sources.json'));
     cpSync(join(baseRoot, 'division.json'), join(temporary, 'division.json'));
     // The committed dist/ is a build input: it carries granted sources forward (ADR 0011).

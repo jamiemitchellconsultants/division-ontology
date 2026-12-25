@@ -19,7 +19,7 @@ test('representative fixture builds a catalog and supported cross-source graph, 
     const catalog = JSON.parse(readFileSync(join(f.divisionRoot, 'dist/catalog.json')));
     assert.equal(catalog.sources.length, 3);
     assert.ok(catalog.concepts.length >= 20);
-    const snapshot = loadSnapshot({ divisionRoot: f.divisionRoot, catalogCommit: f.commit, checkouts: f.checkouts });
+    const snapshot = loadSnapshot({ divisionRoot: f.divisionRoot, catalogCommit: f.commit });
     const registry = loadRegistries({ divisionRoot: f.divisionRoot, registryCommit: f.commit, snapshot });
     assert.equal(registry.bindings.length, 2);
     assert.deepEqual(registry.gaps, []);
@@ -57,7 +57,7 @@ test('demo profile adds realistic content that every C4 level can show', async (
     assert.ok(catalog.concepts.length >= 90);
     assert.ok(catalog.relations.length >= 40);
 
-    const snapshot = loadSnapshot({ divisionRoot: f.divisionRoot, catalogCommit: f.commit, checkouts: f.checkouts });
+    const snapshot = loadSnapshot({ divisionRoot: f.divisionRoot, catalogCommit: f.commit });
     for (const source of snapshot.sources.values()) {
       assert.equal(source.graphState.status, 'available');
       assert.equal(source.graphState.schemaVersion, 2);

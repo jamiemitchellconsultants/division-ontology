@@ -8,7 +8,7 @@ const DIV = 'https://example.test/division#';
 const ALPHA_NS = 'https://alpha.example/#';
 const keysOf = (input, id) => Object.keys(input.sources.find((s) => s.id === id));
 
-function withDeclarations(f, { registered, granted }) {
+async function withDeclarations(f, { registered, granted }) {
   f.writeDivision('division.json', JSON.stringify({ namespace: DIV, stewards: ['steward-one'] }));
   const manifest = JSON.parse(f.readDivision('sources.json'));
   manifest.sources = manifest.sources.filter((s) => s.id !== 'fixture/Beta')
@@ -23,7 +23,7 @@ function withDeclarations(f, { registered, granted }) {
     catalog.sources = catalog.sources.map((s) => (s.id === 'fixture/Beta' ? { ...s, commit } : s));
     f.writeDivision('dist/catalog.json', JSON.stringify(catalog));
   }
-  return f.commitDivision('declarations');
+  return f.publishDivision('declarations');
 }
 
 test('without declarations the impact input bytes are unchanged', () => withPilotFixture((f) => {
@@ -34,8 +34,8 @@ test('without declarations the impact input bytes are unchanged', () => withPilo
   assert.equal(after.toString().replace(/"catalogCommit":"[0-9a-f]+","catalogSha256":"[0-9a-f]+"/, ''), before.toString().replace(/"catalogCommit":"[0-9a-f]+","catalogSha256":"[0-9a-f]+"/, ''));
 }));
 
-test('a registered and a granted declaration reach the impact input in order (B6)', () => withPilotFixture((f) => {
-  const catalogCommit = withDeclarations(f, {
+test('a registered and a granted declaration reach the impact input in order (B6)', () => withPilotFixture(async (f) => {
+  const catalogCommit = await withDeclarations(f, {
     registered: [{ division: DIV, namespace: ALPHA_NS }],
     granted: JSON.stringify({ schemaVersion: 1, relationshipNames: [{ division: DIV, namespace: 'https://beta.example/#' }] }) });
   const input = buildImpactInput({ snapshot: loadSnapshot({ ...f, catalogCommit }), registry: null });
@@ -44,16 +44,16 @@ test('a registered and a granted declaration reach the impact input in order (B6
   assert.deepEqual(keysOf(input, 'fixture/Alpha').filter((k) => ['commit', 'relationshipNamespace', 'graph'].includes(k)), ['commit', 'relationshipNamespace', 'graph']);
 }));
 
-test('an invalid granted file marks the source, and another division is ignored', () => withPilotFixture((f) => {
-  const catalogCommit = withDeclarations(f, { registered: [{ division: 'https://other.test/#', namespace: ALPHA_NS }], granted: '{ not json' });
+test('an invalid granted file marks the source, and another division is ignored', () => withPilotFixture(async (f) => {
+  const catalogCommit = await withDeclarations(f, { registered: [{ division: 'https://other.test/#', namespace: ALPHA_NS }], granted: '{ not json' });
   const input = buildImpactInput({ snapshot: loadSnapshot({ ...f, catalogCommit }), registry: null });
   assert.equal(input.sources.find((s) => s.id === 'fixture/Beta').relationshipDeclaration, 'invalid');
   assert.ok(!('relationshipNamespace' in input.sources.find((s) => s.id === 'fixture/Alpha')));
   assert.ok(!('relationshipDeclaration' in input.sources.find((s) => s.id === 'fixture/Alpha')));
 }));
 
-test('an invalid registered declaration that reached main is marked, not fatal', () => withPilotFixture((f) => {
-  const catalogCommit = withDeclarations(f, { registered: [{ division: DIV, namespace: DIV }] });
+test('an invalid registered declaration that reached main is marked, not fatal', () => withPilotFixture(async (f) => {
+  const catalogCommit = await withDeclarations(f, { registered: [{ division: DIV, namespace: DIV }] });
   const input = buildImpactInput({ snapshot: loadSnapshot({ ...f, catalogCommit }), registry: null });
   assert.equal(input.sources.find((s) => s.id === 'fixture/Alpha').relationshipDeclaration, 'invalid');
 }));

@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { validateDivision } from '../src/division.mjs';
 import { evaluateMergePolicy } from '../src/merge-policy.mjs';
 import { USAGE_KINDS } from '../src/usage-format.mjs';
-import { KIT_KINDS, kindsOutsideKit, projectSourceUsage } from '../src/usage.mjs';
+import { KIT_KINDS, kindsOutsideKit } from '../src/usage.mjs';
+import { projectUsage } from './fixtures/usage/project.mjs';
 import { createFixtureDivision } from './fixtures/onboarding/fixture-division.mjs';
 import { G, KIT, createGraphSource, usageGraphFiles } from './fixtures/usage/source-graph.mjs';
 
@@ -31,7 +32,7 @@ test('ADR 0064: the five defaults are kit kinds, and other kinds are reported', 
 
 function project(usageKinds) {
   const source = createGraphSource(usageGraphFiles());
-  try { return projectSourceUsage({ checkout: source.dir, commit: source.commit, consent: { ok: true }, usageKinds }); } finally { source.cleanup(); }
+  try { return projectUsage({ checkout: source.dir, commit: source.commit, consent: { ok: true }, usageKinds }); } finally { source.cleanup(); }
 }
 
 test('B27: the projector includes assertions by the division\'s kinds, counts against them, and keeps decision records', () => {

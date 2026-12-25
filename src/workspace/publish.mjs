@@ -1,7 +1,7 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { buildBundle, writeBundle } from './bundle.mjs';
@@ -119,12 +119,12 @@ export async function stage({ bundle, manifest, ...options }) {
 
 async function sampleBundle(directory, profile) {
   const { setup } = await import('../../test/fixtures/representative/setup.mjs');
-  const { divisionRoot, commit, checkouts } = await setup(join(directory, 'checkouts'), { profile });
-  return { divisionRoot, catalogCommit: commit, registryCommit: commit, checkouts };
+  const { divisionRoot, commit } = await setup(join(directory, 'checkouts'), { profile });
+  return { divisionRoot, catalogCommit: commit, registryCommit: commit };
 }
 
-// Publishes one of: a built bundle ({ bundle, manifest }), a division root with its source checkouts
-// ({ divisionRoot, checkouts, catalogCommit?, registryCommit? }), or the built-in sample data (neither).
+// Publishes one of: a built bundle ({ bundle, manifest }), a clone of a division repository
+// ({ divisionRoot, catalogCommit?, registryCommit? }), or the built-in sample data (neither).
 // Returns the manifest digest. With stageOnly the active snapshot is left unchanged.
 export async function publish(options = {}) {
   const { bundle, manifest, divisionRoot, stageOnly = false } = options;
@@ -139,8 +139,7 @@ export async function publish(options = {}) {
     if (divisionRoot) {
       const catalogCommit = options.catalogCommit ??
         execFileSync('git', ['rev-parse', 'HEAD'], { cwd: divisionRoot, encoding: 'utf8' }).trim();
-      source = { divisionRoot: resolve(divisionRoot), catalogCommit, registryCommit: options.registryCommit ?? null,
-        checkouts: new Map(options.checkouts ?? []) };
+      source = { divisionRoot: resolve(divisionRoot), catalogCommit, registryCommit: options.registryCommit ?? null };
     } else {
       const env = options.env ?? process.env;
       source = await sampleBundle(temporary, options.profile ?? (env.DIVISION_FIXTURE_PROFILE || 'standard'));
@@ -157,12 +156,12 @@ export async function publish(options = {}) {
 const usage = `Usage:
   workspace:publish [options]                                   publish the built-in sample data
   workspace:publish --bundle <dir> --manifest <digest> [options] publish a built bundle
-  workspace:publish --division-root <dir> --checkout owner/repo=<abs path> ... [--catalog-commit <sha>] [--registry-commit <sha>] [options]
+  workspace:publish --division-root <dir> [--catalog-commit <sha>] [--registry-commit <sha>] [options]
   workspace:publish activate <digest> [--compose-file <file>]
 Options: --stage-only, --compose-file <file> (repeatable)`;
 
 export function parseArgs(argv) {
-  const args = { composeFiles: [], checkouts: new Map() };
+  const args = { composeFiles: [] };
   const values = new Map([['--bundle', 'bundle'], ['--manifest', 'manifest'], ['--division-root', 'divisionRoot'],
     ['--catalog-commit', 'catalogCommit'], ['--registry-commit', 'registryCommit']]);
   const rest = [...argv];
@@ -182,14 +181,6 @@ export function parseArgs(argv) {
     if (value === undefined || value.startsWith('--')) throw new Error(`missing value for ${flag}`);
     if (flag === '--compose-file') {
       args.composeFiles.push(value);
-    } else if (flag === '--checkout' && !args.command) {
-      const split = value.indexOf('=');
-      const id = value.slice(0, split);
-      const directory = value.slice(split + 1);
-      if (split < 1 || !isAbsolute(directory) || args.checkouts.has(id)) {
-        throw new Error('--checkout requires a unique owner/repo=/absolute/path');
-      }
-      args.checkouts.set(id, directory);
     } else if (values.has(flag) && !args.command && !Object.hasOwn(args, values.get(flag))) {
       args[values.get(flag)] = value;
     } else {
@@ -199,8 +190,8 @@ export function parseArgs(argv) {
   if (!args.command && Boolean(args.bundle) !== Boolean(args.manifest)) {
     throw new Error('--bundle and --manifest go together');
   }
-  if (!args.divisionRoot && (args.checkouts.size || args.catalogCommit || args.registryCommit)) {
-    throw new Error('--checkout, --catalog-commit and --registry-commit need --division-root');
+  if (!args.divisionRoot && (args.catalogCommit || args.registryCommit)) {
+    throw new Error('--catalog-commit and --registry-commit need --division-root');
   }
   return args;
 }

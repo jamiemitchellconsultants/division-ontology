@@ -29,7 +29,7 @@ test('assessment and feedback render against the pinned snapshot',async()=>{
 test('new source revision is pinned and absent graph remains available as a gap',async()=>{
  await withPilotFixture(async f=>{
   const id='fixture/Alpha';f.writeSource(id,'ontology.config.json',JSON.stringify({sourceGraph:{enabled:false}}));const newer=f.commitSource(id,'disable graph');
-  const catalog=JSON.parse(f.readDivision('dist/catalog.json'));catalog.sources[0].commit=newer;f.writeDivision('dist/catalog.json',JSON.stringify(catalog));const catalogCommit=f.commitDivision('new snapshot');
+  const catalog=JSON.parse(f.readDivision('dist/catalog.json'));catalog.sources[0].commit=newer;f.writeDivision('dist/catalog.json',JSON.stringify(catalog));const catalogCommit=await f.publishDivision('new snapshot');
   const common=['--catalog-commit',catalogCommit,'--registry-commit',f.registryCommit,...[...f.checkouts].flatMap(([name,path])=>['--checkout',`${name}=${path}`]),'--output',f.outputDir];
   assert.equal(await runC4Cli(['search',...common,'--query','unmatched'],{cwd:f.divisionRoot}),0);
   const result=JSON.parse(readFileSync(join(f.outputDir,'candidates.json'),'utf8'));assert.equal(result.snapshotId.sources[0].commit,newer);assert.ok(result.gaps.some(g=>g.code==='graph-unavailable'));
@@ -127,5 +127,20 @@ test('output symlinks cannot modify a source checkout',async()=>{
   mkdirSync(f.outputDir);symlinkSync(target,join(f.outputDir,'candidates.json'));
   const common=['--catalog-commit',f.catalogCommit,'--registry-commit',f.registryCommit,...[...f.checkouts].flatMap(([id,path])=>['--checkout',`${id}=${path}`]),'--output',f.outputDir];
   assert.notEqual(await runC4Cli(['search',...common,'--query','Alpha'],{cwd:f.divisionRoot}),0);assert.equal(readFileSync(target,'utf8'),before);
+ });
+});
+test('B11: every command runs without a source checkout, and an inspected file needs only its own source',async()=>{
+ await withPilotFixture(async f=>{
+  const base=['--catalog-commit',f.catalogCommit,'--registry-commit',f.registryCommit,'--output',f.outputDir],o={cwd:f.divisionRoot};
+  const at=key=>`${key.sourceId}=${key.nodeIri}`,errors=[],stderr={write:text=>errors.push(text)};
+  for(const args of [['search','--query','Alpha API'],['paths','--start',at(f.keys.alphaSystem)],['view','--level','context','--focus',at(f.keys.alphaSystem)]]) assert.equal(await runC4Cli([args[0],...base,...args.slice(1)],o),0);
+  const file=join(f.divisionRoot,'supplement.json');writeFileSync(file,JSON.stringify(f.codeSupplement()));
+  const view=['view',...base,'--level','code','--focus',at(f.keys.alphaComponent),'--supplement',file];
+  assert.equal(await runC4Cli(view,{...o,stderr}),1);
+  assert.match(errors.join(''),/inspecting src\/app\.ts needs --checkout fixture\/Alpha=\/absolute\/path/);
+  assert.equal(await runC4Cli([...view,'--checkout',`fixture/Alpha=${f.checkouts.get('fixture/Alpha')}`],o),0);
+  f.writeSource('fixture/Alpha','README.md','modified');
+  assert.equal(await runC4Cli([...view,'--checkout',`fixture/Alpha=${f.checkouts.get('fixture/Alpha')}`],{...o,stderr}),1);
+  assert.match(errors.join(''),/dirty checkout/);
  });
 });

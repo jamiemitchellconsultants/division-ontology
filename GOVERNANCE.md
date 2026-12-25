@@ -28,7 +28,11 @@ Entries are retired, never deleted, and a retired entry's name and IRI are never
 
 Build and check against clean source checkouts. Authored changes to the core, source list, links or policy need a reviewed PR. A scheduled or manually triggered sync proposes `dist/` in a separate generated-only PR. It merges automatically only after a trusted fresh build matches every output file and existing linked concepts retain their meaning-bearing statements. Changes to linked concepts wait for current division steward approval. If a source fails to build, the last published catalog remains intact and the sync run fails for investigation.
 
-The catalog records source commits so readers can judge freshness. The catalog publishes every concept and description of each registered or granted source to everyone who can read this repository, which is everyone when the repository is public. A private source may join only when its owner accepts that its ontology becomes readable by everyone who can read this repository. New private sources need an administrator to expand the reader App installation; source registration never gives the agent repository access by itself.
+The catalog records source commits so readers can judge freshness. The division publishes every concept and description of each registered or granted source, its knowledge graph and the lines that graph cites, to everyone who can read this repository, which is everyone when the repository is public. A private source may join only when its owner accepts that its ontology, knowledge graph and cited lines become readable by everyone who can read this repository. [Source graphs in the division repository](docs/source-graphs.md) says what is collected. New private sources need an administrator to expand the reader App installation; source registration never gives the agent repository access by itself.
+
+## Retired sources
+
+A steward retires a source by adding its id to the `retired` list in `sources.json`, and brings it back by removing the id. Both are changes to `sources.json`, so they merge only with current steward approval. The build never reads a retired source. It keeps the source's last published ontology, knowledge graph, cited lines, reviewed links and usage. [Source graphs in the division repository](docs/source-graphs.md#retiring-a-source) gives the steps.
 
 ## Usage
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectSourceUsage } from '../src/usage.mjs';
+import { projectUsage } from './fixtures/usage/project.mjs';
 import { InfrastructureError } from '../src/errors.mjs';
 import { createGraphSource, usageGraphFiles } from './fixtures/usage/source-graph.mjs';
 
@@ -10,7 +10,7 @@ function project(files) {
   const source = createGraphSource(files);
   const lines = [];
   try {
-    return { usage: projectSourceUsage({ checkout: source.dir, commit: source.commit, consent, log: (line) => lines.push(line) }), lines };
+    return { usage: projectUsage({ checkout: source.dir, commit: source.commit, consent, log: (line) => lines.push(line) }), lines };
   } finally { source.cleanup(); }
 }
 
@@ -50,7 +50,7 @@ for (const [name, files] of Object.entries(invalidCases)) {
 test('ADR 0062: a commit git cannot read is an infrastructure failure, not a status', () => {
   const source = createGraphSource(usageGraphFiles());
   try {
-    assert.throws(() => projectSourceUsage({ checkout: source.dir, commit: '0'.repeat(40), consent }),
+    assert.throws(() => projectUsage({ checkout: source.dir, commit: '0'.repeat(40), consent }),
       (error) => error instanceof InfrastructureError && /unavailable commit/.test(error.message));
   } finally { source.cleanup(); }
 });

@@ -20,8 +20,8 @@ async function withFixture(run) {
   try {
     const fixture = await setup(root);
     const args = { divisionRoot: fixture.divisionRoot, catalogCommit: fixture.commit,
-      registryCommit: fixture.commit, checkouts: fixture.checkouts };
-    await run(args, parent);
+      registryCommit: fixture.commit };
+    await run(args, parent, fixture.checkouts);
   } finally {
     try { teardown(root); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     await rm(parent, { recursive: true, force: true });
@@ -34,8 +34,8 @@ function commit(cwd, title) {
   return git(cwd, 'rev-parse', 'HEAD').toString().trim();
 }
 
-async function republish(args) {
-  const flags = [...args.checkouts].flatMap(([id, path]) => ['--checkout', `${id}=${path}`]);
+async function republish(args, checkouts) {
+  const flags = [...checkouts].flatMap(([id, path]) => ['--checkout', `${id}=${path}`]);
   await runCli(['build', ...flags], { root: args.divisionRoot });
   return { ...args, catalogCommit: commit(args.divisionRoot, 'Publish fixture catalog') };
 }
@@ -58,31 +58,23 @@ test('bundles pinned bytes and keeps equal labels in different sources distinct'
   assert.equal(bindings.length, 2);
   assert.ok(bindings.every(edge => edge.from.sourceId !== edge.to.sourceId));
   assert.ok(bundle.manifest.files.some(file => file.role === 'graphEvidence'));
-  assert.deepEqual(buildBundle({ ...args, checkouts: new Map([...args.checkouts].reverse()) }).manifestBytes,
-    bundle.manifestBytes);
+  assert.deepEqual(buildBundle(args).manifestBytes, bundle.manifestBytes);
 }));
 
-test('rejects an absent checkout and a checkout from the wrong repository', () => withFixture(args => {
-  assert.throws(() => buildBundle({ ...args, checkouts: new Map() }), /checkout/i);
-  const wrong = new Map(args.checkouts);
-  wrong.set('fixture/ecommerce', wrong.get('fixture/warehouse'));
-  assert.throws(() => buildBundle({ ...args, checkouts: wrong }), /origin identity/i);
-}));
-
-test('rejects an evidence blob changed by a later source commit', () => withFixture(async args => {
-  const checkout = args.checkouts.get('fixture/ecommerce');
+test('evidence changed by a later source commit is a gap, and the earlier commit still builds', () => withFixture(async (args, parent, checkouts) => {
+  const checkout = checkouts.get('fixture/ecommerce');
   await appendFile(join(checkout, 'docs/architecture.md'), 'New line without updating graph evidence.\n');
   commit(checkout, 'Stale evidence');
-  const changed = await republish(args);
-  assert.throws(() => buildBundle(changed), /evidence blob mismatch/);
+  const changed = published(buildBundle(await republish(args, checkouts)));
+  assert.ok(changed.gaps.some(gap => gap.code === 'graph-unavailable' && gap.sourceId === 'fixture/ecommerce' && gap.reason.startsWith('Source graph is invalid: evidence blob mismatch: docs/architecture.md on ')));
   assert.equal(buildBundle(args).manifest.divisionCommit, args.catalogCommit);
 }));
 
-test('publishes a gap for an optional source graph and excludes stale bindings', () => withFixture(async args => {
-  const checkout = args.checkouts.get('fixture/warehouse');
+test('publishes a gap for an optional source graph and excludes stale bindings', () => withFixture(async (args, parent, checkouts) => {
+  const checkout = checkouts.get('fixture/warehouse');
   await rm(join(checkout, 'ontology.config.json'));
   commit(checkout, 'Disable the optional graph');
-  const bundle = buildBundle(await republish(args));
+  const bundle = buildBundle(await republish(args, checkouts));
   const projection = published(bundle);
   assert.equal(bundle.manifest.sources.find(source => source.id === 'fixture/warehouse').graphStatus, 'unavailable');
   assert.ok(projection.entities.some(entity => entity.key.sourceId === 'fixture/warehouse'));
@@ -137,8 +129,8 @@ test('writes every folder 0755 and every file 0644 under a strict umask', { skip
     assert.equal(await mode(join(output, 'manifests', `${bundle.id}.json`)), 0o644);
   }));
 
-test('bundles mixed graph versions under the existing envelope', () => withFixture(async args => {
-  const checkout = args.checkouts.get('fixture/ecommerce');
+test('bundles mixed graph versions under the existing envelope', () => withFixture(async (args, parent, checkouts) => {
+  const checkout = checkouts.get('fixture/ecommerce');
   const graphFile = join(checkout, 'graph/manifest.ttl');
   const turtle = await readFile(graphFile, 'utf8');
   const schemaOne = '#schemaVersion> "1"';
@@ -147,11 +139,11 @@ test('bundles mixed graph versions under the existing envelope', () => withFixtu
   await writeFile(graphFile, turtle.replace(schemaOne, '#schemaVersion> 2')
     .replace(legacyRole, '#role-implementation>'));
   const upgradedSource = commit(checkout, 'Publish version 2 fixture graph');
-  const absentCheckout = args.checkouts.get('fixture/warehouse');
+  const absentCheckout = checkouts.get('fixture/warehouse');
   await rm(join(absentCheckout, 'ontology.config.json'));
   commit(absentCheckout, 'Disable optional fixture graph');
 
-  const bundle = buildBundle(await republish(args));
+  const bundle = buildBundle(await republish(args, checkouts));
   assert.equal(bundle.manifest.schemaVersion, 1);
   const sources = new Map(bundle.manifest.sources.map(source => [source.id, source]));
   assert.equal(sources.get('fixture/ecommerce').commit, upgradedSource);
@@ -159,7 +151,6 @@ test('bundles mixed graph versions under the existing envelope', () => withFixtu
   assert.equal(sources.get('fixture/accounting').graphSchemaVersion, 1);
   assert.equal(sources.get('fixture/warehouse').graphStatus, 'unavailable');
   assert.equal(sources.get('fixture/warehouse').graphSchemaVersion, null);
-  assert.ok(bundle.manifest.files.some(file => file.sourceId === 'fixture/ecommerce' && file.role === 'graphTurtle'));
   assert.ok(published(bundle).entities.some(entity => entity.key.sourceId === 'fixture/ecommerce' && entity.key.kind === 'node'));
   assert.ok(published(bundle).edges.some(edge => edge.provenance.evidence.some(evidence => evidence.role === 'implementation')));
 }));

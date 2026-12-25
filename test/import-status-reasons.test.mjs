@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { REASON_CODES, STATUSES, reason, safeDetail } from '../src/import-status.mjs';
 
-test('status values and reason codes are the closed sets from ADR 0011', () => {
-  assert.deepEqual(STATUSES, ['current', 'invalid', 'not configured', 'access removed']);
+test('status values and reason codes are the closed sets from ADRs 0011 and 0068', () => {
+  assert.deepEqual(STATUSES, ['current', 'invalid', 'not configured', 'access removed', 'retired']);
   assert.deepEqual(REASON_CODES, ['config-missing', 'config-invalid', 'ontology-unreadable', 'ontology-invalid-turtle',
     'concept-outside-namespace', 'no-concepts', 'namespace-conflict', 'access-removed']);
 });

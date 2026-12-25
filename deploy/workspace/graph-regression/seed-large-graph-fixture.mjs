@@ -136,7 +136,7 @@ export async function seedLargeGraphFixture(checkouts, bundleDirectory, seed = 1
   put(divisionRoot, 'c4/bindings.json', JSON.stringify({ schemaVersion: 1, bindings: [] }, null, 2) + '\n');
   await runCli(['build', '--checkout', `${id}=${path}`], { root: divisionRoot });
   const revision = commit(divisionRoot);
-  const bundle = buildBundle({ divisionRoot, catalogCommit: revision, registryCommit: revision, checkouts: new Map([[id, path]]) });
+  const bundle = buildBundle({ divisionRoot, catalogCommit: revision, registryCommit: revision });
   writeBundle(bundle, resolve(bundleDirectory));
   put(root, 'fixture.json', JSON.stringify({ divisionRoot, commit: revision, checkouts: { [id]: path }, seed }, null, 2) + '\n');
   return bundle.id;

@@ -10,6 +10,7 @@ import { loadRegistries } from '../src/c4/registry.mjs';
 import { buildImpactInput, impactInputBytes } from '../src/c4/impact-input.mjs';
 import { buildImpactBundle, writeImpactBundle } from '../src/c4/impact-bundle.mjs';
 import { readAtCommit } from '../src/c4/git.mjs';
+import { readInspectedFiles } from '../src/c4/inspected.mjs';
 
 const load = f => { const snapshot = loadSnapshot(f); return { snapshot, registry: loadRegistries({ divisionRoot: f.divisionRoot, registryCommit: f.registryCommit, snapshot }) }; };
 
@@ -27,12 +28,12 @@ test('impact input keeps loader order and omits undefined fields', () => withPil
   assert.match(impactInputBytes(input).toString('utf8'), /\n$/);
 }));
 
-test('unavailable graphs carry their reason and no schema version', () => withPilotFixture(f => {
+test('unavailable graphs carry their reason and no schema version', () => withPilotFixture(async f => {
   f.writeSource('fixture/Alpha', 'ontology.config.json', JSON.stringify({ sourceGraph: { enabled: false } }));
   const pin = f.commitSource('fixture/Alpha', 'disable');
   const catalog = JSON.parse(f.readDivision('dist/catalog.json')); catalog.sources[0].commit = pin;
   f.writeDivision('dist/catalog.json', JSON.stringify(catalog));
-  const catalogCommit = f.commitDivision('pin');
+  const catalogCommit = await f.publishDivision('pin');
   const snapshot = loadSnapshot({ ...f, catalogCommit });
   const alpha = buildImpactInput({ snapshot, registry: null }).sources[0];
   assert.deepEqual(alpha.graph, { status: 'unavailable', reason: 'Source graph not enabled', nodes: [], assertions: [], evidence: [], coverage: [] });
@@ -43,7 +44,8 @@ test('impact bundles are digest-verified and include evidence and inspected file
   try {
     const bundle = buildImpactBundle({ snapshot, registry,
       catalogBytes: Buffer.from(readAtCommit(f.divisionRoot, f.catalogCommit, 'dist/catalog.json')),
-      extraFiles: [{ sourceId: 'fixture/Alpha', path: 'src/App.cs' }, { sourceId: 'fixture/Alpha', path: 'missing.txt' }] });
+      extraFiles: readInspectedFiles({ snapshot, checkouts: f.checkouts,
+        wanted: [{ sourceId: 'fixture/Alpha', path: 'src/App.cs' }, { sourceId: 'fixture/Alpha', path: 'missing.txt' }] }) });
     writeImpactBundle(bundle, join(dir, 'b'));
     const manifest = JSON.parse(readFileSync(join(dir, 'b', 'manifests', bundle.id + '.json')));
     const roles = manifest.files.map(x => `${x.role}:${x.path}`);
