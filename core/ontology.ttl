@@ -4,7 +4,7 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
 :_meta a owl:Ontology ;
-    owl:versionInfo "0.8.0" .
+    owl:versionInfo "0.9.0" .
 
 # Scope and source evidence for the following traversal paging concepts:
 # docs/features/traversal-cursor-pagination/01-vision.md, outcomes 1, 4 and 6;
@@ -162,3 +162,20 @@
 :SourceUsageStatus a owl:Class ;
     rdfs:label "SourceUsageStatus" ;
     rdfs:comment "The state of one source in a UsageProjection: available (consent given and its graph read), unavailable (consent given but its graph is not enabled or absent at the pinned commit), invalid (consent given but its graph fails validation) or not-published (no UsageConsent). A granted source carried at its last published version is also flagged stale." .
+
+# Scope and source evidence for the following full source graph concepts:
+# docs/features/publish-full-source-graphs/01-vision.md, outcomes 1 to 5;
+# docs/features/publish-full-source-graphs/02-behaviours.md, Terms.
+# These definitions add no equivalence links and change no existing term meaning.
+
+:CollectedGraph a owl:Class ;
+    rdfs:label "CollectedGraph" ;
+    rdfs:comment "A division repository's copy of one source's knowledge graph, imported with the source's ontology at the commit the division's catalog pins. It holds every node, direct and inferred assertion, evidence record and coverage area the source's graph states, together with the lines each evidence record cites, and never the rest of a file. The source still owns its claims; collecting them creates no links or equivalences." .
+
+:CollectedGraphStatus a owl:Class ;
+    rdfs:label "CollectedGraphStatus" ;
+    rdfs:comment "The state of one source's CollectedGraph in a division: available (the graph is collected), unavailable (the graph is not enabled or is absent at the pinned commit) or invalid (the graph fails validation). Whether the source is stale or a RetiredSource is shown separately." .
+
+:RetiredSource a owl:Class ;
+    rdfs:label "RetiredSource" ;
+    rdfs:comment "A source that a division steward has marked as retired through a reviewed change. The division no longer reads its repository, and keeps its last imported ontology, any CollectedGraph and its reviewed links until a steward un-retires or removes it." .
