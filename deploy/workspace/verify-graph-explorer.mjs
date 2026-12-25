@@ -166,7 +166,7 @@ async function checkDiagramFallback(page, origin) {
   await page.route(module, block);
   await withFinalChecks(async () => {
     await enter(page, origin, processNode, 'Order processing');
-    await page.getByText('The diagram could not start; use the neighbour list.').waitFor();
+    await page.getByText('The diagram is unavailable. Use the list of connections.').waitFor();
     await page.locator(`[data-graph-inspect-node="${nodeId(storefront)}"]`).first().click();
     await details(page).getByRole('heading', { name: `Storefront API · ${ecommerce}`, exact: true }).waitFor();
   }, () => page.unroute(module, block));
@@ -251,6 +251,9 @@ async function checkEntryAndHandoff(reader, origin) {
 async function checkEvidenceAndCoverage(reader, handoff) {
   const { page } = reader;
   const settings = await page.evaluate(async () => (await fetch('/appsettings.json')).json());
+  // The graph expands by itself; one hop is the neighbourhood that a traversal of depth 1 returns.
+  await page.getByLabel('Hops', { exact: true }).selectOption('1');
+  await page.locator('[data-graph-expansion]').filter({ hasText: /^Everything (?:within 1 hop of the focus|reachable from here) is loaded\.$/ }).waitFor();
   await row(page, await edgeId(page, handoff)).locator('[data-graph-inspect-edge]').click();
   await details(page).getByText(handoff.provenance.sourceCommit, { exact: true }).waitFor();
   const evidence = handoff.provenance.evidence[0];
@@ -362,7 +365,7 @@ async function checkPaging(manager, reader, origin, runId) {
     await page.locator('[data-graph-load-more]:enabled').waitFor();
     await seed(manager, records, order, warehouseOrder, `Graph invalidation ${runId}`, 'Invalidate the open continuation.');
     await button(page, 'Load more').click();
-    await page.getByText('These graph results are out of date.', { exact: false }).waitFor();
+    await page.getByText('These graph results have changed.', { exact: false }).waitFor();
     const request = page.waitForRequest(candidate => new URL(candidate.url()).pathname === '/api/traverse');
     await button(page, 'Reload').click();
     const body = (await request).postDataJSON();
@@ -370,7 +373,7 @@ async function checkPaging(manager, reader, origin, runId) {
     assert.equal(body.direction, 'both');
     assert.equal(body.cursor, null);
     await page.locator('[data-graph-load-more]:enabled').waitFor();
-    assert.equal(await page.getByText('These graph results are out of date.', { exact: false }).count(), 0);
+    assert.equal(await page.getByText('These graph results have changed.', { exact: false }).count(), 0);
   }, () => cleanup(manager, records));
   result('101 relationships, continuation and live invalidation');
 }

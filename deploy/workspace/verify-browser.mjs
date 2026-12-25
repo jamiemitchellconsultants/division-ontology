@@ -95,6 +95,18 @@ async function login(role) {
   };
 }
 
+// Responses carry the first page of an entity's annotations; a workspace that has seen many runs has more.
+async function annotationsOf(client, { key, annotationPage }) {
+  const entries = [...annotationPage.entries];
+  for (let cursor = annotationPage.nextCursor; cursor;) {
+    const page = await client.request('/api/contributions/read/collection', { kind: 'annotations', target: key, cursor });
+    assert.ok(page.entries.length > 0 && page.nextCursor !== cursor, 'The annotation pages must advance.');
+    entries.push(...page.entries);
+    cursor = page.nextCursor;
+  }
+  return entries;
+}
+
 async function waitForIndexed(client, id, query) {
   const started = performance.now();
   for (let attempt = 0; attempt < 90; attempt++) {
@@ -202,10 +214,15 @@ try {
     const form = manager.page.getByRole('group', { name: 'Add annotation', exact: true });
     await form.getByLabel('Annotation category').selectOption('businessRbac');
     await form.getByLabel('Annotation text').fill(note);
+    const saved = manager.page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/contributions/annotations' && response.status() === 201);
     await form.getByRole('button', { name: 'Add annotation', exact: true }).click();
-    await manager.page.getByText(note, { exact: true }).waitFor();
-    const entity = await manager.request('/api/entities/detail', { key: from });
-    const annotation = entity.annotations.find(record => record.annotation?.text === note);
+    const { id } = await (await saved).json();
+    const { annotationPage } = await manager.request('/api/entities/detail', { key: from });
+    // The page lists only the first annotations, so the new one shows there only while they fit.
+    if (!annotationPage.nextCursor) await manager.page.getByText(note, { exact: true }).waitFor();
+    const annotation = (await annotationsOf(manager, { key: from, annotationPage }))
+      .find(entry => entry.id === id && entry.contribution?.annotation?.text === note);
     assert.ok(annotation);
 
     const relationship = await manager.request('/api/contributions/relationships', {
@@ -227,7 +244,8 @@ try {
   const paths = await reader.request('/api/traverse', { start: from });
   assert.equal(paths.snapshotId, state.snapshot);
   assert.ok(paths.paths.some(path => path.steps.some(step => step.runtimeId === state.relationshipId)));
-  assert.ok(paths.entities.some(entity => entity.annotations.some(annotation => annotation.id === state.annotationId)));
+  const annotated = await Promise.all(paths.entities.map(entity => annotationsOf(reader, entity)));
+  assert.ok(annotated.flat().some(entry => entry.id === state.annotationId));
   const history = await reader.request(`/api/history?contributionId=${state.relationshipId}`);
   assert.equal(history.entries.length, 1);
   assert.equal(history.entries[0].type, 'relationshipCreated');
