@@ -158,6 +158,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [148](#entry-feat-usage-projection-increment-4-trusted-user-relaxations-446) | 2026-12-21 | feat: usage projection increment 4, trusted-user relaxations (#446) | product | Filter uncovered evidence through a loader option only the projector uses, so the projection publishes what is verified and covered while C4 views keep their stricter rule. |
 | [149](#entry-user-usage-projection-runbook-guide-and-acceptance-441) | 2026-12-21 | User: usage projection runbook, guide and acceptance (#441) | product | Acceptance follows the relationship master list precedent: every walkthrough step with an expected result is automated, in one local check per behaviour and quality attribute and a read-only deployed script. |
 | [150](#entry-docs-feature-vision-for-publishing-full-source-graphs-478) | 2026-12-25 | docs(feature): vision for publishing full source graphs (#478) | product | The built repository will collect the full graph of each source whose owner agrees, including inferred claims, coverage and the text the claims cite, and will be enough on its own to query and to deploy the workspace from. |
+| [151](#entry-docs-feature-plan-for-publishing-full-source-graphs-478) | 2026-12-25 | docs(feature): plan for publishing full source graphs (#478) | product | - Snapshots come second, straight after collection, because they carry the most risk. Fixture commits change once, in I1, so the recorded C4 results must then stay byte-identical through I2. |
 
 ---
 
@@ -4064,3 +4065,32 @@ The built repository will collect the full graph of each source whose owner agre
 ## Consequences
 
 Source text enters the built repository and stays in its Git history after an owner withdraws, so the existing usage consent cannot stand in for this agreement. ADR 0030, which keeps page text inside the signed-in workspace, will need revisiting. The built repository grows with every collected version, within GitHub's file and repository limits, and no large or Confluence graph has been measured yet. Left open for later phases: merge approval for graph changes, evidence outside covered areas, stale granted sources, size budgets and file layout, and whether the C4 command line also stops needing checkouts (#477).
+
+---
+
+<a id="entry-docs-feature-plan-for-publishing-full-source-graphs-478"></a>
+
+## Entry 151 — 2026-12-25 — docs(feature): plan for publishing full source graphs (#478)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The architecture (ADRs 0065 to 0068) settles what to build. The plan had to choose an order that leaves the division working after every increment, and to prove that moving snapshots off source checkouts changes no result. Building the design in a scratch copy first showed several things that reading alone had missed.
+
+## Decision
+
+- Snapshots come second, straight after collection, because they carry the most risk. Fixture commits change once, in I1, so the recorded C4 results must then stay byte-identical through I2. A recording of today's demo snapshot is made before any other change, as a second proof.
+- Carrying a stale source's graph is in I1, because otherwise the first stale source would lose its graph.
+- The wording about what registering a source publishes ships in I1, with the first published graphs.
+- Impact assessment's rule that cited page text never reaches `dist/` is narrowed: it may appear in `dist/graphs.nq` and in no other published file.
+- An inspected file still needs its own source's checkout, slightly more often than ADR 0067 says (#494).
+- A steward can still withdraw a retired registered source's usage consent.
+- Each task runs its own tests. The full suite runs once at the end of each increment, and the increments are built one after the other in one run, as the user asked.
+
+## Consequences
+
+- The impact corpus is re-recorded once, in its own commit, with a script that proves only commits and digests changed.
+- `oxigraph` becomes a development dependency, used only by tests.
+- The C4 command line stops needing every source checkout (#477). That issue stays open until the build merges.
+- The workspace smoke test already fails on `main`, before and without this feature. It is tracked in #493, and the plan has its own check of a running workspace.
