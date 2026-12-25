@@ -158,6 +158,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [148](#entry-feat-usage-projection-increment-4-trusted-user-relaxations-446) | 2026-12-21 | feat: usage projection increment 4, trusted-user relaxations (#446) | product | Filter uncovered evidence through a loader option only the projector uses, so the projection publishes what is verified and covered while C4 views keep their stricter rule. |
 | [149](#entry-user-usage-projection-runbook-guide-and-acceptance-441) | 2026-12-21 | User: usage projection runbook, guide and acceptance (#441) | product | Acceptance follows the relationship master list precedent: every walkthrough step with an expected result is automated, in one local check per behaviour and quality attribute and a read-only deployed script. |
 | [150](#entry-docs-feature-vision-for-publishing-full-source-graphs-478) | 2026-12-25 | docs(feature): vision for publishing full source graphs (#478) | product | The built repository will collect the full graph of each source whose owner agrees, including inferred claims, coverage and the text the claims cite, and will be enough on its own to query and to deploy the workspace from. |
+| [151](#entry-docs-feature-amend-vision-to-import-graphs-like-ontologies-478) | 2026-12-25 | docs(feature): amend vision to import graphs like ontologies (#478) | product | This corrects `docs-feature-vision-for-publishing-full-source-graphs-478`. |
 
 ---
 
@@ -4064,3 +4065,23 @@ The built repository will collect the full graph of each source whose owner agre
 ## Consequences
 
 Source text enters the built repository and stays in its Git history after an owner withdraws, so the existing usage consent cannot stand in for this agreement. ADR 0030, which keeps page text inside the signed-in workspace, will need revisiting. The built repository grows with every collected version, within GitHub's file and repository limits, and no large or Confluence graph has been measured yet. Left open for later phases: merge approval for graph changes, evidence outside covered areas, stale granted sources, size budgets and file layout, and whether the C4 command line also stops needing checkouts (#477).
+
+---
+
+<a id="entry-docs-feature-amend-vision-to-import-graphs-like-ontologies-478"></a>
+
+## Entry 151 — 2026-12-25 — docs(feature): amend vision to import graphs like ontologies (#478)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The accepted vision (`docs-feature-vision-for-publishing-full-source-graphs-478`, PR #485) asked for a separate owner agreement before a graph is collected, a withdrawal process, and attention to hosting size limits. The first draft of the behaviours showed the cost: about 12 of its 29 behaviours added governance or limits that ontology import does not have. The product owner then said that the team responsible for a built division repository will probably also own the contributing repositories, that source data is patchy, and that data sovereignty and lifecycle should not be emphasised.
+
+## Decision
+
+This corrects `docs-feature-vision-for-publishing-full-source-graphs-478`. A source's graph is imported the way its ontology is imported today: registering or granting the source is enough, and the graph and the lines it cites follow when the source has one. Whole files are not collected. There is no separate graph agreement or withdrawal. Retirement is kept, but small: a steward marks a source as retired, and its last imported data stays. Size limits are out of scope until there is enough data to justify changing how it is stored. The rest of the vision stands: the full graph, answers from a clone, and a workspace built from the division repository alone.
+
+## Consequences
+
+The feature becomes mostly an extension of the existing import, with fewer behaviours to build. Existing divisions will start collecting graphs and cited lines at their first sync after upgrading, without a further setting. UsageConsent still governs `dist/usage.json`, although the same claims will also be in the collected graph. If a division ever takes in sources from owners who need more control, that will need a new decision.
