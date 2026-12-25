@@ -6,12 +6,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Parser } from 'n3';
 import { collectedStatements, parseGraphs, readCited } from '../src/collected-graph-format.mjs';
+import { pinGitEnvironment } from './fixtures/deterministic-git.mjs';
 import { withPilotFixture } from './fixtures/c4/fixture-repos.mjs';
 import { withConfluenceFixture } from './fixtures/impact/confluence-repos.mjs';
 import { withMeaningFixture } from './fixtures/impact/meaning-repos.mjs';
 import { withPagingFixture } from './fixtures/impact/paging-repos.mjs';
 import { PROFILES } from './fixtures/representative/demo-profile.mjs';
 import { setup } from './fixtures/representative/setup.mjs';
+
+// Some fixtures commit without setting an identity, which a build machine may not have.
+pinGitEnvironment();
 
 const KIT = 'https://ontology-kit.dev/schema#';
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
