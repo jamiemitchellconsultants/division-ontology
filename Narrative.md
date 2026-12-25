@@ -158,6 +158,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [148](#entry-feat-usage-projection-increment-4-trusted-user-relaxations-446) | 2026-12-21 | feat: usage projection increment 4, trusted-user relaxations (#446) | product | Filter uncovered evidence through a loader option only the projector uses, so the projection publishes what is verified and covered while C4 views keep their stricter rule. |
 | [149](#entry-user-usage-projection-runbook-guide-and-acceptance-441) | 2026-12-21 | User: usage projection runbook, guide and acceptance (#441) | product | Acceptance follows the relationship master list precedent: every walkthrough step with an expected result is automated, in one local check per behaviour and quality attribute and a read-only deployed script. |
 | [150](#entry-docs-feature-vision-for-publishing-full-source-graphs-478) | 2026-12-25 | docs(feature): vision for publishing full source graphs (#478) | product | The built repository will collect the full graph of each source whose owner agrees, including inferred claims, coverage and the text the claims cite, and will be enough on its own to query and to deploy the workspace from. |
+| [151](#entry-docs-feature-behaviours-for-publishing-full-source-graphs-478) | 2026-12-25 | docs(feature): behaviours for publishing full source graphs (#478) | product | A graph arrives with its source's ontology, at the same commit and with no extra setting, and changes merge automatically. Only the lines that claims cite are collected, with the title and address of exported pages. |
 
 ---
 
@@ -4064,3 +4065,23 @@ The built repository will collect the full graph of each source whose owner agre
 ## Consequences
 
 Source text enters the built repository and stays in its Git history after an owner withdraws, so the existing usage consent cannot stand in for this agreement. ADR 0030, which keeps page text inside the signed-in workspace, will need revisiting. The built repository grows with every collected version, within GitHub's file and repository limits, and no large or Confluence graph has been measured yet. Left open for later phases: merge approval for graph changes, evidence outside covered areas, stale granted sources, size budgets and file layout, and whether the C4 command line also stops needing checkouts (#477).
+
+---
+
+<a id="entry-docs-feature-behaviours-for-publishing-full-source-graphs-478"></a>
+
+## Entry 151 — 2026-12-25 — docs(feature): behaviours for publishing full source graphs (#478)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The amended vision asks for each source's full graph to be imported the way its ontology is, and for the division repository to be enough to query and to deploy the workspace from. Three existing rules stood in the way. One citation outside a source's covered areas stops a whole workspace snapshot. A registered source that has gone breaks the build until it is removed. The snapshot build needs a checkout of every source. The demo sources also have no denotations or reviewed links, so they could not prove questions that join sources.
+
+## Decision
+
+A graph arrives with its source's ontology, at the same commit and with no extra setting, and changes merge automatically. Only the lines that claims cite are collected, with the title and address of exported pages. Evidence outside covered areas is kept and marked. A missing or broken graph is shown with its status and reason and never blocks an ontology, and no older graph stands in for a broken one. The workspace snapshot builds from the division repository alone. A steward can retire a source, which keeps its last imported data until a steward un-retires it. Six fixed questions, on a linked version of the demo sources, prove the result before and after a source is retired. Rejected: collecting whole cited files, as more than is needed; refusing or filtering graphs with uncovered evidence; keeping the last valid graph when a new one is broken; and showing graph counts and coverage in the catalog.
+
+## Consequences
+
+After import, the division repository can no longer recompute a cited file's fingerprint, because it holds only the cited lines. The import checks it, and it still identifies the file. The workspace snapshot carries whole files today, so that part of its format has to change. A careless commit can remove a source's graph from the current release until it is fixed. The C4 command line still needs source checkouts, so it cannot run on a division with a source that has gone (#477). Where graphs, cited text and retirement are recorded is left to the architect.
