@@ -61,13 +61,14 @@ test('compose arguments honour the project name, extra files and COMPOSE_FILE', 
 test('argument parsing accepts each publish form and rejects mixtures', () => {
   assert.equal(parseArgs(['activate', digest]).command, 'activate');
   assert.equal(parseArgs(['--bundle', 'b', '--manifest', digest, '--stage-only']).stageOnly, true);
-  const division = parseArgs(['--division-root', 'd', '--checkout', 'o/r=/abs', '--compose-file', 'x.yml']);
-  assert.deepEqual([...division.checkouts], [['o/r', '/abs']]);
+  const division = parseArgs(['--division-root', 'd', '--catalog-commit', 'c', '--compose-file', 'x.yml']);
+  assert.equal(division.catalogCommit, 'c');
   assert.deepEqual(division.composeFiles, ['x.yml']);
   assert.throws(() => parseArgs(['--bundle', 'b']), /go together/);
-  assert.throws(() => parseArgs(['--checkout', 'o/r=/abs']), /need --division-root/);
+  assert.throws(() => parseArgs(['--catalog-commit', 'c']), /need --division-root/);
   assert.throws(() => parseArgs(['activate', digest, '--stage-only']), /unknown/);
-  assert.throws(() => parseArgs(['--checkout']), /missing value/);
+  assert.throws(() => parseArgs(['--bundle']), /missing value/);
+  assert.throws(() => parseArgs(['--division-root', 'd', '--checkout', 'o/r=/abs']), /unknown or repeated argument --checkout/);
 });
 
 test('publishing a division stages it, and stage-only leaves the active snapshot alone', async () => {
@@ -77,7 +78,7 @@ test('publishing a division stages it, and stage-only leaves the active snapshot
     const fixture = await setup(root);
     const staged = fakeDocker();
     const id = await publish({ ...quiet, runner: staged.runner, projectName: 'demo-project', stageOnly: true,
-      divisionRoot: fixture.divisionRoot, checkouts: fixture.checkouts, registryCommit: fixture.commit });
+      divisionRoot: fixture.divisionRoot, registryCommit: fixture.commit });
     assert.match(id, /^[a-f0-9]{64}$/);
     assert.deepEqual(staged.steps(), [['bucket-init'], ['upload', '/bundle'], ['stage', id]]);
     const upload = staged.calls[1];
@@ -86,7 +87,7 @@ test('publishing a division stages it, and stage-only leaves the active snapshot
 
     const full = fakeDocker();
     assert.equal(await publish({ ...quiet, runner: full.runner, divisionRoot: fixture.divisionRoot,
-      checkouts: fixture.checkouts, registryCommit: fixture.commit }), id);
+      registryCommit: fixture.commit }), id);
     assert.deepEqual(full.steps().at(-1), ['activate', id]);
   } finally {
     try { teardown(root); } catch (error) { if (error.code !== 'ENOENT') throw error; }

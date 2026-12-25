@@ -19,3 +19,9 @@ test('B8, B15: the steward and agent documents lead to the guide and say what re
   assert.match(read('docs/agents-start-here.md'), /source-graphs\.md/);
   for (const path of ['AGENTS.md', 'GOVERNANCE.md', 'README.md']) assert.match(read(path), /knowledge graph[\s\S]{0,30}lines that graph cites/, path);
 });
+
+test('B11: the README no longer asks for source checkouts to publish or to run the C4 commands', () => {
+  const readme = read('README.md');
+  assert.doesNotMatch(readme, /--division-root <dir> --checkout/);
+  assert.doesNotMatch(readme, /npm run c4 .*--checkout/);
+});

@@ -41,6 +41,8 @@ These terms are in the namespace `urn:division-ontology:term:`.
 
 Only cited lines are collected, not whole files. The build checks each blob id and line range against the whole file before it takes the lines. The blob id identifies the source's file, so use it to match a surviving copy of that file.
 
+The workspace is given a copy of each cited file with the uncited lines left empty. That copy is not the source file and does not match its blob id.
+
 ## Graph status
 
 | Status | Reason | Meaning |
@@ -54,3 +56,7 @@ Only cited lines are collected, not whole files. The build checks each blob id a
 A missing or invalid graph never stops the source's ontology from being published. No older graph stands in for an invalid one. The next build after the graph is fixed collects it again.
 
 A `stale` source is a granted source whose last import failed or whose access was removed. It keeps its last published ontology, graph and cited lines.
+
+## Upgrading a division
+
+Merge the template change, let one catalog sync run and merge, then publish a workspace snapshot from the commit it produces. Until then the running workspace keeps its current snapshot.
