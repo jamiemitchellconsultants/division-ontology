@@ -10,7 +10,7 @@ Each time the division is built, it collects every source's knowledge graph, wit
 | `dist/combined.nq` | The shared core, each source's ontology and the reviewed links, as N-Quads. |
 | `dist/catalog.json`, `dist/catalog.md` | Every source with its commit, its state and the status of its graph. |
 
-Load both `.nq` files into any SPARQL 1.1 tool.
+Load both `.nq` files into any SPARQL 1.1 tool. The queries below run as they are.
 
 ## Which graph a statement is in
 
@@ -70,3 +70,98 @@ Keep a registered source's own entry and its links file. From the next build, th
 ## Upgrading a division
 
 Merge the template change, let one catalog sync run and merge, then publish a workspace snapshot from the commit it produces. Until then the running workspace keeps its current snapshot.
+
+## Queries
+
+The source names and labels are those of the linked test division. Replace them with your own.
+
+### 1. What does a component communicate with, and what text supports each claim?
+
+```sparql
+PREFIX kit: <https://ontology-kit.dev/schema#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX division: <urn:division-ontology:term:>
+SELECT ?target ?path ?text WHERE {
+  GRAPH ?graph {
+    ?assertion kit:subject/rdfs:label "Checkout service" ; kit:relationship kit:communicates-with ;
+      kit:object/rdfs:label ?target ; kit:evidence ?evidence .
+    ?evidence kit:path ?path .
+  }
+  FILTER(STRSTARTS(STR(?graph), "urn:division-ontology:source-graph:fixture%2Fecommerce:"))
+  BIND(IRI(REPLACE(STR(?graph), ":source-graph:", ":cited:")) AS ?cited)
+  GRAPH ?cited { ?evidence division:citedText ?text }
+} ORDER BY ?target
+```
+
+### 2. Which decisions are accepted, and what do they apply to?
+
+```sparql
+PREFIX kit: <https://ontology-kit.dev/schema#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?decision ?target WHERE {
+  GRAPH ?graph {
+    ?node kit:kind kit:decision ; kit:designStatus kit:accepted ; rdfs:label ?decision .
+    ?assertion kit:subject ?node ; kit:relationship <https://example.test/architecture#applies-to> ;
+      kit:object/rdfs:label ?target .
+  }
+  FILTER(STRSTARTS(STR(?graph), "urn:division-ontology:source-graph:fixture%2Fwarehouse:"))
+} ORDER BY ?decision
+```
+
+### 3. Which claims are inferred, and on what evidence?
+
+```sparql
+PREFIX kit: <https://ontology-kit.dev/schema#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX division: <urn:division-ontology:term:>
+SELECT ?graph ?from ?to ?text WHERE {
+  GRAPH ?graph {
+    ?assertion kit:basis kit:inferred ; kit:subject/rdfs:label ?from ; kit:object/rdfs:label ?to ; kit:evidence ?evidence .
+  }
+  BIND(IRI(REPLACE(STR(?graph), ":source-graph:", ":cited:")) AS ?cited)
+  GRAPH ?cited { ?evidence division:citedText ?text }
+} ORDER BY ?graph ?from
+```
+
+### 4. Which areas does each source mark as unknown or excluded?
+
+```sparql
+PREFIX kit: <https://ontology-kit.dev/schema#>
+SELECT ?graph ?area ?status WHERE {
+  GRAPH ?graph { ?coverage kit:pathSelector ?area ; kit:status ?status }
+  FILTER(?status IN (kit:unknown, kit:excluded))
+} ORDER BY ?graph ?area
+```
+
+### 5. Which sources have something that denotes a shared term, or a term linked to it?
+
+```sparql
+PREFIX kit: <https://ontology-kit.dev/schema#>
+PREFIX owl: <http://www.w3.org/2002/07/owl#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?graph ?node ?label WHERE {
+  GRAPH <urn:division-ontology:core> { ?shared rdfs:label "BusinessOrder" }
+  GRAPH ?graph { ?node kit:denotes ?term ; rdfs:label ?label }
+  FILTER(?term = ?shared || EXISTS { GRAPH <urn:division-ontology:links> { ?term owl:equivalentClass|rdfs:subClassOf ?shared } })
+} ORDER BY ?graph
+```
+
+### 6. What does each of those sources claim about those things, with the supporting text?
+
+```sparql
+PREFIX kit: <https://ontology-kit.dev/schema#>
+PREFIX owl: <http://www.w3.org/2002/07/owl#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX division: <urn:division-ontology:term:>
+SELECT DISTINCT ?graph ?assertion ?from ?relationship ?to ?text WHERE {
+  GRAPH <urn:division-ontology:core> { ?shared rdfs:label "BusinessOrder" }
+  GRAPH ?graph {
+    ?node kit:denotes ?term .
+    ?assertion kit:subject|kit:object ?node ; kit:subject/rdfs:label ?from ; kit:relationship ?relationship ;
+      kit:object/rdfs:label ?to ; kit:evidence ?evidence .
+  }
+  FILTER(?term = ?shared || EXISTS { GRAPH <urn:division-ontology:links> { ?term owl:equivalentClass|rdfs:subClassOf ?shared } })
+  BIND(IRI(REPLACE(STR(?graph), ":source-graph:", ":cited:")) AS ?cited)
+  GRAPH ?cited { ?evidence division:citedText ?text }
+} ORDER BY ?graph ?assertion
+```
