@@ -8,10 +8,8 @@ const nonempty=x=>typeof x==='string' && x.length>0;
 function validateIdentity(snapshot,e) {
   const source=snapshot.sources.get(e.sourceId);
   if(!source || !nonempty(e.reason) || !Number.isSafeInteger(e.startLine) || !Number.isSafeInteger(e.endLine) || e.startLine<1 || e.endLine<e.startLine || !/^[a-f0-9]{40}$/.test(e.blobId)) return false;
-  let content; try {content=readAtCommit(source.checkout,source.commit,e.path);} catch {return false;}
-  if(content===null) return false;
-  const bytes=Buffer.from(content), blob=createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-  return blob===e.blobId && e.endLine<=(content.endsWith('\n')?content.split('\n').length-1:content.split('\n').length);
+  // The build verified these lines against the whole file when it collected them (ADR 0066).
+  return source.cited.bindings.some(b=>b.path===e.path && b.startLine===e.startLine && b.endLine===e.endLine && b.blobId===e.blobId);
 }
 function support(snapshot,sourceId,nodeIri,assertionIri,evidenceIri) {
   const graph=snapshot.sources.get(sourceId)?.graphState, a=graph?.assertions?.get(assertionIri);

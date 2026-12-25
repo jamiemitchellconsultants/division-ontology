@@ -35,7 +35,7 @@ export function pinnedReader(checkout,commit) {
   };
 }
 /** Loads a source's graph from an open checkout and verifies every citation against the whole file. */
-export function loadSourceGraph({checkout,commit,config,allowUncoveredEvidence=false,read=pinnedReader(checkout,commit)}) {
+export function loadSourceGraph({checkout,commit,config,read=pinnedReader(checkout,commit)}) {
   const cfg=config?.sourceGraph;
   if(!cfg?.enabled) return unavailable('Source graph not enabled');
   const entries=listAtCommit(checkout,commit,cfg.root);
@@ -44,13 +44,13 @@ export function loadSourceGraph({checkout,commit,config,allowUncoveredEvidence=f
   if(!names.length) throw new Error('present source graph has no Turtle data');
   // Read outside the parse guard, so a git failure is never reported as invalid Turtle (feature #441, ADR 0062).
   const files=names.map(file=>{const text=readAtCommit(checkout,commit,file); try {return {file,quads:new Parser().parse(text)};} catch(e) {throw new Error(`invalid Turtle in ${file}: ${e.message}`);} });
-  return {...interpretSourceGraph({quads:files.flatMap(f=>f.quads),evidenceSelectors:cfg.evidence,fileAt:read,allowUncoveredEvidence}),files};
+  return {...interpretSourceGraph({quads:files.flatMap(f=>f.quads),evidenceSelectors:cfg.evidence,fileAt:read}),files};
 }
 /**
  * Validates graph statements and returns the in-memory graph (ADR 0067). fileAt gives a cited file's blobId and
  * lineCount: from the whole file when the graph is collected, and from dist/graphs.nq when a snapshot is built.
  */
-export function interpretSourceGraph({quads,evidenceSelectors,fileAt,allowUncoveredEvidence=false}) {
+export function interpretSourceGraph({quads,evidenceSelectors,fileAt}) {
   const store=new Store(quads);
   const objects=(subject,predicate)=>store.getObjects(n(subject),n(predicate),null);
   const one=(subject,predicate,type,optional=false)=>{const values=objects(subject,predicate); if(optional && !values.length) return undefined; if(values.length!==1 || values[0].termType!==type) throw new Error(`invalid ${predicate} on ${subject}`); return values[0].value;};
@@ -91,8 +91,8 @@ export function interpretSourceGraph({quads,evidenceSelectors,fileAt,allowUncove
     if(file.blobId!==blobId) throw new Error('evidence blob mismatch');
     if(!Number.isSafeInteger(startLine)||!Number.isSafeInteger(endLine)||startLine<1||endLine<startLine||endLine>file.lineCount) throw new Error('invalid evidence line range');
     if(!Array.isArray(evidenceSelectors?.[role]) || !evidenceSelectors[role].some(selector=>matches(selector,path))) throw new Error(`evidence role selector mismatch on ${iri}: ${roleIri}`);
-    // Collection keeps and marks uncovered evidence (feature #478); C4 views and impact refuse it (ADR 0064).
-    if(coverageFor(graph,path).status!=='covered' && !allowUncoveredEvidence) throw new Error('evidence path is not covered');
+    // Evidence outside covered areas is kept, and reported as a gap (feature #478); conflicting coverage is refused.
+    coverageFor(graph,path);
     evidence.set(iri,{iri,path,startLine,endLine,blobId,role});
     lineCounts.set(path,file.lineCount);
   }
@@ -133,12 +133,23 @@ export function interpretSourceGraph({quads,evidenceSelectors,fileAt,allowUncove
   }
   return graph;
 }
+// One gap for each cited range outside covered areas. The workspace shows only a gap's code and reason, so the reason names the file, lines and area.
+function uncoveredEvidence(sourceId,graph) {
+ const gaps=new Map();
+ for(const {path,startLine,endLine} of graph.evidence.values()) {
+  const {status,reason,coverageIri}=coverageFor(graph,path);
+  if(status==='covered') continue;
+  gaps.set(JSON.stringify([path,startLine,endLine]),{code:'evidence-uncovered',sourceId,...(coverageIri?{coverageIri}:{}),reason:`${path} lines ${startLine}-${endLine} are cited from an area marked ${status}: ${reason}`});
+ }
+ return [...gaps.values()];
+}
 export function coverageGaps(snapshot) {
  const gaps=[];
  for(const source of snapshot.sources.values()) {
   const graph=source.graphState;
   if(graph?.status!=='available') {gaps.push({code:'graph-unavailable',sourceId:source.id,reason:graph?.reason??'Graph unavailable'});continue;}
   for(const c of graph.coverage ?? []) if(c.status!=='covered') gaps.push({code:'coverage-'+c.status,sourceId:source.id,coverageIri:c.iri,selector:c.selector,reason:c.reason});
+  gaps.push(...uncoveredEvidence(source.id,graph));
  }
  return gaps.sort((a,b)=>JSON.stringify(a)<JSON.stringify(b)?-1:JSON.stringify(a)>JSON.stringify(b)?1:0);
 }

@@ -72,7 +72,7 @@ export function collectSourceGraph({ id, origin, checkout, commit, bindingEviden
     const raw = readAtCommit(checkout, commit, 'ontology.config.json');
     let config;
     try { config = raw === null ? {} : JSON.parse(raw); } catch (error) { throw new Error(`ontology.config.json: ${error.message}`); }
-    const graph = loadSourceGraph({ checkout, commit, config, read, allowUncoveredEvidence: true });
+    const graph = loadSourceGraph({ checkout, commit, config, read });
     if (graph.status === 'available') return { state: { status: 'available', reason: null }, graph, config };
     const code = graph.reason === 'Source graph not enabled' ? 'graph-not-enabled' : 'graph-absent';
     return { state: { status: 'unavailable', reason: { code, detail: '' } } };

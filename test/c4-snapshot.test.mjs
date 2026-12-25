@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {rmSync} from 'node:fs';
 import {withPilotFixture} from './fixtures/c4/fixture-repos.mjs';
 import {loadSnapshot} from '../src/c4/snapshot.mjs';
 import {readAtCommit} from '../src/c4/git.mjs';
@@ -13,15 +14,12 @@ test('snapshot uses published bytes and pinned source commits', async () => {
     assert.equal(s.sources.get('fixture/Beta').graphState.status,'available');
   });
 });
-test('missing and wrong source checkouts fail closed', async () => {
+test('B11: a snapshot reads no source checkout, whatever state the checkouts are in', async () => {
   await withPilotFixture(async f => {
-    assert.throws(() => loadSnapshot({...f,checkouts:new Map()}),/checkout/i);
-    const wrong = new Map(f.checkouts); wrong.set('fixture/Alpha',f.checkouts.get('fixture/Beta'));
-    assert.throws(() => loadSnapshot({...f,checkouts:wrong}),/origin|identity/i);
+    const before = loadSnapshot(f);
+    for (const checkout of f.checkouts.values()) rmSync(checkout, {recursive:true});
+    assert.deepEqual(loadSnapshot(f), before);
   });
-});
-test('dirty source checkout fails closed', async () => {
-  await withPilotFixture(async f => { f.writeSource('fixture/Alpha','README.md','modified'); assert.throws(()=>loadSnapshot(f),/dirty/i); });
 });
 test('unavailable source commit fails closed', async () => {
   await withPilotFixture(async f => { assert.throws(()=>readAtCommit(f.checkouts.get('fixture/Alpha'),'0'.repeat(40),'README.md'),/commit/i); });

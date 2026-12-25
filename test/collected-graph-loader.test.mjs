@@ -9,10 +9,10 @@ test('a graph interpreted from its statements alone equals the one loaded from t
   const files = usageGraphFiles({ uncoveredEvidence: true });
   const source = createGraphSource(files);
   try {
-    const { files: parsed, ...loaded } = loadSourceGraph({ checkout: source.dir, commit: source.commit, config: configOf(files), allowUncoveredEvidence: true });
+    const { files: parsed, ...loaded } = loadSourceGraph({ checkout: source.dir, commit: source.commit, config: configOf(files) });
     assert.deepEqual(parsed.map((file) => file.file), ['graph/graph.ttl']);
     const known = new Map(Object.entries(files).map(([path, text]) => [path, { blobId: blobId(text), lineCount: kitLineCount(text) }]));
-    const again = interpretSourceGraph({ quads: parsed.flatMap((file) => file.quads), evidenceSelectors: configOf(files).sourceGraph.evidence, fileAt: (path) => known.get(path), allowUncoveredEvidence: true });
+    const again = interpretSourceGraph({ quads: parsed.flatMap((file) => file.quads), evidenceSelectors: configOf(files).sourceGraph.evidence, fileAt: (path) => known.get(path) });
     assert.deepEqual(again, loaded);
   } finally { source.cleanup(); }
 });
@@ -29,14 +29,12 @@ test('interpretation refuses a citation whose file record does not match', () =>
   } finally { source.cleanup(); }
 });
 
-test('conflicting coverage makes the graph invalid, whether or not uncovered evidence is allowed', () => {
+test('conflicting coverage makes the graph invalid', () => {
   const files = usageGraphFiles();
   files['graph/graph.ttl'] += ':clash a kit:GraphCoverage ; kit:pathSelector "src/**" ; kit:priority 0 ; kit:status kit:unknown ; kit:reason "clash" .\n';
   const source = createGraphSource(files);
   try {
-    for (const allowUncoveredEvidence of [true, false]) {
-      assert.throws(() => loadSourceGraph({ checkout: source.dir, commit: source.commit, config: configOf(files), allowUncoveredEvidence }), /conflicting coverage priority/);
-    }
+    assert.throws(() => loadSourceGraph({ checkout: source.dir, commit: source.commit, config: configOf(files) }), /conflicting coverage priority/);
   } finally { source.cleanup(); }
 });
 

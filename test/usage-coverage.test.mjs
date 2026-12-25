@@ -12,21 +12,15 @@ function withSource(sourceFiles, run) {
   try { return run(source); } finally { source.cleanup(); }
 }
 
-test('C4 views and impact are unchanged: by default the loader still refuses evidence outside covered areas', () => {
+test('ADR 0067: the loader keeps uncovered evidence and still verifies it', () => {
   withSource(files(), (source) => {
-    assert.throws(() => loadSourceGraph({ checkout: source.dir, commit: source.commit, config: config(files()) }), /evidence path is not covered/);
-  });
-});
-
-test('ADR 0064: with allowUncoveredEvidence the loader keeps uncovered evidence and still verifies it', () => {
-  withSource(files(), (source) => {
-    const graph = loadSourceGraph({ checkout: source.dir, commit: source.commit, config: config(files()), allowUncoveredEvidence: true });
+    const graph = loadSourceGraph({ checkout: source.dir, commit: source.commit, config: config(files()) });
     assert.equal(graph.status, 'available');
     assert.equal(graph.evidence.get(G + 'e-vendor').path, 'vendor/lib.ts');
   });
   const tampered = { ...files(), 'vendor/lib.ts': 'changed after the graph was written\n' };
   withSource(tampered, (source) => {
-    assert.throws(() => loadSourceGraph({ checkout: source.dir, commit: source.commit, config: config(tampered), allowUncoveredEvidence: true }), /evidence blob mismatch/);
+    assert.throws(() => loadSourceGraph({ checkout: source.dir, commit: source.commit, config: config(tampered) }), /evidence blob mismatch/);
   });
 });
 
