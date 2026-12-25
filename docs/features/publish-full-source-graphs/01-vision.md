@@ -28,7 +28,7 @@ In priority order, which decides any conflict between them:
 
 ## Scope
 
-- Importing each source's full knowledge graph the way its ontology is imported today, at the same pinned commit: nodes, direct and inferred claims, evidence locations and fingerprints, coverage, and the files the claims cite. A source whose ontology is imported has its graph imported too, when it has one.
+- Importing each source's full knowledge graph the way its ontology is imported today, at the same pinned commit: nodes, direct and inferred claims, evidence locations and fingerprints, coverage, and the lines the claims cite. A source whose ontology is imported has its graph imported too, when it has one.
 - Publishing it in the built repository as standard RDF with provenance, distinguishable from ontology statements, for steward-registered and granted sources.
 - Retiring a source, so that one that has gone does not break the build or take its knowledge with it. A steward marks it as retired, and its last imported data stays, labelled as retired.
 - Building the workspace snapshot from the built repository, with no access to any source.
@@ -42,7 +42,7 @@ In priority order, which decides any conflict between them:
 - Size limits and storage for very large graphs. Source data is patchy. If there is ever enough to matter, that will justify changing how it is stored.
 - Impact analysis outside the workspace.
 - New links or equivalences. A source still owns its claims, and sources join only through shared terms and links a steward has reviewed.
-- Source files that no claim cites.
+- The rest of any source file, beyond the lines claims cite and the title and address of an exported page.
 - Changes to the `dist/usage.json` format.
 - Writing or correcting a source's graph.
 - Changes to what workspace users can do or see, beyond retired sources being shown as retired.
@@ -76,3 +76,4 @@ These are Jamie's words from 25 December 2026, in the order given. Each is shown
 10. [Merging, uncovered evidence, retirement, broken graphs and the fixed questions, settled with the analyst.] Merge automatically. Keep and mark it. Reversible by a steward. Show it as invalid. Approve all six
 11. i am not worried about size limits , source data is very patchy, when there is enough source data to worry about there will be enough justification to change the persistence. do not emphasise data sovereignty  or life cycle. The person / team that is responsible for the built repo will probably be the same as owns the contributing repos. How far is the behaviour deviating from that already built for importing ontologies from source repos?
 12. [Amend the vision: no separate agreement, withdrawal or size limits, and retirement kept small?] Yes
+13. [Collect whole cited files, or only the cited lines?] brining in whole files seems too much
