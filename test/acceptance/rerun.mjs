@@ -7,6 +7,7 @@ const suites = {
   c4: { file: 'test/acceptance/c4.test.mjs', pass: 'PASS — repository tests and B1–B15' },
   onboarding: { file: 'test/acceptance/onboarding.test.mjs', pass: 'PASS — repository tests and one-action source onboarding B1–B17', table: true },
   relationships: { file: 'test/acceptance/relationships.test.mjs', pass: 'PASS — repository tests and relationship master list B1–B27, Q1–Q6', table: true },
+  graphs: { file: 'test/acceptance/source-graphs.test.mjs', pass: 'PASS — repository tests and full source graphs B1–B19, Q1–Q3', table: true },
   usage: { file: 'test/acceptance/usage-projection.test.mjs', pass: 'PASS — repository tests and usage projection B1–B27, Q1–Q6', table: true },
 };
 const name = process.argv[2] ?? 'c4';

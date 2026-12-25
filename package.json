@@ -12,6 +12,7 @@
     "impact:build": "node -e \"import('./src/c4/engine.mjs').then(m => m.buildImpactCli())\"",
     "pretest": "npm run impact:build",
     "acceptance:c4": "node test/acceptance/rerun.mjs",
+    "acceptance:graphs": "node test/acceptance/rerun.mjs graphs",
     "acceptance:onboarding": "node test/acceptance/rerun.mjs onboarding",
     "acceptance:relationships": "node test/acceptance/rerun.mjs relationships",
     "acceptance:usage": "node test/acceptance/rerun.mjs usage",
