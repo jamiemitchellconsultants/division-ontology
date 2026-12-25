@@ -3,6 +3,7 @@ import {tmpdir} from 'node:os';
 import {join, dirname} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {Writer, DataFactory} from 'n3';
+import {publishCollected} from '../collected.mjs';
 const {namedNode, literal, quad}=DataFactory;
 const K='https://ontology-kit.dev/schema#', RDF='http://www.w3.org/1999/02/22-rdf-syntax-ns#', RDFS='http://www.w3.org/2000/01/rdf-schema#';
 function graph(root, base) {
@@ -44,6 +45,7 @@ export async function withPilotFixture(run) {
     const additional=[['alphaContainer','container','container','alphaSystem','contains1'],['alphaComponent','component','component','alphaContainer','contains2'],['alphaCode','code','code','alphaComponent','contains3']].map(([key,level,role,parent,support])=>({...keys[key],level,role,parent:keys[parent],supportAssertionIri:'https://alpha.example/#'+support,supportEvidenceIri:'https://alpha.example/#evidence'}));
     put(divisionRoot,'c4/mappings.json',JSON.stringify({schemaVersion:1,mappings:[mapping,...additional]}));
     put(divisionRoot,'c4/bindings.json',JSON.stringify({schemaVersion:1,bindings:[binding]}));
+    await publishCollected(divisionRoot,new Map(sources));
     const catalogCommit=commit(divisionRoot,'catalog');
     await run({divisionRoot,catalogCommit,registryCommit:catalogCommit,checkouts:new Map(sources),sourceCommits,keys,codeSupplement:()=>({sourceId:'fixture/Alpha',path:'src/app.ts',startLine:1,endLine:1,blobId:git(alpha,'hash-object','src/app.ts'),component:keys.alphaComponent,reason:'Inspected code',role:'implementation'}),outputDir:join(root,'output'),writeDivision:(p,d)=>put(divisionRoot,p,d),readDivision:p=>readFileSync(join(divisionRoot,p),'utf8'),commitDivision:m=>commit(divisionRoot,m),readSource:(id,p)=>readFileSync(join(new Map(sources).get(id),p),'utf8'),writeSource:(id,p,d)=>put(new Map(sources).get(id),p,d),commitSource:(id,m)=>commit(new Map(sources).get(id),m)});
   } finally { rmSync(root,{recursive:true,force:true}); }
