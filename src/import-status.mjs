@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Parser } from 'n3';
+import { GRAPHS_FILE, NOT_COLLECTED, collectedStatements, parseGraphs } from './collected-graph-format.mjs';
 
 export const STATUSES = ['current', 'invalid', 'not configured', 'access removed'];
 export const REASON_CODES = ['config-missing', 'config-invalid', 'ontology-unreadable', 'ontology-invalid-turtle',
@@ -52,7 +53,7 @@ export function classifyGrantedSources({ discovery, outcomes, published, registe
   const blockedBy = (previous, id) => overlappingHolder(reservedNamespaces, previous.namespace, id);
   const conflict = (holder) => reason('namespace-conflict', `overlaps ${holder}`);
   const carry = (id, previous) => {
-    sources.push({ id, namespace: previous.namespace, commit: previous.commit, quads: previous.quads, origin: 'granted', stale: true });
+    sources.push({ id, namespace: previous.namespace, commit: previous.commit, quads: previous.quads, graph: previous.graph, origin: 'granted', stale: true });
     if (!reserved.has(previous.namespace)) reserved.set(previous.namespace, id);
   };
 
@@ -84,7 +85,7 @@ export function classifyGrantedSources({ discovery, outcomes, published, registe
       const { namespace, quads } = outcome.result;
       if (previous && previous.namespace !== namespace && reserved.get(previous.namespace) === id) reserved.delete(previous.namespace);
       rows.push(row(id, 'current', outcome.attemptedCommit, outcome.attemptedCommit));
-      sources.push({ id, namespace, commit: outcome.attemptedCommit, quads, origin: 'granted', stale: false });
+      sources.push({ id, namespace, commit: outcome.attemptedCommit, quads, graph: outcome.graph, origin: 'granted', stale: false });
       reserved.set(namespace, id);
       continue;
     }
@@ -105,11 +106,15 @@ export function readPublishedState(root) {
   const granted = JSON.parse(readFileSync(catalogPath, 'utf8')).sources.filter((source) => source.origin === 'granted');
   if (!granted.length) return published;
   const all = new Parser({ format: 'N-Quads', blankNodePrefix: '' }).parse(readFileSync(join(root, 'dist/combined.nq'), 'utf8'));
-  for (const { id, commit, namespace } of granted) {
+  const graphsPath = join(root, 'dist', GRAPHS_FILE);
+  const graphs = parseGraphs(existsSync(graphsPath) ? readFileSync(graphsPath, 'utf8') : '');
+  for (const { id, commit, namespace, graph: state = NOT_COLLECTED } of granted) {
     const graph = `urn:division-ontology:source:${encodeURIComponent(id)}:${commit}`;
     const quads = all.filter((item) => item.graph.value === graph);
     if (!quads.length) throw new Error(`${id}: published graph is missing from dist/combined.nq`);
-    published.set(id, { commit, namespace, quads });
+    const collected = collectedStatements(graphs, id, commit);
+    if (state.status === 'available' && !collected) throw new Error(`${id}: published source graph is missing from dist/${GRAPHS_FILE}`);
+    published.set(id, { commit, namespace, quads, graph: { state, statements: [], cited: [], ...collected } });
   }
   return published;
 }

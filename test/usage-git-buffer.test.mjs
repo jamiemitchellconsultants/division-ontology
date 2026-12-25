@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GIT_MAX_BUFFER_ENV, gitMaxBuffer } from '../src/c4/git.mjs';
 import { InfrastructureError } from '../src/errors.mjs';
-import { projectSourceUsage } from '../src/usage.mjs';
+import { projectUsage } from './fixtures/usage/project.mjs';
 import { createGraphSource, usageGraphFiles } from './fixtures/usage/source-graph.mjs';
 
 const MIB = 1024 * 1024;
@@ -23,10 +23,10 @@ test('ADR 0064: output beyond the buffer fails the build and names the variable,
   const before = process.env[GIT_MAX_BUFFER_ENV];
   try {
     process.env[GIT_MAX_BUFFER_ENV] = '1';
-    assert.throws(() => projectSourceUsage({ checkout: source.dir, commit: source.commit, consent: { ok: true } }),
+    assert.throws(() => projectUsage({ checkout: source.dir, commit: source.commit, consent: { ok: true } }),
       (error) => error instanceof InfrastructureError && error.message.includes(`set ${GIT_MAX_BUFFER_ENV}`));
     process.env[GIT_MAX_BUFFER_ENV] = '8';
-    assert.equal(projectSourceUsage({ checkout: source.dir, commit: source.commit, consent: { ok: true } }).status, 'available');
+    assert.equal(projectUsage({ checkout: source.dir, commit: source.commit, consent: { ok: true } }).status, 'available');
   } finally {
     if (before === undefined) delete process.env[GIT_MAX_BUFFER_ENV]; else process.env[GIT_MAX_BUFFER_ENV] = before;
     source.cleanup();

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { collectSourceGraph } from './collected-graphs.mjs';
 import { InfrastructureError } from './errors.mjs';
 import { IMPORT_CONFIG_MAX_BYTES, IMPORT_CONFIG_PATH, parseImportConfiguration } from './import-config.mjs';
 import { REASON_CODES, reason } from './import-status.mjs';
@@ -29,7 +30,7 @@ function foreignSubject(quads, namespace) {
   return null;
 }
 
-function importOne(repository, urlFor, checkoutOverrides, log, divisionNamespace, usageKinds) {
+function importOne(repository, urlFor, checkoutOverrides, log, divisionNamespace, usageKinds, bindingEvidence) {
   const { id, defaultBranch } = repository;
   let resolved;
   try { resolved = resolveSource({ id, url: urlFor(id), ref: defaultBranch }, checkoutOverrides); }
@@ -43,10 +44,11 @@ function importOne(repository, urlFor, checkoutOverrides, log, divisionNamespace
       const quads = readSourceOntology({ id, ontologyPath, namespace }, directory, commit);
       const foreign = foreignSubject(quads, namespace);
       if (foreign) return { id, attemptedCommit: commit, result: { ok: false, reason: reason('concept-outside-namespace', foreign) } };
-      // Usage is read while the checkout is open; it never changes the import result (ADRs 0061, 0062).
+      const graph = collectSourceGraph({ id, origin: 'granted', checkout: directory, commit, bindingEvidence, log: (line) => log(`${id}: ${line}`) });
+      // Consent is read while the checkout is open; it never changes the import result (ADRs 0061, 0062).
       const consent = readGrantedConsent({ checkout: directory, commit, git, namespace: divisionNamespace });
-      const usage = projectSourceUsage({ checkout: directory, commit, consent, log: (line) => log(`${id}: ${line}`), usageKinds });
-      return { id, attemptedCommit: commit, result: { ok: true, namespace, quads }, usage };
+      const usage = projectSourceUsage({ collected: graph, consent, log: (line) => log(`${id}: ${line}`), usageKinds });
+      return { id, attemptedCommit: commit, result: { ok: true, namespace, quads }, graph, usage };
     } catch (error) {
       if (!REASON_CODES.includes(error.code)) throw error;
       return { id, attemptedCommit: commit, result: { ok: false, reason: reason(error.code, error.detail) } };
@@ -57,9 +59,9 @@ function importOne(repository, urlFor, checkoutOverrides, log, divisionNamespace
   } finally { resolved.cleanup(); }
 }
 
-export function importGrantedSources({ repositories, published, urlFor = (id) => `https://github.com/${id}.git`, checkoutOverrides = new Map(), log = () => {}, divisionNamespace, usageKinds }) {
+export function importGrantedSources({ repositories, published, urlFor = (id) => `https://github.com/${id}.git`, checkoutOverrides = new Map(), log = () => {}, divisionNamespace, usageKinds, bindingEvidence = [] }) {
   return [...repositories]
     .sort((a, b) => byCodepoint(a.id, b.id))
     .filter((repository) => repository.hasConfig || published.has(repository.id))
-    .map((repository) => importOne(repository, urlFor, checkoutOverrides, log, divisionNamespace, usageKinds));
+    .map((repository) => importOne(repository, urlFor, checkoutOverrides, log, divisionNamespace, usageKinds, bindingEvidence));
 }

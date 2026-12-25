@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { DataFactory } from 'n3';
+import { NOT_COLLECTED } from './collected-graph-format.mjs';
 
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
@@ -90,7 +91,7 @@ export function buildCatalog({ coreQuads, sources, links, coreNamespace, importS
     concepts.push(...projected.concepts);
     relations.push(...projected.relations);
     rules.push(...rulesFor(source.quads, source.id));
-    sourceSummaries.push({ id: source.id, commit: source.commit, namespace: source.namespace, conceptCount: projected.concepts.length, origin: source.origin ?? 'registered', stale: source.stale ?? false });
+    sourceSummaries.push({ id: source.id, commit: source.commit, namespace: source.namespace, conceptCount: projected.concepts.length, origin: source.origin ?? 'registered', stale: source.stale ?? false, retired: source.retired ?? false, graph: source.graph?.state ?? NOT_COLLECTED });
     const graph = namedNode(`urn:division-ontology:source:${encodeURIComponent(source.id)}:${source.commit}`);
     namedQuads.push(...source.quads.map((item) => quad(item.subject, item.predicate, item.object, graph)));
   }

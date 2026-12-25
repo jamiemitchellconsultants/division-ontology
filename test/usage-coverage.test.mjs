@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSourceGraph } from '../src/c4/graph.mjs';
-import { projectSourceUsage } from '../src/usage.mjs';
+import { projectUsage } from './fixtures/usage/project.mjs';
 import { G, createGraphSource, usageGraphFiles } from './fixtures/usage/source-graph.mjs';
 
 const files = () => usageGraphFiles({ uncoveredEvidence: true });
@@ -32,7 +32,7 @@ test('ADR 0064: with allowUncoveredEvidence the loader keeps uncovered evidence 
 
 test('B7, B16: the projection filters evidence outside covered areas instead of refusing the graph', () => {
   const lines = [];
-  const usage = withSource(files(), (source) => projectSourceUsage({ checkout: source.dir, commit: source.commit, consent: { ok: true }, log: (line) => lines.push(line) }));
+  const usage = withSource(files(), (source) => projectUsage({ checkout: source.dir, commit: source.commit, consent: { ok: true }, log: (line) => lines.push(line) }));
   assert.equal(usage.status, 'available');
   assert.equal(usage.reason, null);
   const mixed = usage.records.find((record) => record.id === G + 'a-own-relationship');
@@ -45,6 +45,6 @@ test('B7, B16: the projection filters evidence outside covered areas instead of 
 
 test('B7: a fully covered graph writes no coverage line', () => {
   const lines = [];
-  withSource(usageGraphFiles(), (source) => projectSourceUsage({ checkout: source.dir, commit: source.commit, consent: { ok: true }, log: (line) => lines.push(line) }));
+  withSource(usageGraphFiles(), (source) => projectUsage({ checkout: source.dir, commit: source.commit, consent: { ok: true }, log: (line) => lines.push(line) }));
   assert.deepEqual(lines, []);
 });

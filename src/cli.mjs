@@ -4,6 +4,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildCatalog, loadLinks } from './catalog.mjs';
+import { GRAPHS_FILE, renderGraphs } from './collected-graph-format.mjs';
+import { collectSourceGraph, readBindingEvidence } from './collected-graphs.mjs';
 import { parseTurtle, readSourceOntology } from './rdf.mjs';
 import { loadSources, resolveSource } from './sources.mjs';
 import { loadDivision } from './division.mjs';
@@ -81,12 +83,17 @@ export async function runCli(argv, options = {}) {
   const links = [];
   const usageEntries = [];
   for (const kind of kindsOutsideKit(usageKinds)) log(`usage kinds: ${kind} is not an Ontology Kit kind`);
+  const bindingEvidence = readBindingEvidence(root, log);
   for (const source of configuredSources) {
     const resolved = resolveSource(source, overrides);
     try {
-      sources.push({ id: source.id, namespace: source.namespace, commit: resolved.commit, quads: readSourceOntology(source, resolved.directory, resolved.commit) });
-      const usage = projectSourceUsage({ checkout: resolved.directory, commit: resolved.commit, consent: registeredConsent(source), log: (line) => log(`${source.id}: ${line}`), usageKinds });
-      usageEntries.push({ id: source.id, origin: 'registered', url: source.url, commit: resolved.commit, stale: false, usage });
+      const { commit, directory: checkout } = resolved;
+      const sourceLog = (line) => log(`${source.id}: ${line}`);
+      const quads = readSourceOntology(source, checkout, commit);
+      const graph = collectSourceGraph({ id: source.id, origin: 'registered', checkout, commit, bindingEvidence, log: sourceLog });
+      sources.push({ id: source.id, namespace: source.namespace, commit, quads, graph });
+      const usage = projectSourceUsage({ collected: graph, consent: registeredConsent(source), log: sourceLog, usageKinds });
+      usageEntries.push({ id: source.id, origin: 'registered', url: source.url, commit, stale: false, usage });
       if (source.linksPath) {
         const sourceLinks = loadLinks(join(root, source.linksPath));
         if (sourceLinks.some((link) => link.source !== source.id)) throw new Error(`${source.linksPath}: source does not match ${source.id}`);
@@ -95,7 +102,7 @@ export async function runCli(argv, options = {}) {
     } finally { resolved.cleanup(); }
   }
   const reservedNamespaces = new Map([[namespace, 'division core'], ...configuredSources.map((source) => [source.namespace, source.id])]);
-  const outcomes = importGrantedSources({ repositories: discovery.repositories, published, urlFor: options.urlFor, checkoutOverrides: overrides, log, divisionNamespace: namespace, usageKinds });
+  const outcomes = importGrantedSources({ repositories: discovery.repositories, published, urlFor: options.urlFor, checkoutOverrides: overrides, log, divisionNamespace: namespace, usageKinds, bindingEvidence });
   const granted = classifyGrantedSources({ discovery, outcomes, published, registeredIds, reservedNamespaces });
   const { catalog, quads } = buildCatalog({ coreQuads, sources: [...sources, ...granted.sources], links, coreNamespace: namespace, importStatus: granted.rows });
   const importedUsage = new Map(outcomes.map((outcome) => [outcome.id, outcome.usage]));
@@ -104,6 +111,7 @@ export async function runCli(argv, options = {}) {
     usageEntries.push({ id: source.id, origin: 'granted', url: `https://github.com/${source.id}`, commit: source.commit, stale: source.stale, usage });
   }
   const outputs = await renderOutputs(catalog, quads);
+  outputs[GRAPHS_FILE] = await renderGraphs([...sources, ...granted.sources].map(({ id, commit, graph }) => ({ id, commit, statements: graph.statements, cited: graph.cited })));
   outputs[USAGE_FILE] = renderUsage({ namespace, catalogJson: outputs['catalog.json'], sources: usageEntries });
   if (command === 'check') {
     checkOutputs(root, outputs);

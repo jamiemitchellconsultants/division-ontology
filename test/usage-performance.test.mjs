@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { projectSourceUsage } from '../src/usage.mjs';
+import { projectUsage } from './fixtures/usage/project.mjs';
 import { renderUsage } from '../src/usage-format.mjs';
 import { createGraphSource, largeUsageGraphFiles } from './fixtures/usage/source-graph.mjs';
 
@@ -9,7 +9,7 @@ test('Q1: projecting a reference-size source graph adds at most 60 seconds', { t
   const source = createGraphSource(largeUsageGraphFiles());
   try {
     const started = process.hrtime.bigint();
-    const usage = projectSourceUsage({ checkout: source.dir, commit: source.commit, consent: { ok: true } });
+    const usage = projectUsage({ checkout: source.dir, commit: source.commit, consent: { ok: true } });
     const text = renderUsage({ namespace: 'https://example.test/division#', catalogJson: '{}\n',
       sources: [{ id: 'example/large', origin: 'registered', url: source.dir, commit: source.commit, stale: false, usage }] });
     const seconds = Number(process.hrtime.bigint() - started) / 1e9;

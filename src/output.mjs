@@ -3,15 +3,17 @@ import { join } from 'node:path';
 import { Writer } from 'n3';
 
 /** Every file under dist/ that the build generates (ADR 0063). */
-export const GENERATED_FILES = Object.freeze(['catalog.json', 'catalog.md', 'combined.nq', 'usage.json']);
+export const GENERATED_FILES = Object.freeze(['catalog.json', 'catalog.md', 'combined.nq', 'graphs.nq', 'usage.json']);
 /** The same files as repository paths. */
 export const GENERATED_PATHS = Object.freeze(GENERATED_FILES.map((name) => `dist/${name}`));
 const byCodepoint = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const cell = (value) => String(value ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
 
+const graphState = ({ status, reason }) => cell(reason ? `${status}: ${[reason.code, reason.detail].filter(Boolean).join(': ')}` : status);
+
 function markdown(catalog) {
-  const lines = ['# Division ontology catalog', '', `Shared core version: ${catalog.core.version ?? 'unversioned'}. Concepts: ${catalog.core.conceptCount}.`, '', '## Sources', '', '| Repository | Commit | Concepts |', '| --- | --- | ---: |'];
-  for (const source of catalog.sources) lines.push(`| ${source.id} | \`${source.commit}\` | ${source.conceptCount} |`);
+  const lines = ['# Division ontology catalog', '', `Shared core version: ${catalog.core.version ?? 'unversioned'}. Concepts: ${catalog.core.conceptCount}.`, '', '## Sources', '', '| Repository | Commit | Concepts | State | Graph |', '| --- | --- | ---: | --- | --- |'];
+  for (const source of catalog.sources) lines.push(`| ${source.id} | \`${source.commit}\` | ${source.conceptCount} | ${source.retired ? 'retired' : source.stale ? 'stale' : 'current'} | ${graphState(source.graph)} |`);
   if (catalog.importStatus?.length) {
     lines.push('', '## Import status', '', '| Repository | Status | Attempted commit | Published commit | Reason |', '| --- | --- | --- | --- | --- |');
     const commit = (value) => value ? `\`${value}\`` : '—';
