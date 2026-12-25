@@ -96,6 +96,7 @@ Then point the founder onward, without restating those documents here:
 - [AGENTS.md](../AGENTS.md) — ongoing agent requests (“Add `owner/repo` to division ontology”, “Join `owner/repo` to division ontology”, “Sync division ontology now”) and the repository’s review discipline.
 - [GOVERNANCE.md](../GOVERNANCE.md) — shared terms, sources, links, publication, and usage.
 - [The usage projection format](usage-projection.md) — `dist/usage.json`, which lists no usage until a source opts in.
+- [Source graphs in the division repository](source-graphs.md) — `dist/graphs.nq`, which holds every source's knowledge graph and the lines it cites.
 - [The automation setup](automation-setup.md) — App and branch-rule administration.
 - The workspace runbook (`docs/features/runtime-knowledge-workspace/05-runbook.md`) — only when the workspace was accepted.
 

@@ -1,0 +1,56 @@
+# Source graphs in the division repository
+
+Each time the division is built, it collects every source's knowledge graph, with the lines the graph cites, into `dist/graphs.nq`. You can answer questions about any source, and across sources, from a clone of the division repository. You need no access to the sources.
+
+## Where things are
+
+| File | What it holds |
+| --- | --- |
+| `dist/graphs.nq` | Every collected graph and its cited lines, as N-Quads. |
+| `dist/combined.nq` | The shared core, each source's ontology and the reviewed links, as N-Quads. |
+| `dist/catalog.json`, `dist/catalog.md` | Every source with its commit, its state and the status of its graph. |
+
+Load both `.nq` files into any SPARQL 1.1 tool.
+
+## Which graph a statement is in
+
+The named graph says where a statement came from. `<source>` is the repository id with `/` written as `%2F`.
+
+| Named graph | Statements |
+| --- | --- |
+| `urn:division-ontology:core` | The shared core. |
+| `urn:division-ontology:links` | Reviewed links from a source's terms to shared terms. |
+| `urn:division-ontology:source:<source>:<commit>` | The source's ontology, as the source wrote it. |
+| `urn:division-ontology:source-graph:<source>:<commit>` | The source's knowledge graph, as the source wrote it. |
+| `urn:division-ontology:cited:<source>:<commit>` | What the division added: cited lines and coverage. |
+
+A source's ontology and graph always come from the same commit. A node's `denotes` is the source's own claim; only a reviewed link connects a source's term to a shared one.
+
+## What the division adds
+
+These terms are in the namespace `urn:division-ontology:term:`.
+
+| Subject | Term | Value |
+| --- | --- | --- |
+| Evidence record | `citedText` | The cited lines, exactly as in the source file. |
+| Evidence record | `coverageStatus` | `covered`, `unknown` or `excluded`: how the source marks the area the file is in. |
+| Cited file | `path`, `blobId`, `lineCount` | The file's path, Git blob id and number of lines at the commit. |
+| Cited file | `pageHeader` | For an exported page, its front matter with every line except its title and address left empty. |
+| Binding evidence | `path`, `startLine`, `endLine`, `blobId`, `citedText` | Lines that a reviewed C4 binding cites. |
+| Source | `evidenceSelectors`, `relationshipNames` | Configuration that workspace snapshots need. |
+
+Only cited lines are collected, not whole files. The build checks each blob id and line range against the whole file before it takes the lines. The blob id identifies the source's file, so use it to match a surviving copy of that file.
+
+## Graph status
+
+| Status | Reason | Meaning |
+| --- | --- | --- |
+| `available` | | The graph was collected. |
+| `unavailable` | `graph-not-enabled` | The source has no knowledge graph turned on. |
+| `unavailable` | `graph-absent` | The graph is turned on, but its folder is empty or missing at this commit. |
+| `unavailable` | `graph-not-collected` | The source was last published before graphs were collected and has not been read since. |
+| `invalid` | `graph-invalid` | The graph failed validation. The detail says why. |
+
+A missing or invalid graph never stops the source's ontology from being published. No older graph stands in for an invalid one. The next build after the graph is fixed collects it again.
+
+A `stale` source is a granted source whose last import failed or whose access was removed. It keeps its last published ontology, graph and cited lines.
