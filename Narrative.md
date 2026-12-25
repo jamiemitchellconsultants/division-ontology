@@ -158,6 +158,7 @@ This document records what was asked, what was decided, why, and what followed.
 | [148](#entry-feat-usage-projection-increment-4-trusted-user-relaxations-446) | 2026-12-21 | feat: usage projection increment 4, trusted-user relaxations (#446) | product | Filter uncovered evidence through a loader option only the projector uses, so the projection publishes what is verified and covered while C4 views keep their stricter rule. |
 | [149](#entry-user-usage-projection-runbook-guide-and-acceptance-441) | 2026-12-21 | User: usage projection runbook, guide and acceptance (#441) | product | Acceptance follows the relationship master list precedent: every walkthrough step with an expected result is automated, in one local check per behaviour and quality attribute and a read-only deployed script. |
 | [150](#entry-docs-feature-vision-for-publishing-full-source-graphs-478) | 2026-12-25 | docs(feature): vision for publishing full source graphs (#478) | product | The built repository will collect the full graph of each source whose owner agrees, including inferred claims, coverage and the text the claims cite, and will be enough on its own to query and to deploy the workspace from. |
+| [151](#entry-feat-publish-full-source-graphs-478) | 2026-12-25 | feat: publish full source graphs (#478) | product | - The four planned increments are delivered together, as the user asked: collection, snapshots from the clone, retirement, and documented questions. |
 
 ---
 
@@ -4064,3 +4065,32 @@ The built repository will collect the full graph of each source whose owner agre
 ## Consequences
 
 Source text enters the built repository and stays in its Git history after an owner withdraws, so the existing usage consent cannot stand in for this agreement. ADR 0030, which keeps page text inside the signed-in workspace, will need revisiting. The built repository grows with every collected version, within GitHub's file and repository limits, and no large or Confluence graph has been measured yet. Left open for later phases: merge approval for graph changes, evidence outside covered areas, stale granted sources, size budgets and file layout, and whether the C4 command line also stops needing checkouts (#477).
+
+---
+
+<a id="entry-feat-publish-full-source-graphs-478"></a>
+
+## Entry 151 — 2026-12-25 — feat: publish full source graphs (#478)
+
+*Kind: product. Status: accepted.*
+
+## Context
+
+The workspace could be published only by someone with a checkout of every source, one source with a bad citation stopped the whole snapshot, and a source's knowledge disappeared with its repository. The accepted architecture (ADRs 0065 to 0068) collects graphs while each source is open and builds everything else from this repository. An independent review of the finished build found that one relative address in one source's graph could make the shared file unreadable for every source.
+
+## Decision
+
+- The four planned increments are delivered together, as the user asked: collection, snapshots from the clone, retirement, and documented questions.
+- A relative address in a graph resolves against the source's namespace, as the ontology import already does.
+- A graph with an address or language tag that other RDF tools refuse, or with an RDF 1.2 triple term, is `invalid` on its own, so it cannot damage the shared file.
+- The reason for an invalid graph names the file and the citation, because it is now published.
+- Cited page text may appear in `dist/graphs.nq` and in no other published file. This narrows the impact assessment rule that it never reaches `dist/`.
+- Usage withdrawn from a retired source returns only when the source is un-retired and read again.
+
+## Consequences
+
+- Whoever deploys the workspace needs only a clone of the division repository. `--checkout` is gone from the workspace commands.
+- A division commit from before this feature cannot be made into a snapshot. Its next sync has to run first.
+- Registering or granting a source now publishes its graph and cited lines as well as its ontology, and the governance and agent instructions say so.
+- `oxigraph` is a new development dependency, used only by tests.
+- A graph accepted before may now show as invalid if other RDF tools could not have read it.
