@@ -20,7 +20,7 @@
     "files": [
       "candidates.json"
     ],
-    "manifest": "33d8a7a702b7dbf59016c10c02285209e3b87b226180ac4054ee989864e5f4f4"
+    "manifest": "6e87147c053f55a6a6e7829cd91be720f254511fe02923f57d9e4e03b1256c37"
   },
   {
     "argv": [
@@ -43,7 +43,7 @@
     "files": [
       "paths.json"
     ],
-    "manifest": "33d8a7a702b7dbf59016c10c02285209e3b87b226180ac4054ee989864e5f4f4"
+    "manifest": "6e87147c053f55a6a6e7829cd91be720f254511fe02923f57d9e4e03b1256c37"
   },
   {
     "argv": [
@@ -68,7 +68,7 @@
     "files": [
       "assessment.json"
     ],
-    "manifest": "33d8a7a702b7dbf59016c10c02285209e3b87b226180ac4054ee989864e5f4f4"
+    "manifest": "6e87147c053f55a6a6e7829cd91be720f254511fe02923f57d9e4e03b1256c37"
   },
   {
     "argv": [
@@ -91,7 +91,7 @@
     "files": [
       "assessment.md"
     ],
-    "manifest": "33d8a7a702b7dbf59016c10c02285209e3b87b226180ac4054ee989864e5f4f4"
+    "manifest": "6e87147c053f55a6a6e7829cd91be720f254511fe02923f57d9e4e03b1256c37"
   },
   {
     "argv": [
@@ -114,7 +114,7 @@
     "files": [
       "paths.json"
     ],
-    "manifest": "1dc4576241ec650b7b6b0c8aa2abf2086d65c93abb2517451877cbfe85990819"
+    "manifest": "b51945d6e559602334f9d14863285e6928da3e04a6a25b8e28766656dea05d78"
   },
   {
     "argv": [

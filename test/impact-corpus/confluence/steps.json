@@ -20,7 +20,7 @@
     "files": [
       "candidates.json"
     ],
-    "manifest": "0fac1a8de5d6e4f5a67c0428e8cdf4bbe02f1a0187f5d05d490d27fbdb5c1eb5"
+    "manifest": "183ea9edb80f53bb943285d16554ee6f31dda5c68b045463cac2324fe8608595"
   },
   {
     "argv": [
@@ -43,7 +43,7 @@
     "files": [
       "candidates.json"
     ],
-    "manifest": "0fac1a8de5d6e4f5a67c0428e8cdf4bbe02f1a0187f5d05d490d27fbdb5c1eb5"
+    "manifest": "183ea9edb80f53bb943285d16554ee6f31dda5c68b045463cac2324fe8608595"
   },
   {
     "argv": [
@@ -66,7 +66,7 @@
     "files": [
       "paths.json"
     ],
-    "manifest": "0fac1a8de5d6e4f5a67c0428e8cdf4bbe02f1a0187f5d05d490d27fbdb5c1eb5"
+    "manifest": "183ea9edb80f53bb943285d16554ee6f31dda5c68b045463cac2324fe8608595"
   },
   {
     "argv": [
@@ -89,7 +89,7 @@
     "files": [
       "paths.json"
     ],
-    "manifest": "0fac1a8de5d6e4f5a67c0428e8cdf4bbe02f1a0187f5d05d490d27fbdb5c1eb5"
+    "manifest": "183ea9edb80f53bb943285d16554ee6f31dda5c68b045463cac2324fe8608595"
   },
   {
     "argv": [
@@ -112,7 +112,7 @@
     "files": [
       "paths.json"
     ],
-    "manifest": "0fac1a8de5d6e4f5a67c0428e8cdf4bbe02f1a0187f5d05d490d27fbdb5c1eb5"
+    "manifest": "183ea9edb80f53bb943285d16554ee6f31dda5c68b045463cac2324fe8608595"
   },
   {
     "argv": [
@@ -138,7 +138,7 @@
       "view-context.json",
       "view-context.md"
     ],
-    "manifest": "0fac1a8de5d6e4f5a67c0428e8cdf4bbe02f1a0187f5d05d490d27fbdb5c1eb5"
+    "manifest": "183ea9edb80f53bb943285d16554ee6f31dda5c68b045463cac2324fe8608595"
   },
   {
     "argv": [
@@ -163,7 +163,7 @@
     "files": [
       "assessment.json"
     ],
-    "manifest": "0fac1a8de5d6e4f5a67c0428e8cdf4bbe02f1a0187f5d05d490d27fbdb5c1eb5"
+    "manifest": "183ea9edb80f53bb943285d16554ee6f31dda5c68b045463cac2324fe8608595"
   },
   {
     "argv": [
@@ -186,6 +186,6 @@
     "files": [
       "assessment.md"
     ],
-    "manifest": "0fac1a8de5d6e4f5a67c0428e8cdf4bbe02f1a0187f5d05d490d27fbdb5c1eb5"
+    "manifest": "183ea9edb80f53bb943285d16554ee6f31dda5c68b045463cac2324fe8608595"
   }
 ]

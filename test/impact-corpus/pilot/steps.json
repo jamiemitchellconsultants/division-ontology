@@ -20,7 +20,7 @@
     "files": [
       "candidates.json"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
@@ -43,7 +43,7 @@
     "files": [
       "candidates.json"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
@@ -66,7 +66,7 @@
     "files": [
       "candidates.json"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
@@ -89,7 +89,7 @@
     "files": [
       "paths.json"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
@@ -114,7 +114,7 @@
     "files": [
       "paths.json"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
@@ -137,7 +137,7 @@
     "files": [
       "paths.json"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
@@ -163,7 +163,7 @@
       "view-context.json",
       "view-context.md"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
@@ -189,7 +189,7 @@
       "view-container.json",
       "view-container.md"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
@@ -215,7 +215,7 @@
       "view-component.json",
       "view-component.md"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
@@ -241,7 +241,7 @@
       "view-code.json",
       "view-code.md"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
@@ -267,7 +267,7 @@
       "view-container.json",
       "view-container.md"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
@@ -295,7 +295,7 @@
       "view-code.json",
       "view-code.md"
     ],
-    "manifest": "66d0ec907a0e702cc9325a80a89559e071fdb91f9fdb2f284c6b1d750bb5032b"
+    "manifest": "5b51d94c1946628cce2a61e0503ee0dbd2ee03132912eb0bc567f1bf3107e4e2"
   },
   {
     "argv": [
@@ -320,7 +320,7 @@
     "files": [
       "assessment.json"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
@@ -343,7 +343,7 @@
     "files": [
       "assessment.md"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
@@ -368,7 +368,7 @@
     "files": [
       "feedback.md"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   },
   {
     "argv": [
@@ -391,6 +391,6 @@
     "files": [
       "assessment.md"
     ],
-    "manifest": "fbb5377f5a1b420cc36f393f76bba799d36bd2e8847749fb3bdbe1f8deadc95f"
+    "manifest": "f6edfd16a6f4101ded27e6fe4216b50d07a9611004efc1a30bfdf96b3197142b"
   }
 ]
