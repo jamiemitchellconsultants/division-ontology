@@ -22,16 +22,36 @@ export function coverageFor(graph,path) {
   if(found[1]?.priority===found[0].priority && found[1].status!==found[0].status) throw new Error('conflicting coverage priority');
   const c=found[0]; return {status:c.status,reason:c.reason,coverageIri:c.iri};
 }
-export function loadSourceGraph({checkout,commit,config,allowUncoveredEvidence=false}) {
+const unavailable=reason=>({status:'unavailable',reason,nodes:new Map(),assertions:new Map(),evidence:new Map(),coverage:[]});
+/** The Ontology Kit's line count: LF bytes, plus one when a non-empty file does not end in LF (ADR 0060). */
+export const kitLineCount=text=>text.split('\n').length-1+(text.length>0&&!text.endsWith('\n')?1:0);
+const blobOf=text=>{const bytes=Buffer.from(text); return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');};
+/** Reads one file at a commit once, with its blob id and line count; null when it is absent. */
+export function pinnedReader(checkout,commit) {
+  const reads=new Map();
+  return path=>{
+    if(!reads.has(path)) {const text=readAtCommit(checkout,commit,path); reads.set(path,text===null?null:{text,blobId:blobOf(text),lineCount:kitLineCount(text)});}
+    return reads.get(path);
+  };
+}
+/** Loads a source's graph from an open checkout and verifies every citation against the whole file. */
+export function loadSourceGraph({checkout,commit,config,allowUncoveredEvidence=false,read=pinnedReader(checkout,commit)}) {
   const cfg=config?.sourceGraph;
-  if(!cfg?.enabled) return {status:'unavailable',reason:'Source graph not enabled',nodes:new Map(),assertions:new Map(),evidence:new Map(),coverage:[]};
+  if(!cfg?.enabled) return unavailable('Source graph not enabled');
   const entries=listAtCommit(checkout,commit,cfg.root);
-  if(!entries.length) return {status:'unavailable',reason:'Source graph absent at pinned commit',nodes:new Map(),assertions:new Map(),evidence:new Map(),coverage:[]};
-  const files=entries.filter(f=>f.endsWith('.ttl') && !f.endsWith('/graph-schema.ttl'));
-  if(!files.length) throw new Error('present source graph has no Turtle data');
-  const store=new Store();
+  if(!entries.length) return unavailable('Source graph absent at pinned commit');
+  const names=entries.filter(f=>f.endsWith('.ttl') && !f.endsWith('/graph-schema.ttl'));
+  if(!names.length) throw new Error('present source graph has no Turtle data');
   // Read outside the parse guard, so a git failure is never reported as invalid Turtle (feature #441, ADR 0062).
-  for(const file of files) {const text=readAtCommit(checkout,commit,file); try {store.addQuads(new Parser().parse(text));} catch(e) {throw new Error(`invalid Turtle in ${file}: ${e.message}`);} }
+  const files=names.map(file=>{const text=readAtCommit(checkout,commit,file); try {return {file,quads:new Parser().parse(text)};} catch(e) {throw new Error(`invalid Turtle in ${file}: ${e.message}`);} });
+  return {...interpretSourceGraph({quads:files.flatMap(f=>f.quads),evidenceSelectors:cfg.evidence,fileAt:read,allowUncoveredEvidence}),files};
+}
+/**
+ * Validates graph statements and returns the in-memory graph (ADR 0067). fileAt gives a cited file's blobId and
+ * lineCount: from the whole file when the graph is collected, and from dist/graphs.nq when a snapshot is built.
+ */
+export function interpretSourceGraph({quads,evidenceSelectors,fileAt,allowUncoveredEvidence=false}) {
+  const store=new Store(quads);
   const objects=(subject,predicate)=>store.getObjects(n(subject),n(predicate),null);
   const one=(subject,predicate,type,optional=false)=>{const values=objects(subject,predicate); if(optional && !values.length) return undefined; if(values.length!==1 || values[0].termType!==type) throw new Error(`invalid ${predicate} on ${subject}`); return values[0].value;};
   const resources=type=>store.getSubjects(n(RDF+'type'),n(K+type),null).map(x=>{if(x.termType!=='NamedNode') throw new Error('graph resource must have named IRI'); return x.value;});
@@ -61,26 +81,20 @@ export function loadSourceGraph({checkout,commit,config,allowUncoveredEvidence=f
   // Line counts are kept by path, beside the evidence, so the impact engine's evidence input is unchanged (feature #441).
   const lineCounts=new Map();
   const graph={status:'available',schemaVersion,nodes,assertions,evidence,coverage,lineCounts};
-  // Many evidence records cite the same file; read each path once per load of this pinned commit.
-  const reads=new Map();
-  const readOnce=path=>{if(!reads.has(path)) reads.set(path,readAtCommit(checkout,commit,path)); return reads.get(path);};
   for(const iri of resources('GraphEvidence')) {
     const path=one(iri,K+'path','Literal'), startLine=Number(one(iri,K+'startLine','Literal')), endLine=Number(one(iri,K+'endLine','Literal')), blobId=one(iri,K+'blobId','Literal'), roleIri=one(iri,K+'role','NamedNode');
     const role = EVIDENCE_ROLES.find(key =>
       roleIri === K + 'role-' + key || (schemaVersion === 1 && roleIri === K + key));
     if (!role) throw new Error(`evidence role selector mismatch on ${iri}: ${roleIri}`);
-    const content=readOnce(path);
-    if(content===null) throw new Error('evidence path missing');
-    const bytes=Buffer.from(content), actual=createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-    if(actual!==blobId) throw new Error('evidence blob mismatch');
-    // The Ontology Kit's line count: LF bytes, plus one when a non-empty file does not end in LF (ADR 0060).
-    const lineCount=content.split('\n').length-1+(content.length>0&&!content.endsWith('\n')?1:0);
-    if(!Number.isSafeInteger(startLine)||!Number.isSafeInteger(endLine)||startLine<1||endLine<startLine||endLine>lineCount) throw new Error('invalid evidence line range');
-    if(!Array.isArray(cfg.evidence?.[role]) || !cfg.evidence[role].some(selector=>matches(selector,path))) throw new Error(`evidence role selector mismatch on ${iri}: ${roleIri}`);
-    // The usage projection filters uncovered evidence instead of refusing the graph (ADR 0064); C4 views and impact keep refusing it.
-    if(!allowUncoveredEvidence && coverageFor(graph,path).status!=='covered') throw new Error('evidence path is not covered');
+    const file=fileAt(path);
+    if(!file) throw new Error('evidence path missing');
+    if(file.blobId!==blobId) throw new Error('evidence blob mismatch');
+    if(!Number.isSafeInteger(startLine)||!Number.isSafeInteger(endLine)||startLine<1||endLine<startLine||endLine>file.lineCount) throw new Error('invalid evidence line range');
+    if(!Array.isArray(evidenceSelectors?.[role]) || !evidenceSelectors[role].some(selector=>matches(selector,path))) throw new Error(`evidence role selector mismatch on ${iri}: ${roleIri}`);
+    // Collection keeps and marks uncovered evidence (feature #478); C4 views and impact refuse it (ADR 0064).
+    if(coverageFor(graph,path).status!=='covered' && !allowUncoveredEvidence) throw new Error('evidence path is not covered');
     evidence.set(iri,{iri,path,startLine,endLine,blobId,role});
-    lineCounts.set(path,lineCount);
+    lineCounts.set(path,file.lineCount);
   }
   for (const iri of resources('GraphNode')) {
     const kind = one(iri, K + 'kind', 'NamedNode');
