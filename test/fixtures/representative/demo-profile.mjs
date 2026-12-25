@@ -16,7 +16,13 @@ const PERSON = 'https://example.test/person';
 const APPLIES_TO = 'https://example.test/architecture#applies-to';
 
 export const DEMO_PROFILE = 'demo';
-export const PROFILES = ['standard', DEMO_PROFILE];
+/** The demo with a node in each source that denotes its own Order, and reviewed links for two of them (feature #478). */
+export const LINKED_PROFILE = 'linked';
+export const PROFILES = ['standard', DEMO_PROFILE, LINKED_PROFILE];
+/** The node that denotes each source's Order in the linked profile. */
+export const ORDER_NODES = new Map([['ecommerce', 'component'], ['warehouse', 'order-intake'], ['accounting', 'component']]);
+/** The sources whose Order is linked to the shared BusinessOrder in the linked profile. */
+export const LINKED_ORDERS = ['ecommerce', 'warehouse'];
 
 // ---------------------------------------------------------------------------------------------
 // System specifications. Existing standard nodes keep their IRIs: system, container, component
